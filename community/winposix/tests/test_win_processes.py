@@ -308,6 +308,26 @@ def test_children_do_not_wait_for_the_apps_own_stdin(tmp_path):
         p.wait(10)
 
 
+@pytest.mark.parametrize("job, answer", [({"op": "intake"}, "refused"), ({"op": "fit", "model": "torch:no_such_name", "correction": 0}, "broken")])
+def test_the_local_model_works_while_its_stdin_is_held_open(tmp_path, job, answer):
+    """The app holds the pipe until the child has ended. Loading numpy, pandas (intake) and torch (fit) must not wait for it."""
+    import json
+    community = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    (tmp_path / "body").write_text("{}")
+    out = tmp_path / "said.json"
+    job = {**job, "body": str(tmp_path / "body"), "folder": str(tmp_path), "out": str(out)}
+    p = subprocess.Popen([sys.executable, "-X", "utf8", "-m", "hcb_community.p34_local.child"], stdin=subprocess.PIPE,
+                         env={**os.environ, "PYTHONPATH": community})
+    try:
+        p.stdin.write(json.dumps(job).encode() + b"\n")
+        p.stdin.flush()
+        assert p.wait(120) == 0
+        assert answer in json.loads(out.read_text(encoding="utf-8"))
+    finally:
+        p.kill()
+        p.wait(10)
+
+
 def test_many_threads_start_programs_at_once():
     bad = []
 

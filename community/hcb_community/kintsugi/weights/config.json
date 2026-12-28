@@ -1,0 +1,19 @@
+{
+ "model": "kintsugi 7",
+ "config": {
+  "d": 192,
+  "dc": 48,
+  "slots": 8,
+  "heads": 6,
+  "rounds": 3,
+  "latents": 24,
+  "basis": 40,
+  "common": 4,
+  "code": 8,
+  "feat": 16
+ },
+ "sha256": {
+  "v40.safetensors": "6e4fda468e74be6e79c19021a93514bb9f4e6cb22992176a9feeeca5b9376537",
+  "v41.safetensors": "5ee24ec696cd798ecf66f99f86418c5234390954f60408da4c28d04805f518b7"
+ }
+}

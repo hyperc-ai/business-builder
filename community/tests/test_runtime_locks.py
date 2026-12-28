@@ -6,6 +6,7 @@ import pathlib
 import re
 import sys
 import tomllib
+import urllib.parse
 
 import pytest
 
@@ -46,19 +47,38 @@ def test_every_wheel_is_locked_and_fits_its_platform(platform):
     wheels = build.read_lock(platform)
     assert len({w["name"] for w in wheels}) == len(wheels) > 35
     for w in wheels:
-        assert w["url"].startswith("https://files.pythonhosted.org/packages/")
+        assert w["url"].startswith(update_lock.TORCH_INDEX if w["name"] == "torch" else "https://files.pythonhosted.org/packages/")
         assert update_lock.wheel_rank(build.file_name(w["url"]), platform, python), w["url"]
     without = {w["name"] for w in build.read_lock(platform, local_model=False)}
     dropped = {w["name"] for w in wheels} - without
-    assert {"scipy", "scikit-learn"} < dropped and not dropped & {"numpy", "pandas", "pyarrow", "fastapi", "playwright"}
-    assert not {"nvidia-nccl-cu12", "nvidia-nccl-cu13"} & {w["name"] for w in wheels}
+    assert not [w["name"] for w in wheels if w["name"].startswith(("xgboost", "lightgbm", "catboost"))]      # nothing trains with them here
+    assert {"scipy", "scikit-learn", "torch"} < dropped and not dropped & {"numpy", "pandas", "pyarrow", "fastapi", "playwright"}
+
+
+@pytest.mark.parametrize("platform", build.PLATFORMS)
+def test_nothing_for_graphics_cards_is_locked(platform):
+    wheels = {w["name"]: urllib.parse.unquote(w["url"]) for w in build.read_lock(platform)}
+    assert [n for n in wheels if re.search(r"nvidia|cuda|cublas|cufft|cupy|nccl|triton|tensorrt|rocm|intel|(^|-)mkl", n)] == []
+    assert "torch-2.16.0+cpu-" in wheels["torch"] or (platform == "mac-arm64" and "/cpu/torch-2.16.0-" in wheels["torch"])
+    assert not [u for u in wheels.values() if re.search(r"\+(cu|rocm|xpu)\d*", u)]
+
+
+def test_torch_is_taken_from_the_index_without_graphics_cards():
+    wheel = "torch-9.1.0{}-cp314-cp314-{}.whl"
+    names = [wheel.format(*x) for x in (("%2Bcpu", "manylinux_2_28_x86_64"), ("", "manylinux_2_28_x86_64"),
+                                        ("%2Bcu130", "manylinux_2_28_x86_64"), ("", "macosx_14_0_arm64"))]
+    page = "".join(f'<a href="https://elsewhere/whl/cpu/{n}#sha256={i:064x}">x</a>\n' for i, n in enumerate(names))
+    found = update_lock.torch_files(page + page.replace("9.1.0", "9.2.0"), "9.1.0")
+    assert [f["url"] for f in found] == [update_lock.TORCH_INDEX + names[0], update_lock.TORCH_INDEX + names[3]]
+    best = {p: update_lock.best_wheel(found, p) for p in ("linux-x64", "mac-arm64", "win-x64")}
+    assert (best["linux-x64"]["sha256"], best["mac-arm64"]["sha256"], best["win-x64"]) == (f"{0:064x}", f"{3:064x}", None)
 
 
 def test_the_platforms_hold_the_same_versions():
     versions: dict[str, set] = {}
     for platform in build.PLATFORMS:
         for w in build.read_lock(platform):
-            versions.setdefault(w["name"], set()).add(build.file_name(w["url"]).split("-")[1])
+            versions.setdefault(w["name"], set()).add(build.file_name(w["url"]).split("-")[1].removesuffix("+cpu"))
     assert {k: v for k, v in versions.items() if len(v) > 1} == {}
 
 
@@ -76,7 +96,7 @@ def test_every_other_download_has_a_digest_and_an_official_address():
             for v in node.values():
                 walk(v)
     walk(LOCK)
-    assert seen >= 17
+    assert seen >= 21
     for platform in build.PLATFORMS:
         assert LOCK["python"]["platforms"][platform]["version"] in LOCK["python"]["compilers"]
 

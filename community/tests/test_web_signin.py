@@ -178,16 +178,17 @@ def test_without_an_account(tab, app):
     p = tab.open().page
     p.get_by_role("button", name="Continue without an account").click()
     tab.welcome()
-    boxes = p.get_by_role("checkbox")
+    boxes = p.get_by_role("region", name="What is sent to HyperC").get_by_role("checkbox")
     boxes.first.wait_for(state="attached")
     assert [b.is_checked() for b in boxes.all()] == [False, False, False]
     p.get_by_text("Report repeated P34 failures to HyperC").click()
     p.get_by_role("button", name="Next: choose a model").click()
-    tab.at("#/models")
-    p.get_by_text("You have not added a provider yet.").wait_for()
+    tab.at("#/setup")
+    p.get_by_role("heading", name="What should your robots think with?").wait_for()
     s = app.state()
     assert s["privacy"] == {"telemetry": False, "improvements_send": False, "auto_escalate": True} and s["welcome"]["done"]
-    p.reload()                                                  # once only
+    tab.go("#/models")                                          # once only
+    p.reload()
     p.get_by_text("You have not added a provider yet.").wait_for()
     tab.go("#/welcome")
     p.get_by_role("heading", name="Before you start").wait_for()
@@ -205,7 +206,8 @@ def test_a_free_key(tab, app):
     p.get_by_label("P34 key").fill(free)
     p.get_by_role("button", name="Use this key").click()
     p.get_by_role("button", name="Next: choose a model").click()
-    tab.at("#/models")
+    tab.at("#/setup")
+    tab.go("#/models")
     p.get_by_text("Your free P34 key cannot pay for HyperC's models.").wait_for()
     tab.go("#/tasks")
     p.locator(".hcbc-missing").get_by_text("A model to think with").wait_for()
@@ -300,7 +302,7 @@ def test_a_privacy_switch_is_saved_when_pressed(tab, app):
     assert s["privacy"] == {"telemetry": False, "improvements_send": False, "auto_escalate": True} and not s["welcome"]["done"]
     p.reload()                                                  # the page was left without its button
     tab.welcome()
-    boxes = p.get_by_role("checkbox")
+    boxes = p.get_by_role("region", name="What is sent to HyperC").get_by_role("checkbox")
     boxes.first.wait_for(state="attached")
     assert [b.is_checked() for b in boxes.all()] == [False, False, True]
     tab.clean()
@@ -429,3 +431,38 @@ def test_an_ended_key_does_not_throw_away_what_is_typed(browser, tmp_path):
         assert "was ended there" in note.inner_text() and tab.page.evaluate("location.hash") == "#/settings"
         note.get_by_role("button", name="Sign in again").click()
         tab.at("#/login")
+
+
+# ---- what this computer has, in the sign-in page's words
+
+def without(tab):
+    return tab.page.get_by_role("region", name="Without an account")
+
+
+def test_web_signin_promises_the_claude_plan_only_where_it_is(tab):
+    tab.open()
+    without(tab).get_by_text("Robots think with your ChatGPT or Claude plan, a key of your own").wait_for()
+    tab.answers_with("/api/community/state", lambda s: s.update(hidden=[*s["hidden"], "claude"]))       # (as on Windows)
+    tab.page.reload()
+    without(tab).get_by_text("Robots think with your ChatGPT plan, a key of your own").wait_for()
+    assert "Claude" not in without(tab).inner_text()
+    tab.no_dashes()
+    tab.clean()
+
+
+@pytest.mark.parametrize("state, words", [("missing", "The model's files are not here. Install the app again."),
+                                          ("failed", "The model on this computer did not start. Settings says what to do.")])
+def test_web_signin_does_not_promise_a_broken_model(tab, state, words):
+    engine = {"state": "ready", "words": ""}
+    tab.answers_with("/api/community/state", lambda s: s["engine"].update(in_force="local", local={**s["engine"]["local"], **engine}))
+    p = tab.open().page
+    without(tab).get_by_text("A new model on this computer picks what to buy").wait_for()
+    assert "the model on this computer does this for free" in p.locator("#main").inner_text()
+    engine.update(state=state, words="The model's files are not here. Install the app again." if state == "missing" else "Press Try again.")
+    p.reload()
+    without(tab).get_by_text(words).wait_for()
+    said = p.locator("#main").inner_text()
+    for untrue in ("free", "A new model", "A simple model", "Try again"):
+        assert untrue not in said, untrue
+    tab.no_dashes()
+    tab.clean()

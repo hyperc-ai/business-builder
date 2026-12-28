@@ -20,7 +20,7 @@ version = { attr = "hcb_community.VERSION" }
 include = ["hcb_community*"]
 
 [tool.setuptools.package-data]
-hcb_community = ["web/**/*"]
+hcb_community = ["web/**/*", "kintsugi/weights/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

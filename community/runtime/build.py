@@ -60,12 +60,18 @@ PRUNE_WINDOWS = """
 include libs tcl DLLs/_tkinter.pyd DLLs/tcl* DLLs/tk* DLLs/_test* DLLs/_ctypes_test.pyd DLLs/xx*
 Lib/idlelib Lib/turtledemo Lib/turtle.py Lib/tkinter Lib/test
 """.split()
-# The same for the packages, below site-packages: tests, C headers, sources for building against them.
+# The same for the packages, below site-packages: tests, C headers, sources for building against them. torch does not start
+# without torch/bin/torch_shm_manager, and nothing asks for its libgfortran. setuptools' .exe files are launchers for every Windows processor.
 PRUNE_PACKAGES = """
 */tests */*/tests */*/*/tests */*/*/*/tests numpy/_core/include numpy/_core/lib numpy/random/lib
 pyarrow/include pyarrow/src pyarrow/*.lib pyarrow/*.pxd pyarrow/includes
 scipy/*/*.pxd scipy/*/*.pyi sklearn/datasets/data sklearn/datasets/images sklearn/datasets/descr
 playwright/driver/package/types playwright/driver/package/lib/vite playwright/driver/package/lib/tools/skills
+torch/include torch/share torch/test torch/bin/test_* torch/bin/protoc* torch/bin/*Test torch/bin/*.ptl torch/bin/upgrader_models
+torch/lib/*.lib torch/lib/mimalloc* torch/lib/libshm*/ torch/lib/libgfortran*
+torch/lib/libtorchbind_test* torch/lib/libjitbackend_test* torch/lib/libbackend_with_compiler* torch/lib/libaoti_custom_ops*
+torch/lib/libiompstubs* torch-*.dist-info/licenses/third_party
+setuptools/*.exe
 """.split()
 
 
@@ -337,6 +343,14 @@ def put_dsh(stage: pathlib.Path, wheel: pathlib.Path) -> None:
                 (stage / "dsh" / name).chmod(0o755)
 
 
+def put_vcruntime(wheel: pathlib.Path, to: pathlib.Path) -> None:
+    """The parts of Microsoft's C++ library that a new Windows does not have and Python does not bring, beside PyTorch's own."""
+    with zipfile.ZipFile(wheel) as z:
+        top = next(n for n in z.namelist() if n.endswith(".data/data/msvcp140.dll")).removesuffix("msvcp140.dll")
+        for name in ("msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140_threads.dll"):
+            (to / name).write_bytes(z.read(top + name))
+
+
 def put_launchers(stage: pathlib.Path, platform: str, site: pathlib.Path) -> None:
     """`hcb`, `python3` and `rg` beside python: robots get that folder first on their PATH."""
     if platform == "win-x64":
@@ -509,7 +523,8 @@ def build(args: argparse.Namespace) -> int:
     if out.exists() and any(out.iterdir()) and not (out / "runtime.json").is_file():
         raise SystemExit(f"{out} has other files in it. Give an empty or a new folder.")
 
-    parts = {k: lock[k]["platforms"][platform] for k in ("python", "codex", "dsh", "git") if platform in lock[k]["platforms"]}
+    parts = {k: lock[k]["platforms"][platform] for k in ("python", "codex", "dsh", "git", *(notices.INSIDE if args.local_model else ()))
+             if platform in lock[k]["platforms"]}
     need = {**{k: (v["url"], v["sha256"]) for k, v in parts.items()},
             **{f"wheel {w['name']}": (w["url"], w["sha256"]) for w in wheels},
             **{f"text {k} {name}": (t["url"], t["sha256"]) for k in parts for name, t in lock[k].get("texts", {}).items()}}
@@ -539,6 +554,8 @@ def build(args: argparse.Namespace) -> int:
             raise SystemExit(f"locks/win-x64-sources.json: {'; '.join(wrong[:5])}. Run update_lock.py sources.")
     notices.collect(stage, platform, lock, got, wheels, site)      # (before the pruning: some lie in what goes)
     remove(site, PRUNE_PACKAGES)
+    if "vcruntime" in got:
+        put_vcruntime(got["vcruntime"], site / "torch/lib")
     copy_app(src, platform, site)
     put_launchers(stage, platform, site)
     if platform == "mac-arm64":
@@ -587,7 +604,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cache", type=pathlib.Path, default=default_cache(), help="where downloads are kept")
     p.add_argument("--manifest", type=pathlib.Path, help="also write every file's SHA-256 here")
     p.add_argument("--without-local-model", dest="local_model", action="store_false",
-                   help="leave out xgboost, scikit-learn and scipy")
+                   help="leave out what runs models on this computer: torch, scikit-learn and scipy")
     p.add_argument("--force", action="store_true", help="build again although the folder is already this build")
     args = p.parse_args(argv)
     args.out = args.out or HERE / "out" / args.platform

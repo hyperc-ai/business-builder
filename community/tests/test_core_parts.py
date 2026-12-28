@@ -317,3 +317,22 @@ def test_a_full_disk_asks_without_a_bigger_plan():
     from hcb_community import seams
     s = next(s for s in seams.SEAMS if s.where == "resources.OPTIONS")
     assert s.make(resources.OPTIONS) == ["Delete a market", "Pause a market", "Free disk space"]
+
+
+def test_a_name_may_stand_in_the_seam_table_once(monkeypatch):
+    from hcb_community import seams
+    names = [s.where for s in seams.SEAMS]
+    assert len(names) == len(set(names))
+    monkeypatch.setattr(seams, "_applied", False)
+    monkeypatch.setattr(seams, "SEAMS", (*seams.SEAMS, seams.SEAMS[0]))
+    with pytest.raises(seams.SeamError, match="stands in the table twice"):
+        seams.apply()
+
+
+def test_a_robots_start_is_changed_where_the_app_calls_it():
+    """The app keeps each agent's functions in a table: a replaced module function would change nothing."""
+    from bizbuilder import runtimes
+    from hcb_community import seams
+    s = next(s for s in seams.SEAMS if s.where == "runtimes._REGISTRY[hyperc].prepare")
+    owner, attr = s.find()
+    assert owner is runtimes.get("hyperc") and attr == "prepare" and s.problem() is None

@@ -32,7 +32,7 @@ python -m hcb_community                     one process
 |---|---|
 | `community/hcb_community/` | the Python package (never a name starting with `bizbuilder`: the hosted wheel would pick it up) |
 | `community/hcb_community/models/` | providers, wire adapters, router, tests of a model, spend ledger |
-| `community/hcb_community/web/` | the page's additions: `community.js`, `models.js`, `welcome.js`, `community.css` |
+| `community/hcb_community/web/` | the page's additions: `community.js`, `models.js`, `setup.js`, `welcome.js`, `community.css` |
 | `community/winposix/` | the POSIX layer for Windows; its own package, installed in the bundled Python through a `.pth` |
 | `community/runtime/` | builds one self-contained runtime per platform from a lock file |
 | `community/desktop/` | the Electron app and its packaging |
@@ -103,6 +103,8 @@ wrote against. All checks run before any replacement.
 | `llm.endpoint`, `account.llm_provider`, `robot_models.TRANSPORT`, `robot_models.account` | every model call and the list of models go to the router; `hub` also without a HyperC key when the member has own models |
 | `account.capabilities`, `tier.datagw_refusal` | what the bridge says about the data gateway; own models count as ready |
 | `robot_models.hub_usage` | signed out, nothing is asked of HyperC |
+| `p34._post_tables`, `p34._call`, `p34_columns._call`, `goods_check._call`, `hub_store.call`, `ugs.gateway_call` | the app sends these also without an account, with tables or a robot's own request in them. Signed out they are refused before anything leaves; only `/health` may be asked |
+| `improvements.deliver` | a robot's idea that waited to be sent when the switch was turned off becomes a draft for the member |
 | `robot_models.install_model`, `.small_model`, `.resolve` | a chosen own model stays the choice also while it cannot be used: robots wait, and nothing moves to HyperC's charged model (section 6). After a sign-out: no "HyperC removed this model", and no business moves by itself to a model the member pays elsewhere (section 5); without an account a business waits while no own model can run robots |
 | `runtimes.hyperc_model`, `runtimes._prepare_hyperc`, `websearch.search`, `llm.responses` | the steps the app pins to HyperC's model and its charged web search follow the member's choice (section 6, special steps) |
 | `runtimes._pays_hyperc`, `runtimes.signed_in` | Settings says who pays for own models |
@@ -183,10 +185,27 @@ Rules:
   only to a model that costs nothing.
 - Special steps: outcome paths, the risk strategy, investigations and web search are pinned by the app to HyperC's model. A business on an own
   model does them on its own model, and searches with the free search, unless the member allowed HyperC's (`state.json`: `hyperc_steps`) or
-  chose a search provider in Settings. HyperC Bot and the Business chat always use HyperC's models.
+  chose a search provider in Settings. The Business chat and HyperC Bot's deep
+  engine use the model chosen for the robots (`chat_model.py`). When the robots work in an agent of the member's own (Claude Code, for one), the
+  chat cannot use it and says that it needs a second model; HyperC's is used then only after the member allowed it (`state.json`:
+  `chat_on_hyperc`). A turn keeps the model it began with, and another model starts a new conversation.
 - `llm_provider: byok` (the app's older switch) is refused without a saved DeepSeek key, and the key cannot be removed while it is in use.
 
 Roles: `robot` (setting `exec_model`), `small` (setting `flash_model`), `embed`. Search and the senior robot stay as the app has them.
+
+**ChatGPT.** The member allows this app on OpenAI's page (OpenAI's sign-in for open-source, locally hosted apps). The app registers itself, checks the
+answer, and keeps the tokens in one vault entry, `__chatgpt_plan`. `chatgpt.json` holds only the host id, the client id, the account's id and address.
+Tokens are never in logs, addresses, diagnostics or a robot's environment. Signing out revokes them at OpenAI. Kind `chatgpt` is not in the list of
+providers to add: the sign-in creates it. It has no key, price or daily limit. Calls always stream.
+
+**Claude Code.** The member signs in to Anthropic's unmodified program with `claude auth login`, in the app's terminal. The program alone keeps the
+sign-in. The app never offers a Claude sign-in of its own, never reads, copies or stores the token, and never sends a plan's credential through the
+router. The robot that builds a service gets a private copy of its program's folder from the app; on a Claude plan it works in Claude Code's one
+folder instead, and may write there. Copies an earlier build made are removed at start and at sign-out. `agents.claude.via` says `plan` or `key`. A token kept by an earlier version is deleted. It installs 2.1.358 and needs 2.1.354 for its default model, `sonnet`. A key of the Claude
+Console is the other way. `agents_own.source_of(run)` says whose model wrote a run: hyperc, local, openai, anthropic or other.
+
+For tests: `HCB_CHATGPT_AUTH_URL` and `HCB_CHATGPT_API_URL` (only `http://127.0.0.1` is accepted), `HCB_CLAUDE_INSTALLER_URL`, and
+`HCB_CLAUDE_WINDOWS=1`, which shows Claude Code on Windows before it was tried there.
 
 ## 7. HTTP API for the page
 
@@ -207,20 +226,30 @@ when the disk is full.
 | `POST /api/community/models/providers` | `{kind, label, base_url?, key?}` → Provider |
 | `PATCH /api/community/models/providers/{pid}` | `{label?, base_url?, key?, daily_usd_limit?, max_parallel?}` → Provider |
 | `DELETE /api/community/models/providers/{pid}` | → `{}`; refused (409, words) while a role or a business uses one of its models, unless `?force=1` |
-| `POST /api/community/models/providers/{pid}/discover` | `{}` → `{models:[{model,label,context_window|null}]}`; an error also has `code`: `wrong_key` when the provider refuses the key |
-| `POST /api/community/models/providers/{pid}/models` | `{model, label?, context_window?, prices?:{hit,miss,out}, apply_patch?}` → Provider |
+| `POST /api/community/models/providers/{pid}/discover` | `{key?}` (a new key to try, which is not saved) → `{models:[{model,label,context_window|null}]}`; an error also has `code`: `wrong_key` when the provider refuses the key |
+| `POST /api/community/models/providers/{pid}/models` | `{model, label?, context_window?, prices?:{hit,miss,out}, apply_patch?}` → Provider; an error also has `code`: `no_price` when the daily limit cannot count the model |
 | `DELETE /api/community/models/providers/{pid}/models?model=…` | → Provider |
 | `POST /api/community/models/test` | `{id}` → `{id, ok, checks:[{key:"answer|tool|stream|context", ok, words, ms, steps?:[{words, copy}]}], roles:{robot:bool, small:bool}}` |
 | `GET /api/community/models/local` | → `{found:[{kind, label, models:int}]}`: Ollama and LM Studio that answer on this computer now and are not added yet |
 | `POST /api/community/models/steps` | `{hyperc:bool}` → `{steps}` |
 | `POST /api/skip`, `/api/settings`, `/api/settings/byok` (the app's) | the app's answers; 409 for a DeepSeek choice without a key, and for removing the key in use |
+| `POST /api/community/engine` | `{choice:"local|hyperc"}` → state; `POST /api/community/engine/retry` `{}` → state. In the state: `engine:{choice, in_force, hyperc_available, local:{state:"missing|failed|working|ready", words, waiting, model}}` |
+| `POST /api/community/unrestricted` | `{on, v}` → state; `POST /api/community/chat-model` `{hyperc}` → state. 403 for an agent; 409 for an old `v` or a computer with a jail. In the state: `unrestricted:{offered, on, prominent, v, at, model:{label, why, ask, hyperc}}` |
+| `GET /api/community/share` | → `{kinds, on, version, offered:"yes|no|unknown", ask_again, forget, consent_at, share_id, waiting, sent, held:[{n, why}], never, excluded, businesses, words}` |
+| `POST /api/community/share` | `{description, code, conversation, version}`, all three as true or false → the same view. 409 for an older `version`, 403 when a robot turns one on |
+| `GET /api/community/share/preview` | → `{items:[{kind, business_name, bytes, masked, body}], none:{kind: words}}`. Nothing is kept |
+| `GET /api/community/share/items`, `GET, DELETE …/items/{id}` | the outbox; one item's exact bytes; remove it, also at HyperC. Only the member |
+| `POST /api/community/share/exclude`, `…/forget` | `{business_id, excluded}`; `{}`. Only the member |
 | `POST /api/community/models/roles` | `{robot?, small?, embed?}` → `{roles}` |
 
 `Provider`: `{id, kind, label, base_url, key_set, wire, daily_usd_limit, max_parallel, spend:{today_usd}, models:[{id, model, label, context_window, prices|null, apply_patch, test:{at, ok, checks, roles}|null}]}`.
 `Preset`: `{kind, label, base_url|null, key:"required|optional|none", key_url|null, note}`.
 
 Page additions are served from `/community/web/`. The page imports the app's own `./static/js/core.js` (`h`, `api`, `toast`, `modal`, `busy`), so
-it looks and behaves like the rest. Own pages: `#/welcome`, `#/models`; the login page `#/login` is replaced.
+it looks and behaves like the rest. Own pages: `#/welcome`, `#/setup`, `#/models`; the login page `#/login` is replaced.
+`#/setup` (`setup.js`) leads to the member's own models: choose (ChatGPT plan, Claude plan, DeepSeek key, or another provider through the
+dialogs of the Models page), connect, check (`POST /api/community/models/test`), ready. It has no routes of its own. The steps give a model
+both roles only when it passes for both (without an account a new model is the choice at once, and robots wait when it fails); a key that DeepSeek refuses is removed again; a Claude Console key is never used without a press of its own.
 
 ## 8. Robots on a member's own computer
 
@@ -233,11 +262,18 @@ On a workspace a robot may do anything, since the container holds nothing else. 
   `/data`, `/mnt`, a second disk) is hidden too, unless a business or a program the robots need lives there. Network and the rest of the system
   stay as they are. Of Codex only its own package is shown, never `~/.codex` or `~/.local`. A program that cannot start there says so in one
   sentence.
-- **The agents' own programs** (version check, sign-in, test, terminal) run in the same jail: robots can write where Claude Code is installed.
+- **The agents' own programs** (version check, sign-in, test, terminal) run in the same jail. `agents/claude` is empty for every robot but those that
+  run in Claude Code itself; these can read its sign-in and write where it is installed. Codex's folder is open to all.
   Outside stay the app's own two: the installer, which fetches Claude Code and tries it once, and the form for the xAI key, which writes to the
   vault.
 - **macOS, Windows, or bubblewrap refused**: no jail. The welcome page and Settings say so in plain words.
-- Features that need a jail (Business chat, the bot's deep engine) are hidden where there is none.
+- **Business chat and the bot's deep engine without a jail** (`unjailed.py`): off until the member accepts it once, in a dialog that says what it
+  means. On Windows and macOS the first page and the chat's button ask; on a Linux without a jail it is in Settings only. Turning it off stops what
+  runs, also when the choice cannot be saved (500 with words: it is off, and may be on again after a restart). A text that allows more gets a new version number and asks again.
+- Such a chat gets an address of its own for each run, with a key in it. `Door` turns the key into the run, and the app's rules for the chat hold for
+  what comes that way: one business, no money, no vault. The key ends with the run and is masked in everything the app shows or stores. This guides
+  the chat. It does not contain it: a program that runs as the member can use the app's plain address too.
+- When a run ends, what it started ends with it: by `/proc` on Linux, by `ps -E` on macOS, by a job on Windows.
 - The browser keeps Chromium's own sandbox.
 
 Other users of the same computer: on Linux and Windows the gateway and the app refuse loopback connections from another user.
@@ -261,3 +297,58 @@ paths relative to the file). Built only from `runtime.lock.json` and hashed requ
 Chromium is fetched on first use by Playwright into `<home>/browsers`.
 
 The desktop app has product name `HyperC Business Builder`, app id `com.hyperc.businessbuilder.community`, version tag `v*`.
+
+## 11. P34 on this computer
+
+`engine.py` is the only place that knows which P34 is in force: the one here (`p34_local/`, the model in `kintsugi/`) or HyperC's. It decides the
+address and the key together, once for each submission, and keeps every fit with the engine that took it (the ids of the fits made here begin with
+`k7-`). `config.P34_API_URL` stays HyperC's: the sign-in and the balance use it. The bearer of the P34 here (`shared.gateway_secrets()["p34"]`) never
+leaves this computer, and the member's HyperC key never goes to it. A context kept at HyperC is deleted there whatever engine is in force. A robot's
+report about a fit of HyperC's is sent only with the switch `auto_escalate` on, or when it joins a case already open there. The default is the one here, also after a sign-in, until the member chooses
+HyperC's. When it cannot run, the page says so; nothing falls back silently.
+
+The routes stand below `/p34/v1` and `/p34/v2` of the gateway (section 3). v2 takes the fits. `/validate`, `/models` and `/health` answer on v1.
+Everything else, v3 above all, answers 404 `{"detail":"Not Found"}`. A POST is read to its end before any answer, and 503 is the only failure that
+means "nothing was taken".
+
+In force is HyperC's engine when the member chose it and has an account (a free key is none); otherwise the one here when its files are there, or when
+the app runs from a bundle; otherwise, in a source checkout without the model, everything is as the app has it. A submission keeps its engine from
+the first check to the last byte (`engine.at`). `engine.guard` refuses any request whose address and bearer do not belong together. A fit lies in
+`<home>/community/p34/k7-.../`: `state.json` is written before the app hears that the fit was taken, `answer.json` before the state says final. The
+tables are deleted when the fit has ended, the answer after 30 days. Reading the tables and running the model happen in a child process
+(`p34_local/child.py`) that ends when its stdin closes. One fit runs at a time; an unfinished one runs again at the next start, three times at most
+after crashes. A damaged fits folder makes the engine `failed`, never the app's start. A model that cannot be started answers 503 to new fits until the member presses Try again. No outcome is worked out here, menus inside
+the write-off time are left out whole, and 30 or more outcomes without a loss are refused.
+
+**The model.** Kintsugi 7 is weights only: nothing is trained beyond the fit of one request. The two networks are safetensors files whose SHA-256
+stands in `weights/config.json`; another digest is refused, and nothing is unpickled. It runs on the processor with up to 4 threads, uses no network
+and writes only below its output folder. The history is used whole up to a budget taken from the computer's memory; beyond it whole past offers are
+left out evenly over time, and the summary says how many rows were used. The same computer gives the same answer to the same question. Another
+processor can decide near ties differently.
+
+PyTorch comes from its own index (download.pytorch.org/whl/cpu), because the Linux build on PyPI brings Nvidia's libraries. `update_lock.py wheels
+--keep` renews the locks without moving other versions. The Windows bundle carries three files of Microsoft's C++ library beside PyTorch: check their
+signatures before locking a new version.
+
+## 12. What the member agrees to send
+
+`share.py`, its own switches and routes (`/api/community/share`), apart from the three of section 7. All off until the member turns them on. An item
+is masked, shown, and held back for a day; the member can read and remove it. It goes without the account, under a random number.
+
+What a model of OpenAI or Anthropic made, or one whose maker is not known or whose terms nobody read (`agents_own.source_of`), is not built. The
+description and the code of a business are held as soon as one such robot worked for it, because nobody knows which robot wrote a file. The businesses
+it was copied or merged from count too, and so do the Business chat's runs about it. `community/authors.json` notes what the member made on their own
+page: for that `share.router` stands in front of the app's calls that make a market, a business or a variant, or change a description, a summary or a
+collector. A business without that note is held: one an agent made, one from an idea of the Market Store, one from before this version. A prompt that
+quotes an agent is left out. The texts of the Business chat, of HyperC Bot and of businesses on another member's market are never read. `share_mask.py` takes out secrets, addresses and folder names, and fails
+closed: when the Vault cannot be read, nothing is made. Each item is masked again just before it is sent. The state is `community/share.json`, the
+outbox `community/share.sqlite`. HyperC says in `/health` (`features.community_data`) whether it takes the data; until then the choice is kept and
+nothing is built. The page's text promises what the server does: one year (`BIZHUB_COMMUNITY_DATA_KEEP_DAYS`, 350, so that the storage server has two weeks to follow), a web server's log of two weeks, copies in
+backups. Whoever changes one of them there changes the text too. A damaged outbox is replaced, no copy is kept, all
+switches go off and HyperC is asked to delete. "Forget" drops the random number here and asks HyperC until it has deleted everything. A wider text raises `CONSENT_VERSION`, and
+older yeses no longer count.
+
+## 13. Who owns which table
+
+`seams.py` holds the common table and the hooks several parts share. `seams_engine.py`, `seams_agents.py` and `seams_chat.py` hold the rows of one
+part each. A name stands in one table only; `apply` refuses a second one.

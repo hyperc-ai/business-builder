@@ -1,6 +1,7 @@
 """What is wrong at a provider of the member's now, so that the app can name it (models.trouble): the newest failure that
 outlasts its call, until a call succeeds or the member changes something. Kept in memory: after a restart the next call
-finds out. The daily limit is looked up each time, since the member and midnight move it."""
+finds out. The daily limit is looked up each time, since the member and midnight move it. (A limit without an end is a
+plan's own.)"""
 from __future__ import annotations
 
 import sqlite3
@@ -45,6 +46,6 @@ def of(t: Any) -> dict | None:
     if spent:
         return spent
     e = _now.get(t.pid)
-    if not e or e["kind"] == "limit" or e["kind"] == "quota" and e["resume_at"] and e["resume_at"] <= time.time():
+    if not e or e["kind"] == "limit" and e["resume_at"] or e["kind"] == "quota" and e["resume_at"] and e["resume_at"] <= time.time():
         return None
     return dict(e)

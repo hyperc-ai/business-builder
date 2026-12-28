@@ -302,3 +302,14 @@ def test_the_privacy_choices_are_written_once(tmp_path):
     with sqlite3.connect(tmp_path / "app" / "state.db") as c:
         rows = dict(c.execute("SELECT key, value FROM settings WHERE key IN ('telemetry', 'auto_escalate')"))
         assert rows == {"telemetry": "true", "auto_escalate": "true"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such limit")
+@pytest.mark.parametrize("system, hard, then", [("darwin", 4096, 4096), ("darwin", 700, 700), ("linux", 4096, 256)])
+def test_a_mac_gets_more_than_its_256_open_files(system, hard, then):
+    code = (f"import resource, subprocess, sys; resource.setrlimit(resource.RLIMIT_NOFILE, (256, {hard}))\n"
+            f"from hcb_community import host; own = sys.platform; sys.platform = {system!r}; host.open_files(); sys.platform = own\n"
+            "print(resource.getrlimit(resource.RLIMIT_NOFILE)[0], subprocess.check_output(['sh', '-c', 'ulimit -n'], text=True))")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})
+    assert r.stdout.split() == [str(then)] * 2, r.stderr

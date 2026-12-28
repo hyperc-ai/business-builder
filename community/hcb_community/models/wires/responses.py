@@ -1,4 +1,5 @@
-"""Providers that speak Responses themselves: OpenAI and DeepSeek. The app's request is almost theirs already.
+"""Providers that speak Responses themselves: OpenAI, with a key or with the member's ChatGPT plan, and DeepSeek. The app's
+request is almost theirs already.
 
 Left out on the way: what is the hub's own (`thinking`, `client_metadata`, any field not in the public API) and what
 the provider refuses. The answer is passed on event by event as it came; only its errors are read and said again in
@@ -21,9 +22,12 @@ OPENAI_FIELDS = ("instructions", "tools", "tool_choice", "parallel_tool_calls", 
 DEEPSEEK_FIELDS = ("instructions", "tools", "tool_choice", "reasoning", "text", "max_output_tokens", "temperature",
                    "top_p", "top_logprobs")
 DEEPSEEK_EFFORT = {"minimal": "low", "medium": "high", "xhigh": "high"}
-HOSTED = {"openai": {"web_search"}, "deepseek": {"web_search", "deepseek_web_search", "deepseek_read_url"}}
+PLAN_FIELDS = ("instructions", "tool_choice", "parallel_tool_calls", "reasoning", "text", "include", "prompt_cache_key")
+HOSTED = {"openai": {"web_search"}, "chatgpt": {"web_search"}, "deepseek": {"web_search", "deepseek_web_search", "deepseek_read_url"}}
 HEADROOM = 8_000
 
+# sealed thinking that cannot be opened: it was made for another account
+SEALED = re.compile(r"invalid_encrypted_content|encrypted[_ ]content.{0,200}(?:verif|decrypt)", re.I)
 REFUSALS = (
     ("no_effort", "reasoning", re.compile(r"reasoning[._](?:effort|summary)|'reasoning' is not supported|"
                                         r"not support reasoning", re.I)),
@@ -39,13 +43,18 @@ REFUSALS = (
 def build(call: Call) -> Sent:
     t, body, quirks = call.target, call.body, call.target.quirks
     kind, names = t.kind.kind, Names(body)
-    out: dict[str, Any] = {"model": t.model["model"], "stream": call.stream}
-    for f in OPENAI_FIELDS if kind == "openai" else DEEPSEEK_FIELDS:
+    openai, plan = kind in ("openai", "chatgpt"), kind == "chatgpt"
+    out: dict[str, Any] = {"model": t.model["model"], "stream": call.stream or plan}      # (a plan answers as a stream only)
+    for f in PLAN_FIELDS if plan else OPENAI_FIELDS if openai else DEEPSEEK_FIELDS:
         if body.get(f) is not None:
             out[f] = body[f]
     plain = "no_custom_tools" in quirks
     out["input"] = [x for i in items(body) if (x := _item(i, kind, plain)) is not None]
-    if "tools" in out:
+    if "no_sealed" in quirks:
+        out["input"] = [i for i in out["input"] if i["type"] != "reasoning"]
+    if plan:
+        _plan(out, body)
+    if "tools" in out and not plan:
         out["tools"] = [x for x in out["tools"] if isinstance(x, dict) and
                         (x.get("type") in ("function", "custom", "namespace") or x.get("type") in HOSTED[kind])]
         if plain:
@@ -58,7 +67,7 @@ def build(call: Call) -> Sent:
         out["input"].append({"type": "message", "role": "user",
                              "content": [{"type": "input_text", "text": call.nudge or must_call(body)}]})
     effort = (out.get("reasoning") or {}).get("effort")
-    if kind == "openai":
+    if openai:
         out["store"] = False                    # the conversation stays the member's: nothing kept at the provider
         if effort in ("max",):
             out["reasoning"] = {**out["reasoning"], "effort": "high"}
@@ -74,7 +83,25 @@ def build(call: Call) -> Sent:
         if quirk in quirks:
             out.pop(f, None)
     return Sent(f"{t.provider['base_url']}/responses", {"authorization": f"Bearer {t.key}"}, out, names,
-                stream=call.stream, note={"plain": plain})
+                stream=out["stream"], note={"plain": plain and not plan})
+
+
+def _plan(out: dict, body: dict) -> None:
+    """What a ChatGPT plan takes otherwise than OpenAI's API with a key: no item of the role "system", and the tools the
+    app runs itself in an `additional_tools` item before everything else, not in `tools`."""
+    mine, hosted = [], []
+    for t in body.get("tools") or []:
+        if isinstance(t, dict):
+            (mine if t.get("type") in ("function", "custom", "namespace") else hosted).append(t)
+    out["input"] = [{**i, "role": "developer"} if i["type"] == "message" and i.get("role") == "system" else i for i in out["input"]]
+    if mine:
+        out["input"].insert(0, {"type": "additional_tools", "role": "developer", "tools": mine})
+    hosted = [t for t in hosted if t.get("type") in HOSTED["chatgpt"]]
+    if hosted:
+        out["tools"] = hosted
+    if not mine and not hosted and not any(i["type"] == "additional_tools" for i in out["input"]):
+        for f in ("tool_choice", "parallel_tool_calls"):
+            out.pop(f, None)
 
 
 def _item(i: dict, kind: str, plain: bool) -> dict | None:
@@ -84,7 +111,7 @@ def _item(i: dict, kind: str, plain: bool) -> dict | None:
         blob = i.get("encrypted_content")
         if isinstance(blob, str) and blob.startswith(BLOB):
             return None                                     # another provider's thinking
-        if kind == "openai":                                # nothing is stored there: only a sealed one means anything
+        if kind in ("openai", "chatgpt"):                   # nothing is stored there: only a sealed one means anything
             return {k: v for k, v in i.items() if k != "content" or v} if blob else None
         return {k: v for k, v in i.items() if k != "encrypted_content"} if i.get("content") else None
     if plain and t == "custom_tool_call":
@@ -100,6 +127,8 @@ def learn(sent: Sent, status: int, text: str, tried: set[str]) -> str | None:
         return None
     if TOO_LONG.search(text):
         return None
+    if "@no_sealed" not in tried and SEALED.search(text) and any(i["type"] == "reasoning" for i in sent.json["input"]):
+        return "@no_sealed"                           # (this conversation's, not the model's: never kept)
     for quirk, name, words in REFUSALS:
         if quirk not in tried and name in sent.json and words.search(text):
             if quirk == "no_custom_tools" and not any(t.get("type") == "custom" for t in sent.json["tools"]):
@@ -132,7 +161,7 @@ async def read(resp: httpx.Response, sent: Sent, target: Any) -> AsyncIterator[A
         yield Count(usage_of(d.get("usage")) or _guess(sent, json.dumps(d.get("output"), ensure_ascii=False)))
         yield _stop(d)
         return
-    made = ""
+    made, items_ = "", []
     async for event, data in sse(resp):
         if data.strip() == "[DONE]":
             continue
@@ -143,11 +172,15 @@ async def read(resp: httpx.Response, sent: Sent, target: Any) -> AsyncIterator[A
         kind = d.get("type") or event
         if kind == "error":
             e = d.get("error") if isinstance(d.get("error"), dict) else d
+            if said := _of_plan(target, e):
+                raise said
             raise stream_error(target, e.get("code") or e.get("type"), json.dumps(e, ensure_ascii=False))
         if kind == "response.failed":
             raise _failed(target, d.get("response") or {})
         if isinstance(d.get("delta"), str):
             made += d["delta"]
+        if kind == "response.output_item.done" and isinstance(d.get("item"), dict):
+            items_.append(d["item"])
         if sent.note["plain"]:
             if kind.startswith("response.function_call_arguments"):
                 continue
@@ -158,6 +191,9 @@ async def read(resp: httpx.Response, sent: Sent, target: Any) -> AsyncIterator[A
             data = json.dumps(d, ensure_ascii=False)
         if kind in ("response.completed", "response.incomplete"):
             r = d.get("response") or {}
+            if items_ and not r.get("output") and target.kind.plan:      # (the items came one by one only)
+                d["response"] = r = {**r, "output": items_}
+                data = json.dumps(d, ensure_ascii=False)
             yield Count(usage_of(r.get("usage")) or _guess(sent, made))
             yield _stop(r)                              # before the event itself: Codex hangs up the moment it has it
             yield Raw(kind, d, data)
@@ -188,9 +224,19 @@ def _stop(r: dict) -> Stop:
     return Stop("content_filter" if why == "content_filter" else "length")
 
 
+def _of_plan(target: Any, e: dict) -> Exception | None:
+    """An error only a plan has: it may come after the answer began."""
+    if not target.kind.plan:
+        return None
+    from ... import chatgpt
+    return chatgpt.refusal(0, json.dumps({"error": e}, ensure_ascii=False))
+
+
 def _failed(target: Any, r: dict) -> ProviderError:
     e = r.get("error") if isinstance(r.get("error"), dict) else {"message": str(r.get("error") or "")}
     code = e.get("code") or e.get("type")
+    if said := _of_plan(target, e):
+        return said
     if code == "invalid_prompt":
         return ProviderError(400, "invalid_prompt", f"{target.name} declined this request. Asking again the same way will "
                              "not help: change the task, or choose another robot model.")

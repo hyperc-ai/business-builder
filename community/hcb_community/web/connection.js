@@ -49,7 +49,7 @@ export function card() {
     put(box, st.signin.state === "waiting" ? [other ? h("p", { class: "small" }, "On HyperC's page, press “Not you? Use another account” first.") : null,
       waiting(st, url, start(other), cancel)]
       : st.signed_in ? connected(st, c)
-        : [fact("off", "Not connected", "You use this app without a HyperC account. Sign in to use HyperC's models, engine and Market Store. Your businesses stay."),
+        : [fact("off", "Not connected", "You use this app without a HyperC account. Sign in to use HyperC's models and Market Store, and to choose HyperC's engine. Your businesses stay."),
           h("a", { class: "btn", href: "#/login" }, "Sign in to HyperC")]);
     if (typing && form.input.isConnected) form.input.focus({ preventScroll: true });
   }

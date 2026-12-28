@@ -284,6 +284,22 @@ def test_what_providers_say_about_their_models(world, page):  # noqa: F811
         assert r["code"] == "wrong_key" and "HTTP 401" in r["detail"]
 
 
+def test_a_new_key_is_tried_before_it_is_saved(world, page):  # noqa: F811
+    from hcb_community.models import registry
+
+    class Picky(FakeChat):
+        async def handle(self, path, request: Request):
+            if self.key_of(request) != OWN_KEY:
+                return JSONResponse({"error": {"message": f"Incorrect API key {self.key_of(request)}"}}, 401)
+            return JSONResponse({"data": [{"id": "m"}]})
+    with serve(Picky().app) as port:
+        page("POST", "/providers", {"kind": "custom", "label": "Picky", "base_url": local(port), "key": OWN_KEY})
+        r = page("POST", "/providers/picky/discover", {"key": "own-WRONG-KEY"}, 502)
+        assert r["code"] == "wrong_key" and "own-WRONG-KEY" not in r["detail"]
+        assert page("POST", "/providers/picky/discover", {})["models"] and "trial_key" not in registry.provider("picky")
+        assert "spaces" in page("POST", "/providers/picky/discover", {"key": "a b"}, 422)["detail"]
+
+
 def test_a_server_typed_without_its_version(world, page):  # noqa: F811
     fake = FakeChat()
     fake.listing = lambda path: {"data": [{"id": "m"}]} if path == "v1/models" else None

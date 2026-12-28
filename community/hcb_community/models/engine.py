@@ -18,6 +18,7 @@ from typing import Any, AsyncIterator
 
 import httpx
 
+from .. import chatgpt
 from . import gate, ledger, netguard, presets, registry, troubles
 from .ledger import Usage
 from .wires import (NOT_AN_ANSWER, QUOTA, Call, Count, ProviderError, Raw, Sent, Stop, Text, Thought, Tool, broken_off, chat,
@@ -32,6 +33,9 @@ SHORT_S = 20                    # and in a short call of the app, which has a ti
 FIRST_WAIT_S = 5
 SPENT_S = 60                    # so soon after a wait that did not help, nobody waits there again: Codex asks six times
 
+USED_UP_S = 30                  # a plan that is used up is not asked again so soon: a robot tries several times in a row
+
+_used_up: dict[str, tuple[float, str, ProviderError]] = {}      # provider id -> when, with which token, what was said
 _spent: dict[str, float] = {}   # provider id -> when a wait there ended without an answer
 _share: dict[str, float] = {}   # model id -> how much of its last counted input came from the provider's cache
 
@@ -62,9 +66,15 @@ async def _open(call: Call) -> tuple[httpx.Response, Sent, Any]:
     tried: set[str] = set()
     left_out: list[str] = []
     before = ""
-    waited, waits = 0.0, 0
+    waited, waits, used = 0.0, 0, ""
+    plan = whole.kind.plan
     while True:
         t = call.target
+        if plan:
+            token = await asyncio.to_thread(chatgpt.ready, used)
+            at, whose, limit = _used_up.get(t.pid, (0.0, "", None))
+            if limit and whose == token and time.time() - at < USED_UP_S and call.patience >= PATIENCE_S:
+                raise limit
         sent = wire.build(call)
         cx = netguard.client(t.pid, t.provider["base_url"])
         headers = {"content-type": "application/json", "accept": "text/event-stream" if sent.stream else
@@ -76,12 +86,21 @@ async def _open(call: Call) -> tuple[httpx.Response, Sent, Any]:
             raise network_error(t, e) from None
         if resp.status_code < 300:
             _spent.pop(t.pid, None)
+            _used_up.pop(t.pid, None)
             learned = {q for q in left_out if not q.startswith("@")}
             if learned:
                 registry.learned(t.model["id"], learned)
             return resp, sent, wire
         text = await error_text(resp)
         await resp.aclose()
+        said = chatgpt.refusal(resp.status_code, text, resp.headers.get("x-request-id", "")) if plan else None
+        if said and resp.status_code == 401 and not used:
+            used = token                                    # (it may have ended a moment ago: once more with a new one)
+            continue
+        if said and said.kind != "busy" and said.status != 400:
+            if said.kind == "limit":
+                _used_up[t.pid] = (time.time(), token, said)
+            raise said
         if resp.status_code in BUSY and not QUOTA.search(text):
             asked = _asked_to_wait(resp)
             pause = FIRST_WAIT_S * 2 ** waits if asked is None else asked
@@ -89,7 +108,7 @@ async def _open(call: Call) -> tuple[httpx.Response, Sent, Any]:
             if waited + pause > call.patience or time.time() - _spent.get(t.pid, 0) < SPENT_S:
                 if call.patience >= PATIENCE_S:
                     _spent[t.pid] = time.time()
-                raise error_for(t, resp.status_code, text, None if asked is None else time.time() + asked)
+                raise said or error_for(t, resp.status_code, text, None if asked is None else time.time() + asked)
             log.info("%s is busy (HTTP %s): asked again in %.0f s", t.name, resp.status_code, pause)
             await asyncio.sleep(pause)
             waited, waits = waited + pause, waits + 1
@@ -99,7 +118,7 @@ async def _open(call: Call) -> tuple[httpx.Response, Sent, Any]:
             left_out.pop()
         quirk = wire.learn(sent, resp.status_code, text, tried)
         if quirk is None or quirk.lstrip("@") in whole.quirks or len(tried) >= MENDS:
-            raise error_for(t, resp.status_code, text)
+            raise said or error_for(t, resp.status_code, text)
         log.info("%s: sent again without what the provider refused (%s)", t.model["id"], quirk)
         tried.add(quirk)
         left_out.append(quirk)

@@ -13,10 +13,10 @@ publish_service  hosting a group's service: HyperC sends its calls to the member
 use_service      calling a group's service: there is no public address for it yet
 achievements     HyperC's rewards: kept for hosted workspaces
 hub_commands     "let HyperC send commands to this app": the community edition never asks for any
-business_chat    the Business chat acts with the member's rights, so it runs in a jail or not at all
+business_chat    the Business chat acts with the member's rights: in a jail, or without one after the member accepted it (unjailed.py)
 bot_deep         HyperC Bot's deep engine: the same
 bot_chrome       HyperC Bot's own Chrome: it needs a virtual display, which only Linux has
-claude           Claude Code as the robots' agent: its installer does not support Windows"""
+claude           Claude Code as the robots' agent on Windows, until its installer (claude_install.py) was tried there"""
 from __future__ import annotations
 
 import errno
@@ -33,7 +33,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Mount
 
-from . import VERSION, browser_setup, datagw, isolation, peers, seams, seeds, signin
+from . import (VERSION, agents_own, browser_setup, chatgpt, datagw, engine, isolation, peers, seams, seeds, share, signin,
+               unjailed)
 
 WEB = pathlib.Path(__file__).resolve().parent / "web"
 TAGS = ('<link rel="stylesheet" href="community/web/community.css">\n'
@@ -52,12 +53,10 @@ def hidden() -> list[str]:
     from bizbuilder import ugs
     out = list(ALWAYS_HIDDEN)
     if not ugs.bwrap_state()["ok"]:
-        out += ["business_chat", "bot_deep"]
+        out += [x for x in ("business_chat", "bot_deep") if x not in unjailed.opens()]
     if not sys.platform.startswith("linux"):
         out.append("bot_chrome")
-    if sys.platform == "win32":
-        out.append("claude")
-    return out
+    return out + agents_own.hides()
 
 
 def state(wait: float = 0.0) -> dict:
@@ -80,7 +79,13 @@ def state(wait: float = 0.0) -> dict:
         "isolation": isolation.state(),
         "browser": browser_setup.state(),
         "own_models": len(registry.models()),
+        "own_small": sum(registry.fits(m, "small") for _, m in registry.models()),        # (those the supervisor can use)
         "hyperc_runs": len(signin.hyperc_runs()) if hyperc else 0,
+        "engine": engine.state(),
+        "chatgpt": chatgpt.state(),
+        "agents": agents_own.state(),
+        "unrestricted": unjailed.state(),
+        "share": share.state(),
         "hidden": hidden(),
     }
 
@@ -255,9 +260,12 @@ def install(app, nonce: str = "") -> None:
     before = len(app.router.routes)
     app.include_router(models_router)
     app.include_router(router)
+    for part in (engine, chatgpt, agents_own, unjailed, share):
+        app.include_router(part.router)
     added = app.router.routes[before:]
     app.router.routes[before:] = []
     app.router.routes[0:0] = [Mount("/community/web", Web(directory=WEB, check_dir=False)), *added]
+    unjailed.install(app)
     app.add_middleware(peers.Mine)
     for kind in (OSError, sqlite3.OperationalError):
         app.add_exception_handler(kind, _no_room)

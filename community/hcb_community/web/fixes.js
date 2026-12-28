@@ -6,15 +6,20 @@
 //   - our own lines: the cards on Settings, what is missing on the first pages. What own models cost is costs.js, the
 //     pages of one business are business.js.
 import { api, h, applyTip, setText } from "../../static/js/core.js";
-import { S, browserFact, fact, isolationFact, left_out, noKey, noModel, onState, out, ownOnly } from "./shared.js";
+import { S, browserFact, fact, isolationFact, left_out, noKey, noModel, needsSecond, onState, out, ownOnly } from "./shared.js";
 import { card as connectionCard } from "./connection.js";
 import * as costs from "./costs.js";
 import * as business from "./business.js";
+import * as engines from "./engine.js";
+import * as plans from "./plans.js";
+import * as share from "./share.js";
+import * as unrestricted from "./unrestricted.js";
 
 const NO_MODEL = "sign in to HyperC, or add a model of your own on the Models page";
 
 /** [the app's words, ours, only when]. The first rule that matches a piece of text is used. */
 const RULES = [
+  ...engines.RULES, ...plans.RULES, ...unrestricted.RULES, ...share.RULES,
   [/A folder is created for this business on your workspace\b/, "A folder is created for this business on this computer"],
   [/Press “[^”]{1,40}” on one: it opens here, ready to add \(paused\)\./, () => (out() ? "Without a HyperC account you can add HyperC's open markets: paste the market's id below."
     : "Open one there, copy its address and paste it below.")],
@@ -116,7 +121,7 @@ const BIGGER = "[data-tip^='A bigger plan or machine'], .capacity-choices button
 const PARTS = [
   ["[data-tip]", tip], [BIGGER, el => gone(el)], ['[data-acct="signout"]', signButton], [".meter.pill", pill],
   [".field", field], ['select[aria-label="P34 API mode"]', engine], [".bb-captchas, .bb-card .bb-pick", cloud],
-  ...costs.PARTS, ...business.PARTS,
+  ...costs.PARTS, ...business.PARTS, ...engines.PARTS, ...plans.PARTS, ...unrestricted.PARTS, ...share.PARTS,
 ];
 
 function read(root) {
@@ -249,14 +254,15 @@ function settings(main) {
   const st = S.state, gw = st.datagw || {}, hosted = listed(HOSTED), jailed = listed(JAILED), n = st.own_models;
   head.after(h("div", { class: "grid g2 hcbc-settings" }, connectionCard(),
     h("section", { class: "card", "aria-label": "Models" }, h("h3", null, "Models"),
-      h("p", { class: "small dim" }, "The models your robots think with. Use HyperC's, or add your own: OpenAI, Anthropic, OpenRouter, DeepSeek, or a server on this computer."),
+      h("p", { class: "small dim" }, "The models your robots think with. Use your ChatGPT plan, HyperC's models, or add your own: OpenAI, Anthropic, OpenRouter, DeepSeek, or a server on this computer."),
       h("p", { class: "small" }, noKey() ? "Robots are set to a DeepSeek key, and none is saved. They have no model." : n ? `You added ${n} ${n === 1 ? "model" : "models"} of your own.` : noModel() ? "There is no model yet. Robots need one." : st.signed_in ? "You use HyperC's models." : "Robots use your DeepSeek key."),
       h("a", { class: "btn" + (noModel() || noKey() ? " primary" : ""), href: "#/models", tip: "Add models, test them, choose which robot uses which, and see what they cost" }, "Open Models")),
     h("section", { class: "card", "aria-label": "This computer" }, h("h3", null, "This computer"),
       isolationFact(), browserFact(),
       gw.words ? fact(gw.state === "on" ? "good" : "off", "HyperC's data gateway", gw.words) : null,
       hosted ? fact("off", "Only on a hosted workspace", `${hosted}.`) : null,
-      jailed ? fact("off", "Not on this computer", `${jailed} ${left_out("business_chat") && left_out("bot_deep") ? "run" : "runs"} only where robots can be kept apart from your files.`) : null)));
+      jailed ? fact("off", "Not on this computer", `${jailed} ${left_out("business_chat") && left_out("bot_deep") ? "run" : "runs"} only where robots can be kept apart from your files.`) : null),
+    ...[plans.card(), engines.card(), unrestricted.card(), share.card()].filter(Boolean)));
 }
 
 /** Services are called through HyperC, which sends the calls to a hosted workspace: here the page would lead nowhere. */
@@ -267,13 +273,15 @@ function services(main) {
     h("a", { class: "btn", href: "#/mymarkets" }, "Open your markets")));
 }
 
+const inClaude = () => { const a = S.state.agents || {}; return a.robots === "claude" && !!(a.claude && a.claude.ready); };
+
 /** On the first pages: what robots still need before they can work. */
 function missing(main) {
   if (main.querySelector(":scope > .hcbc-missing")) return;
-  const model = noModel() || noKey(), noBrowser = S.state.browser && S.state.browser.state !== "ready";
+  const model = noModel() || noKey() || needsSecond(), noBrowser = S.state.browser && S.state.browser.state !== "ready";
   if (!model && !noBrowser) return;
   main.prepend(h("div", { class: "card hcbc-missing" }, h("h3", null, "Robots still need"),
-    model ? fact("warn", "A model to think with", noKey() ? "Robots are set to a DeepSeek key, and none is saved. Choose a model on the Models page." : out() ? "Add one of your own, or sign in to HyperC to use HyperC's." : "Your free P34 key cannot pay for HyperC's models. Add one of your own.",
-      h("div", { class: "row" }, applyTip(h("a", { class: "btn sm primary", href: "#/models" }, "Open Models"), "Add a model of your own"))) : null,
+    model ? fact("warn", "A model to think with", inClaude() ? "Robots run in Claude Code. The short calls between their steps and the Business chat need a second model." : noKey() ? "Robots are set to a DeepSeek key, and none is saved. Choose a model on the Models page." : out() ? "Add one of your own, or sign in to HyperC to use HyperC's." : "Your free P34 key cannot pay for HyperC's models. Add one of your own.",
+      h("div", { class: "row" }, applyTip(h("a", { class: "btn sm primary", href: noKey() ? "#/models" : "#/setup" }, noKey() ? "Open Models" : "Set up my models"), "Choose what your robots think with"))) : null,
     noBrowser ? browserFact() : null));
 }

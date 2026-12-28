@@ -259,7 +259,7 @@ class Chat:
         """The answer of a provider that speaks Responses, taken apart."""
         if d.kind == "response":
             return [x for i in d.data.get("output") or [] for x in self._item(i, True)]
-        if d.kind == "response.output_text.delta":
+        if d.kind in ("response.output_text.delta", "response.refusal.delta"):
             self.text += d.data.get("delta") or ""
             return [self._chunk({"content": d.data.get("delta") or ""})]
         if d.kind in ("response.reasoning_text.delta", "response.reasoning_summary_text.delta"):

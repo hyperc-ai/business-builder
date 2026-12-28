@@ -73,7 +73,7 @@ def run_codex(mid, work, *more, prompt="Create hello.txt", timeout=100):
     from bizbuilder import db, robot_models, runtimes
     robot_models.catalog(force=True)
     db.set_setting("exec_model", mid)
-    launch = runtimes._prepare_hyperc({"id": None, "business_id": None, "meta": {}})
+    launch = runtimes.get("hyperc").prepare({"id": None, "business_id": None, "meta": {}})
     work.mkdir(exist_ok=True)
     env = {**os.environ, **launch.env, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
     p = subprocess.run([launch.binary, "exec", *launch.args, *more, "--json", "--skip-git-repo-check",

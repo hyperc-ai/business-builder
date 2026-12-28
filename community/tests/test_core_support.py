@@ -115,7 +115,8 @@ class HyperC:
 
         @app.get("/hub/llm/v1/models")
         def models(request: Request):
-            return {"object": "list", "data": [{"id": "deepseek-flash", "object": "model"}]} if self.account(request) else JSONResponse({"detail": "no"}, 401)
+            flash = {"id": "deepseek-flash", "object": "model", "pricing_usd_per_mtok": {"hit": 0.01, "miss": 0.3, "out": 1.2}}
+            return {"object": "list", "data": [flash]} if self.account(request) else JSONResponse({"detail": "no"}, 401)
 
         @app.get("/hub/v1/datagw/health")
         def datagw_health(request: Request):

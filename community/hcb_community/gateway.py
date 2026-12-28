@@ -47,10 +47,10 @@ def unnamed(text: str) -> str:
 
 
 class Gateway:
-    """ASGI: /llm/... to the router, /<secret>/datagw/... to the bridge, nothing else."""
+    """ASGI: /llm/... to the router, /p34/... to the P34 on this computer, /<secret>/datagw/... to the bridge, nothing else."""
 
-    def __init__(self, secret: str, router, bridge):
-        self.secret, self.router, self.bridge = secret, router, bridge
+    def __init__(self, secret: str, router, bridge, p34):
+        self.secret, self.router, self.bridge, self.p34 = secret, router, bridge, p34
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
@@ -67,6 +67,8 @@ class Gateway:
         raw = (scope.get("raw_path") or scope["path"].encode()).decode("latin-1")
         if raw.startswith("/llm/"):
             return await self.router(scope, receive, send)
+        if raw.startswith("/p34/"):
+            return await self.p34(scope, receive, send)
         _, said, rest = (raw.split("/", 2) + ["", ""])[:3]
         if rest.startswith("datagw/") and secrets.compare_digest(said.encode(), self.secret.encode()):
             return await self.bridge({**scope, "raw_path": rest[len("datagw"):].encode("latin-1")}, receive, send)
@@ -83,9 +85,10 @@ def start(sock: socket.socket) -> None:
     import uvicorn
 
     from . import datagw
+    from .p34_local.api import app as p34
     from .models.router import app as router          # (a missing part of the package fails the start, loudly)
     _running["port"] = sock.getsockname()[1]
-    app = peers.Mine(Gateway(shared.gateway_secrets()["path"], router, datagw.Bridge()))
+    app = peers.Mine(Gateway(shared.gateway_secrets()["path"], router, datagw.Bridge(), p34))
     server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False, timeout_graceful_shutdown=3,
                                            proxy_headers=False, server_header=False))
     t = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True, name="community-gateway")
