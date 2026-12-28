@@ -139,5 +139,49 @@
     "size": 18765
    }
   }
+ },
+ "mkl": {
+  "name": "Intel oneAPI Math Kernel Library, inside PyTorch",
+  "version": "2026.2",
+  "license": "Intel Simplified Software License",
+  "home": "https://www.intel.com/content/www/us/en/developer/tools/oneapi/onemkl.html",
+  "platforms": {
+   "linux-x64": {
+    "url": "https://files.pythonhosted.org/packages/61/fb/0e80b495cd359d737d1a6b427387ea5f9af54d6444e6d8306330076b8c0b/onemkl_license-2026.2.0-py2.py3-none-win_amd64.whl",
+    "sha256": "971d94a133e2f10184a3be19604d7150de92b8b4631182e28eccd9c573e8a06f",
+    "size": 54912
+   },
+   "win-x64": {
+    "url": "https://files.pythonhosted.org/packages/61/fb/0e80b495cd359d737d1a6b427387ea5f9af54d6444e6d8306330076b8c0b/onemkl_license-2026.2.0-py2.py3-none-win_amd64.whl",
+    "sha256": "971d94a133e2f10184a3be19604d7150de92b8b4631182e28eccd9c573e8a06f",
+    "size": 54912
+   }
+  }
+ },
+ "openmp": {
+  "name": "Intel OpenMP runtime (libiomp5md.dll), beside PyTorch",
+  "version": "2026.2",
+  "license": "Intel End User License Agreement for Developer Tools, as a redistributable",
+  "home": "https://pypi.org/project/intel-openmp/",
+  "platforms": {
+   "win-x64": {
+    "url": "https://files.pythonhosted.org/packages/4d/80/48be9ecd8f336883256276cea461c853e21157becbaff5dee24f102be479/intel_cmplr_lic_rt-2026.2.1-py2.py3-none-win_amd64.whl",
+    "sha256": "03635e2b8bc6609e910a63264c15bcb53cfd898486b37d51be6e702d4ae47099",
+    "size": 49548
+   }
+  }
+ },
+ "vcruntime": {
+  "name": "Microsoft Visual C++ runtime, beside PyTorch",
+  "version": "14.51.36231",
+  "license": "Microsoft Software License Terms, as Distributable Code",
+  "home": "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution",
+  "platforms": {
+   "win-x64": {
+    "url": "https://files.pythonhosted.org/packages/98/33/be9ef68901200813fc174a06758b4ae48ca4eb58fa783280dd879d5fd048/msvc_runtime-14.51.36231-cp312-cp312-win_amd64.whl",
+    "sha256": "89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222",
+    "size": 2052033
+   }
+  }
  }
 }

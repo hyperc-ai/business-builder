@@ -17,9 +17,11 @@ tzdata; sys_platform == "win32"
 psutil>=6; sys_platform == "win32"
 pywinpty>=2; sys_platform == "win32"
 
-# local-model: the app's own small model for members without a HyperC key (bizbuilder/local_model.py).
-# XGBRegressor refuses to start without scikit-learn. The plain Linux and Windows builds of xgboost carry GPU code
-# (and nvidia-nccl, 350 MB); the -cpu builds do not. macOS has one build, and it needs no OpenMP library.
+# local-model: what the models that run on this computer need. First Kintsugi (community/hcb_community/kintsugi). update_lock.py
+# takes PyTorch from its own index, where the Linux build has no GPU code: the one on PyPI is 547 MB and brings Nvidia's libraries.
+torch==2.16.0
+
+# scikit-learn, and scipy with it, are there for the programs that robots write. Kintsugi uses neither.
+# xgboost is left out on purpose: only the app's own small model (bizbuilder/local_model.py) trains with it, and where Kintsugi
+# is there the app never asks that one.
 scikit-learn>=1.5
-xgboost-cpu>=3.5; sys_platform != "darwin"
-xgboost>=3.5; sys_platform == "darwin"

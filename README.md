@@ -9,15 +9,19 @@ You decide whether to spend money.
 [What leaves your computer](#what-leaves-your-computer) ·
 [Build it yourself](community/README.md)
 
-![A new business in the app: the robot waits for an answer, and what was spent so far](images/business.png)
+![A new business in the app: the robot is not started, the engine on this computer is chosen, and what was spent so far](images/business.png)
 
 This is the same app HyperC hosts for its members, in a window of its own. The app, its database, the robots and their files are on
 your computer.
 
-- **Bring your own models.** OpenAI, Anthropic, OpenRouter, DeepSeek, or a model on your computer with Ollama, LM Studio or vLLM.
-  Use them beside HyperC's models, or instead of them.
-- **Works without an account.** With a HyperC account the robots can also use HyperC's models, and its engine P34 that chooses what
-  to buy and how much.
+- **Bring your own models.** Four steps connect your ChatGPT plan, your Claude plan (in Anthropic's own Claude Code) or a DeepSeek key.
+  The app checks that a model can do the work. OpenAI, Anthropic and OpenRouter keys work too, and so does a model on your computer
+  with Ollama, LM Studio or vLLM. Use them beside HyperC's models, or instead of them.
+- **Your model writes, Kintsugi scores.** Your model writes the programs that collect data, the menus of what could be bought, and their
+  inputs. Kintsugi 7 scores each menu on your computer. That is the default, with or without an account.
+- **Works without an account.** Business Builder ships with **Kintsugi 7**, a pre-trained, open-weights PARML model
+  with about 10 million parameters across two networks. It runs on your computer and picks what to buy and how much.
+  With a HyperC account you can also use HyperC's models and choose its P34 engine.
 - **You decide about money.** The robots ask before they buy, unless you turn on autopilot. For your own models set a daily limit
   first: there is none until you do.
 - **Open source**, under the Apache License 2.0.
@@ -29,8 +33,8 @@ This is an early version. It can spend real money and run programs on your compu
 
 1. **Define.** You say what the business buys and sells, or take a ready market from the Market Store.
 2. **Discover and collect.** Robots find sources, write the programs that collect the data, and ask you what they cannot know.
-3. **Choose.** In each round the app lists what could be bought now. With a HyperC account, P34 picks what to buy and how much.
-   Without one, a simple model on your computer scores each option by itself.
+3. **Choose.** In each round the app lists what could be bought now, and picks what to buy and how much: with Kintsugi 7 on your
+   computer, or with HyperC's P34 if you choose it.
 4. **Decide.** You get a proposal with its costs and risks. You place it, or let the app do it within your limits.
 5. **Learn.** Results come back, and the next round starts from them.
 
@@ -56,20 +60,29 @@ To evaluate a trade like this, Business Builder asks three questions.
    negative or zero. When the evidence is too thin to estimate a result, the offer stays in the table with its profit
    left blank. **A blank means unknown. Zero means break-even.**
 
-### How P34 chooses trades
+### How Kintsugi and P34 choose trades
 
 The history can still be biased. If you bought only the filters you expected to sell quickly, your sales records
 tell you much more about those filters than about the ones you passed over.
 
-With a HyperC account, Business Builder sends the history and today's offers to P34. P34 uses a pre-trained tabular
-model to estimate how much each trade could earn or lose at different quantities. We call this approach
-**profit-as-regression machine learning (PARML)**. P34 uses the full set of recorded choices, including those with
-unknown outcomes, to calibrate the model to your market.
+Business Builder gives the history and today's offers to a pre-trained tabular model. It estimates how much each trade could
+earn or lose at different quantities. We call this approach **profit-as-regression machine learning (PARML)**. The model uses the
+full set of recorded choices, including those with unknown outcomes, to calibrate itself to your market.
 
-P34 proposes a **portfolio** of trades, with a quantity for each selection and an estimate of total profit.
-It can also recommend buying nothing. Even a portfolio with a positive forecast can lose money.
+The answer is a **portfolio** of trades, with a quantity for each selection and an estimate of total profit.
+It can also be to buy nothing. Even a portfolio with a positive forecast can lose money.
 
-Without a HyperC account, a simpler local model scores each offer independently.
+There are two ways to get it:
+
+- **Kintsugi 7, on your computer.** It is free, needs no account and sends your tables nowhere. This repository includes
+  both sets of weights ([v40](community/hcb_community/kintsugi/weights/v40.safetensors) and
+  [v41](community/hcb_community/kintsugi/weights/v41.safetensors)) and their
+  [checksums](community/hcb_community/kintsugi/weights/config.json).
+  So far HyperC has tested it only on simulated markets. Its forecasts can be wrong. The only outcomes it knows are those in your
+  tables: it works out none that are missing. It knows no spending limit, so check what it proposes before you pay. A small history takes seconds and
+  about half a gigabyte of memory. A large one can take minutes and up to half of the computer's memory. On another computer the answer can differ a little.
+- **P34, at HyperC.** With a HyperC account you can choose it in Settings. It also works out the outcomes that nobody recorded.
+  Business Builder then sends it the history and today's offers, and HyperC charges your account.
 
 ## What you need
 
@@ -137,14 +150,14 @@ before you replace it. Make a copy of your two folders
 
 ![The first screen: with a HyperC account, or without one](images/first-screen.png)
 
-The app asks how you want to work, and then what may be sent to HyperC.
+The app asks how you want to work, what your robots should think with, what picks the trades, and what may be sent to HyperC.
 
 - **With a HyperC account.** Press **Sign in with HyperC** and finish in your browser. Where the app says that this is not available
-  yet, make a key on your HyperC dashboard and paste it. Robots can use HyperC's models, HyperC's engine (P34) chooses what to buy
-  and how much, and the Market Store is open to you. HyperC charges what you use to your account.
-- **Without an account.** Robots use models of your own. From the Market Store only the open markets work, by their id. There is no
-  P34: a simple model on your computer scores each option by itself. It does not weigh them against each other or fit them to your
-  money, so its choices are much rougher. HyperC's data sources are not there. You can sign in later, and your businesses stay.
+  yet, make a key on your HyperC dashboard and paste it. Robots can use HyperC's models, you can choose HyperC's engine (P34), and
+  the Market Store is open to you. HyperC charges what you use to your account.
+- **Without an account.** Robots use your ChatGPT or Claude plan, a key of your own, or a model on your computer. Kintsugi 7 picks
+  what to buy and how much. From the Market Store only the open markets work, by their id. HyperC's data sources are not there. You
+  can sign in later, and your businesses stay.
 
 Robots open web pages in a browser of their own. It is not part of the installer: the app offers to download it (about 120 MB).
 
@@ -153,22 +166,40 @@ again, use another account, replace the key, or sign out. When a key ends, the r
 
 ## Your own models
 
+![The steps to your own models: ChatGPT plan, Claude plan or DeepSeek](images/setup.png)
+
+**Set up my models** on the first screen, or **Set up step by step** under **Models**, leads you through four steps: choose, connect,
+check, ready. You choose your ChatGPT plan, your Claude plan or DeepSeek. The app then asks the model four short questions.
+Robots do not work with a model that fails them. For a Claude plan it checks only that Claude Code is installed and signed in, and
+without a HyperC account it asks for the second model that the supervisor and the Business chat need.
+
 ![The Models page: a model server on this computer was found](images/models.png)
 
-Under **Models** you can add OpenAI, Anthropic, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM, or any server with an
+Under **Models** you can also add OpenAI, Anthropic, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM, or any server with an
 OpenAI-compatible address, and use them beside HyperC's models or instead of them. Press **Test** before you give a model to the
 robots: the app tries what a robot needs, and does not give a model work it failed at.
 
-- The provider bills you. **There is no daily limit until you set one** under **Models**. The app can count and limit only what it knows
+- **ChatGPT plan.** Press **Continue with ChatGPT** and allow the app on OpenAI's page. Robots then use GPT-6.2 Sol unless you choose
+  another model. What they do counts toward your plan's limits.
+- **Claude plan.** The app installs Anthropic's Claude Code, and you sign in inside that program. The app never sees your sign-in.
+  Robots then use the newest Sonnet of your plan. Anthropic's [terms](https://www.anthropic.com/legal/consumer-terms) apply: plans
+  are meant for ordinary individual use, and robots run unattended. The Business chat and the short calls between the robots' steps
+  cannot use a Claude plan and need a second model. Claude Code is not offered on Windows yet.
+- **DeepSeek.** Paste a key from your DeepSeek account and, if you want, set a daily limit in dollars. The app knows DeepSeek's prices for
+  its Flash model.
+- The provider bills you for a key. **There is no daily limit until you set one**, in these steps or under **Models**. The app can count and limit only what it knows
   the price of. For most providers you enter the prices yourself; until then the cost shows as $0. Set a limit at the provider too.
-- HyperC Bot and the Business chat always use HyperC's models, and HyperC charges them to your account.
+- The Business chat and HyperC Bot's deep mode use the model your robots use. If your robots work in Claude Code, the chat needs a second
+  model. It uses HyperC's, which costs credits, only after you allow it. HyperC Bot's quick answers use HyperC's models when you are
+  signed in.
 - A robot needs a model that can use tools and has room for a long task: 64,000 tokens or more. Small local models often fail at
   this.
 - If Ollama or LM Studio runs on your computer, the app finds it and offers it. It says so when a model's context is set too small, and
   how to make it larger.
 - When a model you gave to the robots stops working, they wait. They never move to HyperC's paid models by themselves.
 - Keys are kept encrypted on your computer, and robots cannot ask the app for them. Without a closed space (below) a robot could
-  still read them from the disk, because what opens them lies beside them.
+  still read them from the disk, because what opens them lies beside them. A robot that works in Claude Code can read that program's
+  sign-in, and one that works in Codex can read Codex's.
 
 ## What leaves your computer
 
@@ -179,23 +210,36 @@ Three switches are **off** until you turn them on, on the first screens or later
 - robots' ideas for the product: the text, with the name, market and stage of the business it is about
 - repeated failures of P34: the error, the business's name and market, and the robot's notes
 
+Three more switches, also **off**, are under **Help improve HyperC's models**. You can send HyperC your business descriptions, the code
+robots wrote to collect and prepare data, and the robots' conversations, to train and improve its models. HyperC may publish those
+models. People at HyperC who work on them can read what you send. HyperC does not sell or publish it. The app first removes saved
+passwords and keys, e-mail addresses and folder names. **It cannot find everything**: names of people and companies can remain. You can
+see an example before you agree. Each item waits 24 hours, and you can read it and remove it. It goes without your name or account.
+What ChatGPT or Claude made is not sent, because the terms of OpenAI and Anthropic restrict training other companies' models on what
+their models write.
+
+HyperC keeps an item for one year at most, and you can have what was sent deleted before. HyperC moves it to a storage server, and
+deleting it there can take a few days. Copies in backups can stay longer, and what a model has already learned from it cannot be taken back. HyperC does not keep your internet address with the data, but its web
+server's log has the address and the time for about two weeks.
+
 The rest depends on what you use:
 
 | To | What | When |
 |---|---|---|
-| HyperC | a request without your name that asks whether sign-in is available | without an account: when the app starts, and now and then after |
+| HyperC | requests without your name that ask whether sign-in and the store are available | without an account: when the app starts, and now and then after |
 | HyperC | questions about your account: balance, plan, models, market updates | with an account: about once a minute while the app is open |
 | HyperC | the business's name and what waits for you, to send you an e-mail | with an account, by itself, unless you turn off the e-mails on the Positions page |
 | HyperC | the prompts and answers of robots, with whatever business data is in them | when a robot uses one of HyperC's models |
-| HyperC | the business's options and past results | when P34 works out what is worth doing |
-| HyperC | a sample of the business's items with their names, prices, sales and results | by itself after P34 has checked the business's data, with a HyperC account |
-| HyperC | rows of a table in the business's folder | when a robot asks P34 for a forecast from it, with a HyperC account |
-| HyperC | new columns for the business's past options, and the robot's notes on them | when a robot asks P34 whether they help, with a HyperC account |
+| HyperC | the business's options and past results | when P34 works out what is worth doing, only while you have chosen HyperC's engine |
+| HyperC | the descriptions, code and conversations you chose to send, under a random number | only if you turned it on, 24 hours after each item was made |
+| HyperC | a sample of the business's items with their names, prices, sales and results | by itself after P34 has checked the business's data, only while you have chosen HyperC's engine |
+| HyperC | rows of a table in the business's folder | when a robot asks P34 for a forecast from it, only while you have chosen HyperC's engine |
+| HyperC | new columns for the business's past options, and the robot's notes on them | when a robot asks P34 whether they help, only while you have chosen HyperC's engine |
 | HyperC | your message, the page's address and a picture of the page, unless you uncheck it | when you press **Send feedback** |
 | HyperC | what you look for, buy, publish or write to support | when you use the store, support and other HyperC services |
 | GitHub | a request for the list of releases. It says nothing about you or the app; GitHub sees your internet address | a minute after each start and then once a day, unless you turn off **Tell me about new versions** in the app's menu |
-| your model provider | the prompts and answers of robots | when a robot uses your own model. Your HyperC key is never sent there |
-| websites | what any visitor sends, from your own internet address | when robots collect data or work on a site |
+| your model provider | the prompts and answers of robots and of the Business chat | when they use your own model or your ChatGPT plan. Your HyperC key is never sent there |
+| websites | what any visitor sends, from your own internet address | when robots collect data or work on a site. One of these sites, t5market.com, is HyperC's |
 | Microsoft (Bing) | the words a robot searches for | when a robot searches the web without HyperC's search |
 | jsDelivr | a download | when you open the terminal in the app |
 | the makers of Codex, Claude Code or Grok | a download, your sign-in, and then the prompts of those robots | only if you sign in to one of these agents in the app |
@@ -219,6 +263,11 @@ member has a separate machine. Settings says which of these is true for you, und
 
 On all systems robots can use your internet connection, and reach other devices in your network.
 
+**The Business chat and HyperC Bot's deep mode** need such a closed space. Windows and Mac have none, and some Linux systems have none that
+works. There both are off until you turn them on, at your own risk. Their programs can then read, change and delete your files, use
+programs and accounts you are signed in to, and reach the internet and your network. The app tells them to ask before big changes, but
+nothing can stop them. Keep a backup. You can turn them off in Settings.
+
 If there is no closed space on your system and you keep private files on the computer, make a separate user account for Business
 Builder and run it there. A web page can contain text that tries to give a robot orders, so do not give the app access to accounts or
 amounts you could not stand to lose.
@@ -233,27 +282,27 @@ Whoever can use your account on this computer can use the app. It has no passwor
 - HyperC's data gateway (its scrapers), until HyperC offers it to apps outside its own machines. Robots collect data with your own
   connection
 - achievements, and help from HyperC's staff inside your app
-- on Windows and Mac, and on Linux without a closed space: the Business chat and the deep mode of HyperC Bot. They work only in a closed
-  space
 - on Windows and Mac: HyperC Bot's own Chrome
 
-HyperC does not have a copy of your businesses. **Back up the two folders named below.** Without the first one your keys cannot be
+HyperC has no copy of your businesses that you could get back. **Back up the two folders named below.** Without the first one your keys cannot be
 read again.
 
 ## Where things are, and how to remove the app
 
 | Folder in your home folder | What is in it |
 |---|---|
-| `.hyperc-business` | the database, your encrypted keys, logs, the robots' browser |
+| `.hyperc-business` | the database, your encrypted keys, logs, the robots' browser, the fits made on this computer |
 | `hyperc-business` | your businesses: data, programs and results of the robots |
 
-1. Sign out in the app. This removes the key the sign-in made. A key you pasted yourself stays valid until you delete it on your
+1. If you sent data to improve HyperC's models and want it deleted, press **Turn off and delete everything** in Settings first, and wait
+   until Settings no longer says that HyperC has not confirmed it. Without the app's folder nobody can ask for that.
+2. Sign out in the app. This removes the key the sign-in made. A key you pasted yourself stays valid until you delete it on your
    HyperC dashboard.
-2. Turn off **Start when I log in** in the app's menu if you turned it on, then choose **Quit and stop robots**.
-3. Remove the program. Windows: Settings, Apps. Mac: move it from Applications to the Trash. Debian and Ubuntu:
+3. Turn off **Start when I log in** in the app's menu if you turned it on, then choose **Quit and stop robots**.
+4. Remove the program. Windows: Settings, Apps. Mac: move it from Applications to the Trash. Debian and Ubuntu:
    `sudo apt remove hyperc-business-builder`. AppImage: delete the file.
-4. Your businesses are still there. To delete them too, for good, delete the two folders above.
-5. What is left is small, except on Linux with the AppImage, which keeps a copy of the app's parts (over 1 GB):
+5. Your businesses are still there. To delete them too, for good, delete the two folders above.
+6. What is left is small, except on Linux with the AppImage, which keeps a copy of the app's parts (about 2 GB):
    - Linux: `~/.config/hyperc-business-builder` and `~/.local/share/hyperc-business-builder`
    - Windows: `%APPDATA%\HyperC Business Builder`
    - Mac: `~/Library/Application Support/HyperC Business Builder`
@@ -268,7 +317,7 @@ Questions and problems: open an issue here, or write to support@hyperc.com. For 
 | Folder | What is in it |
 |---|---|
 | `bizbuilder/` | the app, the same code HyperC runs for its members. Changed only by releases |
-| `community/` | what makes it run on your computer: the desktop window, sign-in, your own models, the Windows layer, the installers |
+| `community/` | what makes it run on your computer: the desktop window, sign-in, your own models, Kintsugi and the engine around it, the Windows layer, the installers |
 
 The code is under the [Apache License 2.0](LICENSE). [NOTICE](NOTICE) lists the work of others in it. HyperC's name, logo and
 services are not part of that licence. Using HyperC's services is subject to HyperC's terms.

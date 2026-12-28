@@ -33,6 +33,8 @@ import sys
 import time
 
 LINUX = sys.platform.startswith("linux")
+MAC = sys.platform == "darwin"
+PS = "/bin/ps"
 MARK = "HCB_COMMUNITY_RUN"             # in the environment of everything we start for a robot: "<app pid>:<app's home>"
 GRACE_S = 4.0                          # SIGTERM, then SIGKILL after this (the app itself waits 5 s, then kills the group)
 AFTER_S = 1.0                          # what a robot left behind when it was stopped gets this long
@@ -269,6 +271,11 @@ def jail_argv(cmd: list[str], *, bwrap: str, also: tuple = ()) -> list[str]:
     order = sorted(shown.items(), key=lambda kv: (len(pathlib.Path(kv[0]).parts), kv[0]))
     for path, rw in order:
         argv += ["--bind" if rw else "--ro-bind", path, path]
+    from bizbuilder import runtimes
+    if cmd[0] != runtimes.claude_binary():            # Claude Code's folder holds the member's sign-in: for itself alone.
+        claude = _real(runtimes.CLAUDE_DIR)           # (made here, so that a later sign-in is hidden from this robot too)
+        claude.mkdir(mode=0o700, parents=True, exist_ok=True)
+        argv += ["--tmpfs", str(claude)]
     # The link itself is gone with what was covered, unless it lies in a folder shown again: the folder it leads to is
     # shown under the link's name as well.
     tops = [pathlib.Path(path) for path in shown]
@@ -503,8 +510,14 @@ def strays(home: str, app_pid: int | None = None) -> set[int]:
 
 
 def sweep(home: str, app_pid: int | None = None, grace: float = 2.0) -> int:
-    """End everything `strays` finds. How many there were."""
-    return _end(lambda: strays(home, app_pid), grace) if LINUX else 0
+    """End everything that still runs for the robots of the app with this home. How many there were."""
+    if LINUX:
+        return _end(lambda: strays(home, app_pid), grace)
+    if not MAC:
+        return 0
+    # (the home may hold spaces, and one home may begin like another: the next variable or the end must follow)
+    mark = re.compile(rf"(?:^|\s){MARK}={app_pid or '[0-9]+'}:{re.escape(home)}(?:\s+[^\s=]+=|\s*$)")
+    return _end(lambda: _shown_with(mark), grace)
 
 
 def end_run(run_id: str, grace: float = 2.0) -> int:
@@ -512,17 +525,24 @@ def end_run(run_id: str, grace: float = 2.0) -> int:
     mark = f"HCB_RUN={run_id}"
     if LINUX:
         return _end(lambda: _started_with(lambda e: e == mark.encode()), grace)
-    return _end(lambda: _shown_with(mark), grace) if sys.platform == "darwin" else 0
+    return _end(lambda: _shown_with(re.compile(rf"(?:^|\s){re.escape(mark)}(?:\s|$)")), grace) if MAC else 0
 
 
-def _shown_with(mark: str) -> set[int]:
-    """On a Mac: `ps -E` shows the environment of this user's own programs after the command."""
+def _shown_with(mark: re.Pattern) -> set[int]:
+    """On a Mac there is no /proc: `ps -E` shows the environment of this user's own programs after the command. macOS keeps
+    that of its own programs (/bin/sleep) to itself, so whatever runs below a program that was found counts as well."""
     try:
-        out = subprocess.run(["/bin/ps", "-axwwE", "-o", "pid=,command="], capture_output=True, timeout=10).stdout
+        out = subprocess.run([PS, "-axwwE", "-o", "pid=,ppid=,command="], capture_output=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return set()
-    rows = [line.split(None, 1) for line in out.decode("utf-8", "replace").splitlines()]
-    return {int(r[0]) for r in rows if len(r) == 2 and r[0].isdigit() and mark in r[1].split()} - {os.getpid()}
+    rows = [line.split(None, 2) for line in out.decode("utf-8", "replace").splitlines()]
+    rows = [(int(r[0]), int(r[1]), r[2]) for r in rows if len(r) == 3 and r[0].isdigit() and r[1].isdigit()]
+    found = {pid for pid, _, said in rows if mark.search(said)} - {os.getpid()}
+    more = found
+    while more:
+        more = {pid for pid, parent, _ in rows if parent in more} - found - {os.getpid()}
+        found |= more
+    return found
 
 
 def _end(find, grace: float) -> int:
@@ -694,7 +714,7 @@ def guard(app_pid: int, home: str) -> None:
 
 def start_guard() -> subprocess.Popen | None:
     from . import shared
-    if not LINUX:
+    if not LINUX and not MAC:                         # (Windows closes the app's job, and with it all it started)
         return None
     try:
         return subprocess.Popen([sys.executable, "-I", "-S", os.path.abspath(__file__), "--guard", str(os.getpid()),

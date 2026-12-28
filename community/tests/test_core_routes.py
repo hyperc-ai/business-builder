@@ -45,8 +45,12 @@ def test_a_businesss_folder_is_opened_for_the_member_only(tmp_path):
 
 
 def test_what_cannot_work_here_is_not_shown(monkeypatch):
-    from hcb_community import routes
-    monkeypatch.setattr(routes, "sys", types.SimpleNamespace(platform="win32"))
+    from hcb_community import agents_own, routes
+
+    def on(platform):
+        for m in (routes, agents_own):
+            monkeypatch.setattr(m, "sys", types.SimpleNamespace(platform=platform))
+    on("win32")
     assert "claude" in routes.hidden()                            # Claude Code's installer does not support Windows
-    monkeypatch.setattr(routes, "sys", types.SimpleNamespace(platform="darwin"))
+    on("darwin")
     assert "claude" not in routes.hidden() and len(json.dumps(routes.hidden())) > 2

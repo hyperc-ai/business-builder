@@ -12,7 +12,8 @@ import time
 
 PATIENCE_S = (0.02, 0.05, 0.1, 0.2, 0.4)              # how often, and after how long, a file that was refused is tried again
 _home: pathlib.Path | None = None
-_secrets = {"path": secrets.token_urlsafe(32), "token": "local-" + secrets.token_urlsafe(32)}
+_secrets = {"path": secrets.token_urlsafe(32), "token": "local-" + secrets.token_urlsafe(32),
+            "p34": "p34-here-" + secrets.token_urlsafe(32)}
 
 
 def set_home(home: pathlib.Path | None) -> None:
@@ -83,6 +84,7 @@ def write_json(name: str, value) -> None:
 
 
 def gateway_secrets() -> dict:
-    """{path, token}: the random path of the data gateway's bridge, and the bearer the model router takes. New at every
-    start and in no file: no robot outlives the app, so nobody needs the old ones. Neither is ever shown or logged."""
+    """{path, token, p34}: the random path of the data gateway's bridge, the bearer the model router takes, and the one the
+    P34 on this computer takes (robots never get that one). New at every start and in no file: no robot outlives the app, so
+    nobody needs the old ones. None is ever shown or logged."""
     return dict(_secrets)

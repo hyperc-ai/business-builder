@@ -39,6 +39,7 @@ EVENT_TICKS = 60                # an event, for Codex: it counts events, not com
 CHARGE = {"X-Bizhub-Charge-Usd": "0"}
 GONE = 499
 MAIN = "agent"                  # X-HCB-Source of a robot's own work; the app's short calls carry other names
+LONG = ("chat", "bot.codex")    # and of these: the member's own agents in the app, which need what a robot needs
 
 _tasks: set[asyncio.Task] = set()
 _known: set[str] = set()                        # hashes of the bearers that were right once in this process
@@ -296,7 +297,8 @@ async def call(path: str, request: Request) -> Response:
         if t is None:
             return _refusal(400, "model_not_found", f"{model} is not on the Models page any more. Choose another robot "
                             "model there.")
-        if (request.headers.get("x-hcb-source") or MAIN) != MAIN and (why := registry.why_not(model, "small")):
+        source = request.headers.get("x-hcb-source") or MAIN
+        if source != MAIN and (why := registry.why_not(model, "robot" if source in LONG else "small")):
             return _refusal(400, "model_unfit", f"{why} Test it again or choose another model in Models.")
         return await _own(request, t, body, path == "chat/completions")
     except Gone:
@@ -327,7 +329,10 @@ def _stand_in(model: str, source: str) -> str:
         raise ProviderError(400, "not_signed_in", f"{robot_models.label(model) if model else 'This model'} is one of "
                             "HyperC's models, and you are not signed in to HyperC. Sign in, or choose one of your own in "
                             "Models.")
-    mine = registry.stand_in()
+    mine = registry.stand_in("robot" if source in LONG else "small")
+    if not mine and source in LONG:
+        raise ProviderError(400, "model_not_found", "There is no model that can do this work now. Choose one for robots in "
+                            "Models, or sign in to HyperC.")
     if not mine:
         raise ProviderError(400, "model_not_found", "The supervisor has no model it can use now. Choose one in "
                             "Models, or sign in to HyperC.")

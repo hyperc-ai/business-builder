@@ -60,6 +60,11 @@ class Target:
     @property
     def key(self) -> str:
         from bizbuilder import vault
+        if self.kind.plan:
+            from .. import chatgpt
+            return chatgpt.token()
+        if self.provider.get("trial_key"):      # (discover.py: a new key that is not saved yet)
+            return self.provider["trial_key"]
         return vault.secret(VAULT + self.pid)
 
     @property
@@ -72,11 +77,19 @@ class Target:
 def _load() -> list[dict]:
     d = shared.read_json(FILE, {})
     ps = d.get("providers") if isinstance(d, dict) else None
-    return [p for p in ps or [] if isinstance(p, dict) and p.get("kind") in presets.KINDS and PID.match(str(p.get("id")))
-            and isinstance(p.get("models"), list)]
+    out = [p for p in ps or [] if isinstance(p, dict) and p.get("kind") in presets.KINDS and PID.match(str(p.get("id")))
+           and isinstance(p.get("models"), list)]
+    for p in out:
+        if presets.KINDS[p["kind"]].plan:
+            from .. import chatgpt
+            p["base_url"], off = chatgpt.api(), chatgpt.why_off()
+            for m in p["models"]:                     # (signed out: in the list, and in no role)
+                m["off"] = off
+    return out
 
 
 def _save(ps: list[dict]) -> None:
+    ps = [{**p, "models": [{k: v for k, v in m.items() if k != "off"} for m in p["models"]]} for p in ps]
     shared.write_json(FILE, {"v": 1, "providers": ps})
 
 
@@ -147,7 +160,7 @@ def _needs_prices(p: dict) -> None:
     bare = [m["label"] for m in p["models"] if not m.get("prices")]
     if bare:
         raise Invalid(f"A daily limit needs prices, and these have none: {', '.join(bare[:5])}. Enter their prices per "
-                      "1M tokens (the provider's price page has them), or remove the limit.")
+                      "1M tokens (the provider's price page has them), or remove the limit.", code="no_price")
 
 
 # ---- providers
@@ -156,11 +169,29 @@ def _new_id(ps: list[dict], kind: str, label: str) -> str:
     """An id nobody has, nor had today: a daily limit counts by it, and starts at 0 for a new provider."""
     base = kind if kind != "custom" else re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:20] or "custom"
     base = base if len(base) >= 2 else f"{base}-server"
-    used, n, pid = {p["id"] for p in ps} | set(_spent_today()), 1, base
+    used, n, pid = {p["id"] for p in ps} | set(_spent_today()) | {PLAN_ID}, 1, base
     while pid in used:
         n += 1
         pid = f"{base[:20]}-{n}"
     return pid
+
+
+PLAN_ID = "chatgpt"
+
+
+def plan_provider() -> dict:
+    """The member's ChatGPT plan as a provider; made at the first sign-in. (A server the member named "chatgpt" before keeps
+    that id, and the plan gets another.)"""
+    with _lock:
+        ps = _load()
+        had = next((p for p in ps if presets.KINDS[p["kind"]].plan), None)
+        if had:
+            return had
+        k = presets.KINDS["chatgpt"]
+        p = {"id": PLAN_ID if all(p["id"] != PLAN_ID for p in ps) else "chatgpt-plan", "kind": k.kind, "label": k.label,
+             "base_url": k.base_url, "daily_usd_limit": None, "max_parallel": k.parallel, "created_at": time.time(), "models": []}
+        _save([*ps, p])
+        return provider(p["id"])                      # (with the address that is called: _load)
 
 
 def _spent_today() -> dict[str, float]:
@@ -175,6 +206,8 @@ def add_provider(kind: Any, label: Any = "", base_url: Any = None, key: Any = No
     k = presets.KINDS.get(str(kind))
     if not k:
         raise Invalid("Choose the kind of provider from the list.")
+    if k.plan:
+        raise Invalid("Press Continue with ChatGPT: a plan is signed in to, not added with a key.")
     key = _key(key)
     if k.key == "required" and not key:
         raise Invalid(f"{k.label} needs a key. You find it at {k.key_url}")
@@ -207,6 +240,12 @@ def _with_version(k: presets.Kind, url: str) -> str:
     return url + "/v1" if k.local and url.count("/") == 2 else url
 
 
+def trial(pid: str, key: Any) -> dict:
+    """The provider as it would be with another key. Nothing is saved."""
+    p, key = provider(pid), _key(key)
+    return {**p, "trial_key": key} if key and not presets.KINDS[p["kind"]].plan else p
+
+
 def _put_key(p: dict, key: str) -> None:
     from bizbuilder import vault
     vault.put(VAULT + p["id"], kind="api_key", secret=key, notes=f"Key for {p['label']} (Models)")
@@ -220,6 +259,8 @@ def edit_provider(pid: str, patch: dict) -> dict:
 
     def go(p: dict) -> None:
         k = presets.KINDS[p["kind"]]
+        if k.plan and set(patch) - {"label", "max_parallel"}:
+            raise Invalid("A ChatGPT plan has no key, no address and no limit in dollars here. You manage its usage in ChatGPT.")
         if "label" in patch:
             p["label"] = _label(patch["label"], k.label)
         moved = False
@@ -306,8 +347,8 @@ def add_model(pid: str, body: dict, facts: dict | None = None) -> dict:
         ctx = body.get("context_window")
         if ctx is not None:
             m["context_window"] = _count(ctx, "The context length", 1_000, 100_000_000)
-        elif facts.get("context_window") and not m["context_window"]:
-            m["context_window"] = facts["context_window"]
+        elif not m["context_window"]:
+            m["context_window"] = facts.get("context_window") or k.contexts.get(name)
         if "prices" in body:
             m["prices"] = _prices(body["prices"])
         elif not m["prices"]:
@@ -425,7 +466,7 @@ def passed(m: dict, role: str) -> bool | None:
 def fits(m: dict, role: str) -> bool:
     """Whether a model may take a role: "robot" (an execution robot) or "small" (the in-app robots). An untested model
     may be chosen."""
-    return passed(m, role) is not False and long_enough(m, role)
+    return not m.get("off") and passed(m, role) is not False and long_enough(m, role)
 
 
 def models() -> list[tuple[dict, dict]]:
@@ -463,17 +504,17 @@ def free(p: dict) -> bool:
         return False
 
 
-def stand_in() -> str | None:
-    """The own model that writes the app's short texts while nobody is signed in. A choice stays the choice, also when it
-    cannot be used now. For somebody who left HyperC, one that costs money is never taken unasked."""
+def stand_in(role: str = "small") -> str | None:
+    """The own model that writes the app's short texts while nobody is signed in, and with "robot" the one behind the chat
+    and the bot. A choice stays the choice, also when it cannot be used now. For somebody who left HyperC, one that costs money is never taken unasked."""
     from .. import seeds
-    want = choice("small")
+    want = choice(role)
     if want:
         t = find(want)
-        return want if t and fits(t.model, "small") else None
+        return want if t and fits(t.model, role) else None
     if seeds.state().get("left_hyperc"):
-        return next((m["id"] for p, m in models() if free(p) and fits(m, "small")), None)
-    return default("small")
+        return next((m["id"] for p, m in models() if free(p) and fits(m, role)), None)
+    return default(role)
 
 
 def why_not(mid: str, role: str) -> str:
@@ -484,6 +525,8 @@ def why_not(mid: str, role: str) -> str:
     m = t.model
     if fits(m, role):
         return ""
+    if m.get("off"):
+        return str(m["off"])
     if passed(m, role) is False:
         bad = next((c["words"] for c in m["test"]["checks"] if c["key"] in NEEDS[role] and not c["ok"]), "")
         return f"{m['label']} did not pass its test for this role. {bad}".strip()
@@ -527,6 +570,7 @@ def view(p: dict, today_usd: float) -> dict:
     from bizbuilder import vault
     return {"id": p["id"], "kind": p["kind"], "label": p["label"], "base_url": p["base_url"],
             "key_set": bool(vault.secret(VAULT + p["id"])), "wire": presets.KINDS[p["kind"]].wire,
+            "plan": presets.KINDS[p["kind"]].plan,
             "daily_usd_limit": p.get("daily_usd_limit"), "max_parallel": p["max_parallel"],
             "spend": {"today_usd": today_usd},
             "models": [{"id": m["id"], "model": m["model"], "label": m["label"],

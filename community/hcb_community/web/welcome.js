@@ -1,7 +1,11 @@
 // The first-run page (#/welcome), once after the first sign-in or skip: what robots can reach on this computer, what the
 // app may send to HyperC (three choices, all off), the robots' browser. Settings has all of it later.
 import { api, h, busyButton, sw } from "../../static/js/core.js";
-import { S, browserFact, isolationFact, loadState, noModel, press, put, setState, spinner, takeNext, whileHere, wordsOf } from "./shared.js";
+import * as engine from "./engine.js";
+import * as plans from "./plans.js";
+import * as share from "./share.js";
+import * as unrestricted from "./unrestricted.js";
+import { S, browserFact, isolationFact, loadState, needsSecond, noModel, press, put, setState, spinner, takeNext, whileHere, wordsOf } from "./shared.js";
 
 /** The three choices: the setting's name in the app, and exactly what goes to HyperC when it is on. */
 export const PRIVACY = [
@@ -30,7 +34,10 @@ export function draw(page) {
   function build() {
     const st = S.state, error = h("div", { class: "banner error", role: "alert", hidden: true });
     for (const [k] of PRIVACY) choice[k] = !!(st.privacy && st.privacy[k]);
-    const models = noModel();
+    const last = h("button", { class: "btn primary hcbc-big", onclick: e => go(e) });
+    const label = () => { last.textContent = needsSecond() ? "Next: choose a second model" : noModel() ? "Next: choose a model" : "Open Business Builder"; };
+    label();
+    whileHere(label);
     // a switch is saved when it is pressed: the page may be left by another way than its button
     const save = async (k, v) => {
       choice[k] = v;
@@ -40,7 +47,7 @@ export function draw(page) {
     };
     const sent = h("p", { class: "small dim" });
     const say = () => { sent.textContent = (PRIVACY.some(([k]) => choice[k]) ? "Only what is turned on below is sent." : "All three are off. Nothing below is sent unless you turn it on.")
-      + (st.signed_in ? " The services you use with your account, such as P34 and HyperC's models, get what they need to do their work." : ""); };
+      + (st.signed_in ? ` The services you use with your account, such as ${st.engine && st.engine.in_force === "local" ? "" : "P34 and "}HyperC's models, get what they need to do their work.` : ""); };
     say();
     const tell = err => { put(error, h("div", null, wordsOf(err))); error.hidden = false; };
     const go = async e => {
@@ -48,11 +55,13 @@ export function draw(page) {
       await busyButton(btn, async () => {
         try { setState(await api("community/welcome", { body: choice })); }
         catch (err) { tell(err); return; }
-        location.replace(models ? "#/models" : takeNext() || "#/");
+        location.replace(noModel() || needsSecond() ? "#/setup" : takeNext() || "#/");
       });
     };
     put(body, h("h1", null, "Before you start"),
+      h("p", { class: "dim" }, "Choose what your robots think with. You can leave the rest as it is and change it in Settings."),
       h("section", { class: "card", "aria-label": "This computer" }, h("h2", null, "Robots on this computer"), isolationFact(), browserFact()),
+      plans.section(), engine.section(), unrestricted.section(),
       h("section", { class: "card", "aria-label": "What is sent to HyperC" }, h("h2", null, "What may be sent to HyperC"),
         sent,
         PRIVACY.map(([k, label, words]) => {
@@ -60,9 +69,10 @@ export function draw(page) {
           el.querySelector("input").setAttribute("aria-describedby", `hcbc-${k}`);
           return h("div", { class: "hcbc-choice" }, el, h("div", { class: "small dim", id: `hcbc-${k}` }, words));
         })),
+      share.section(),
       error,
       h("div", { class: "row spread" }, h("span", { class: "small dim" }, "You can change all of this in Settings."),
-        h("button", { class: "btn primary hcbc-big", onclick: go }, models ? "Next: choose a model" : "Open Business Builder")));
+        last));
   }
   paint();
   whileHere(paint);

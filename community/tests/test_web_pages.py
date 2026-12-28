@@ -38,7 +38,7 @@ def width(request):
 def test_reload_and_history(browser, skipped, width):
     tab = Tab(browser, skipped, width)
     p = tab.open("#/models").page
-    heads = {"#/models": "Models", "#/login": "Business Builder", "#/welcome": "Before you start", "#/settings": "Settings"}
+    heads = {"#/models": "Models", "#/login": "Business Builder", "#/welcome": "Before you start", "#/setup": "Set up your own models", "#/settings": "Settings"}
     for hash_, head in heads.items():
         tab.go(hash_)
         p.get_by_role("heading", name=head, exact=True).first.wait_for()
@@ -72,7 +72,7 @@ def test_no_flicker(browser, skipped):
         const m = document.getElementById("main");
         if (/Not found|Log in with your P34/i.test(m.innerText) || (m.querySelector('input[type=password]') && !m.querySelector('.hcbc-page'))) window.__seen.push(m.innerText.slice(0, 80));
         window.__raf = requestAnimationFrame(look); }; look(); }""")
-    for hash_ in ("#/login", "#/models", "#/welcome", "#/models", "#/login"):
+    for hash_ in ("#/login", "#/models", "#/setup", "#/welcome", "#/models", "#/login"):
         tab.go(hash_)
         p.wait_for_timeout(400)
     assert p.evaluate("window.__seen") == []
@@ -163,9 +163,10 @@ def test_what_own_models_cost(browser, on_own_models):
     fields.nth(1).wait_for()                                    # the robots' model and the supervisor's
     p.get_by_role("heading", name="HyperC robot").wait_for()
     shown = p.inner_text("#main")
-    for wrong in ("0 cached", "credits per 1M", "Robot spend /", "LLM provider", "Own DeepSeek API key", "Full P34 fits", "the default HyperC-provided",
+    for wrong in ("0 cached", "credits per 1M", "Robot spend /", "LLM provider", "Own DeepSeek API key", "the default HyperC-provided",
                   "your P34 key", "Robots today", "cloud browser runs"):
         assert wrong not in shown, wrong
+    assert ("Full P34 fits" in shown) == (app.state()["engine"]["in_force"] == "local")          # (a limit of the engine here too)
     assert p.locator('option[value="' + app.mid + '"]').first.text_content() == "Large (My server) · 200k window"
     p.get_by_text("What your own models may cost a day is set for each provider, on the Models page.").wait_for()
     assert not p.locator('select[aria-label="P34 API mode"]').is_visible()
@@ -429,7 +430,7 @@ def test_the_browser_download(browser, tmp_path):
         p.get_by_role("button", name="Try again").wait_for(timeout=60_000)
         assert p.get_by_text("The robots' browser could not be installed").count() == 1
         p.get_by_role("button", name="Next: choose a model").click()        # not a condition for going on
-        tab.at("#/models")
+        tab.at("#/setup")
         assert not p.locator("#chatbtn").is_visible()
         tab.go("#/settings")
         p.get_by_role("region", name="This computer").get_by_text("Not on this computer").wait_for()
@@ -491,3 +492,12 @@ def test_the_state_cannot_be_read(browser, skipped):
     tab.clean("500 GET /api/community/state")
     tab.close()
 
+
+def test_web_pages_the_readme_says_what_the_first_pages_ask():
+    root = pathlib.Path(__file__).parents[2]
+    ours = root / "community" / "public" / "README.md"           # (in the public repository it is the first README)
+    text = " ".join((ours if ours.exists() else root / "README.md").read_text(encoding="utf-8").split())
+    for said in ("how you want to work, what your robots should think with, what picks the trades, and what may be sent to HyperC",
+                 "A robot that works in Claude Code can read that program's sign-in, and one that works in Codex can read Codex's.",
+                 "a copy of the app's parts (about 2 GB)"):
+        assert said in text, said

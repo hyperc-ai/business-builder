@@ -24,11 +24,19 @@ class Kind:
     effort_field: str = ""              # chat wire: "" none, "flat" reasoning_effort, "nested" reasoning.effort
     forced_tools: bool = True           # takes tool_choice "required" and a named tool
     prices: dict = field(default_factory=dict)      # model -> {hit, miss, out}, USD per 1M tokens, the public list
+    contexts: dict = field(default_factory=dict)    # model -> its context length, where the provider's list has none
+    plan: bool = False                  # a plan the member signs in to (chatgpt.py): no key, no price, one of it
 
 
 KINDS: dict[str, Kind] = {k.kind: k for k in (
     Kind("openai", "OpenAI", "responses", "https://api.openai.com/v1", "required", "https://platform.openai.com/api-keys",
          "Uses your OpenAI account. OpenAI bills you for every call.", apply_patch=True),
+    # (the context lengths: OpenAI's own list of models in its open-source Codex, December 2026)
+    Kind("chatgpt", "ChatGPT plan", "responses", "https://api.openai.com/v1", "none", None,
+         "Uses the ChatGPT plan you have.", plan=True, parallel=4, apply_patch=True,
+         contexts={"gpt-6.3-astra": 272_000, "gpt-6.2-sol": 500_000, "gpt-6.2-astra": 272_000, "gpt-6-astra": 272_000,
+                   "gpt-6.1-sol": 500_000, "gpt-6.1-terra": 500_000, "gpt-6-sol": 272_000, "gpt-6-luna": 272_000,
+                   "gpt-5.6-sol": 272_000, "gpt-5.6-terra": 272_000, "gpt-5.6-luna": 272_000, "gpt-5.5": 272_000}),
     Kind("anthropic", "Anthropic (Claude)", "messages", "https://api.anthropic.com", "required",
          "https://platform.claude.com/settings/keys",
          "Uses your Claude Console account, not a claude.ai plan. Anthropic bills you for every call.",
@@ -90,6 +98,6 @@ def times(k: Kind, model: str, prices: dict | None, tokens: int, at: float) -> t
 
 
 def listing() -> list[dict]:
-    """The presets as the page shows them."""
+    """The presets as the page shows them. A plan is not among them: it is signed in to, not added with a key."""
     return [{"kind": k.kind, "label": k.label, "base_url": k.base_url, "key": k.key, "key_url": k.key_url,
-             "note": k.note} for k in KINDS.values()]
+             "note": k.note} for k in KINDS.values() if not k.plan]

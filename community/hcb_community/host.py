@@ -143,6 +143,22 @@ def _why(e: OSError) -> str:
     return e.strerror or type(e).__name__
 
 
+def open_files(least: int = 8192) -> None:
+    """A Mac gives a program 256 open files at once. The engine and the app's databases need more: without them a fit ends with
+    "unable to open database file". What the app starts gets the same limit."""
+    if sys.platform != "darwin":
+        return
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    want = least if hard == resource.RLIM_INFINITY else min(least, hard)
+    if soft == resource.RLIM_INFINITY or soft >= want:
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+    except (ValueError, OSError) as e:
+        note(f"the limit of {soft} open files stays: {e}")
+
+
 def check_home(home: pathlib.Path, work: pathlib.Path) -> None:
     """Both folders are there and can be written (the app itself goes on without them and fails later, elsewhere)."""
     for p in (home, work):
@@ -290,11 +306,14 @@ class Stop:
 def close_down() -> None:
     """After the app has stopped: nothing it started for a robot goes on (what a robot moved to a session of its own
     included), and the gateway ends last, because robots may still have written to it."""
-    from . import browser_setup, gateway, isolation
+    from . import browser_setup, gateway, isolation, share
+    from .p34_local import service
     if threading.current_thread() is threading.main_thread():
         for s in (signal.SIGTERM, signal.SIGINT):
             signal.signal(s, signal.SIG_IGN)          # (a second one must not cut this short)
     browser_setup.stop()
+    share.stop()
+    service.stop()
     n = isolation.sweep(str(shared.home()))
     if n:
         note(f"ended {n} process(es) that robots had left running")
@@ -341,6 +360,8 @@ def _smoke(base: str) -> dict:
             checks[path] = f"status {status}" if status != 200 else check(text) or "not the answer expected"
         except Exception as e:  # noqa: BLE001 - the answer of this check
             checks[path] = f"{type(e).__name__}: {e}"[:300]
+    from .p34_local import service
+    checks["the model on this computer"] = service.check() or True
     return {"v": 1, "ok": all(v is True for v in checks.values()), "version": VERSION, "checks": checks}
 
 
@@ -354,8 +375,8 @@ TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css"
          ".json": "application/json", ".woff2": "font/woff2", ".wasm": "application/wasm"}
 
 
-def _load(home: pathlib.Path, listener: socket.socket, nonce: str) -> None:
-    """The app is imported, changed at the seams, and given our routes. Nothing runs yet."""
+def _load(home: pathlib.Path, listener: socket.socket, nonce: str, smoke: bool = False) -> None:
+    """The app is imported, changed at the seams, and given our routes. Nothing of the app runs yet."""
     from bizbuilder import heap
     for ext, kind in TYPES.items():
         mimetypes.add_type(kind, ext)
@@ -381,12 +402,16 @@ def _load(home: pathlib.Path, listener: socket.socket, nonce: str) -> None:
     note(f"robots: {got['mode']}" + (f" ({got['detail']})" if got["detail"] else ""))
     from bizbuilder.app import app
 
-    from . import datagw, gateway, routes, signin
+    from . import datagw, gateway, routes, share, signin
+    from .p34_local import service
     datagw.state()                                    # (both are asked in the background, for the first page)
     signin.offer()
     routes.install(app, nonce)
     gateway.start(listener)
     isolation.start_guard()
+    if not smoke:
+        service.start()
+        share.start()
 
 
 TAKEN = "cannot listen"                               # how the app's own refusal of a port begins
@@ -445,7 +470,7 @@ def serve(a: argparse.Namespace, channel: Channel, stop: Stop) -> dict:
     env.prepare(home, work, port=port, gateway_port=listener.getsockname()[1],
                 secret=shared.gateway_secrets()["path"])
     nonce, where = secrets.token_urlsafe(16), {"port": port}
-    _load(home, listener, nonce)
+    _load(home, listener, nonce, a.smoke)
 
     def end():
         try:
@@ -489,6 +514,7 @@ def serve(a: argparse.Namespace, channel: Channel, stop: Stop) -> dict:
 
 def main(argv: list[str] | None = None) -> None:
     a = _arguments(argv)
+    open_files()
     if a.smoke and not a.home:
         scratch = tempfile.mkdtemp(prefix="hcb-smoke-")
         a.home, a.work = os.path.join(scratch, "home"), a.work or os.path.join(scratch, "work")

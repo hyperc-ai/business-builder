@@ -40,19 +40,28 @@ runtime/licenses (NOTICE.txt), and Electron's and Chromium's beside the program.
                         them are published beside every Windows installer (…-win-x64-sources.tar)
 
   Python packages:
-    Apache-2.0                 opentelemetry-api, playwright, pyarrow, xgboost, xgboost-cpu
+    Apache-2.0                 opentelemetry-api, playwright, pyarrow
     Apache-2.0 or BSD-3-Clause cryptography
     Apache-2.0 and MIT         uvloop
-    BSD (2- or 3-Clause)       click, cloudpickle, httpcore, httpx, idna, joblib, lxml, pandas, psutil, pycparser,
-                               python-dateutil, python-dotenv, scikit-learn, scipy, starlette, threadpoolctl, uvicorn,
-                               websockets, xlsxwriter
-    BSD-3-Clause and others    numpy
-    MIT, MIT-0, MIT-CMU        annotated-doc, annotated-types, anyio, cffi, fastapi, h11, httptools, narwhals, pillow,
-                               pip, pydantic, pydantic-core, python-docx, python-pptx, pywinpty, pyyaml,
-                               typing-inspection, watchfiles
+    BSD (2- or 3-Clause)       click, cloudpickle, fsspec, httpcore, httpx, idna, jinja2, joblib, lxml, markupsafe, mpmath,
+                               networkx, pandas, psutil, pycparser, python-dateutil, python-dotenv, scikit-learn, scipy,
+                               starlette, sympy, threadpoolctl, uvicorn, websockets, xlsxwriter
+    BSD-3-Clause and others    numpy, torch
+    MIT, MIT-0, MIT-CMU        annotated-doc, annotated-types, anyio, cffi, fastapi, filelock, h11, httptools, narwhals,
+                               pillow, pip, pydantic, pydantic-core, python-docx, python-pptx, pywinpty, pyyaml,
+                               setuptools, typing-inspection, watchfiles
     MIT and PSF-2.0            greenlet
     PSF-2.0                    typing-extensions
     MPL-2.0                    certifi
     Apache-2.0                 tzdata
 
+  Inside or beside torch (PyTorch, the build without graphics cards), under licences of their own:
+    Intel oneAPI Math Kernel Library   Intel Simplified Software License (Linux, Windows)
+    Intel OpenMP runtime               Intel End User License Agreement for Developer Tools, as a redistributable (Windows)
+    Microsoft Visual C++ runtime       Microsoft Software License Terms, as Distributable Code (Windows)
+    GCC's libgomp                      GPL-3.0-or-later with the GCC Runtime Library Exception (Linux)
+
 The app downloads Chromium and FFmpeg on first use from Playwright's servers. They are not part of an installer.
+
+ChatGPT and OpenAI are names of OpenAI. Claude, Claude Code and Anthropic are names of Anthropic. Neither made or endorsed this
+project. Claude Code is not part of this app: it is downloaded from Anthropic when you install it, under Anthropic's terms.

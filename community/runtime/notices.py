@@ -20,7 +20,7 @@ under its own licence. The licence texts are in this folder, under the path name
 """
 CHANGES = """
 What was changed: a sitecustomize.py keeps the user's own packages out of Python, and parts of Python that nothing here
-uses (Tk, IDLE, the test suite, headers) were left out. Tests and build files of the packages were left out. Codex's
+uses (Tk, IDLE, the test suite, headers) were left out. Tests and build files of the packages were left out, and test programs of PyTorch. Codex's
 code-mode helper and zsh were left out.{more}
 Nothing else was changed.
 """
@@ -42,6 +42,13 @@ BWRAP = """
 Source code of bubblewrap (LGPL-2.0-or-later)
   The unchanged program from Codex's release. Its source is in Codex's repository, at the tag named above, under
   codex-rs/vendor/bubblewrap and codex-rs/bwrap.
+"""
+# parts that PyTorch holds or needs and whose licence it does not carry
+INSIDE = ("mkl", "openmp", "vcruntime")
+GCC = """  GCC's libgomp, beside PyTorch
+    GPL-3.0-or-later with the GCC Runtime Library Exception
+    https://gcc.gnu.org/
+    the texts are in licenses/python-packages/numpy/LICENSE.txt
 """
 
 
@@ -83,6 +90,18 @@ def _from_wheel(wheel: pathlib.Path, to: pathlib.Path) -> int:
     return count
 
 
+def _texts(wheel: pathlib.Path, to: pathlib.Path) -> None:
+    """The licence texts of a wheel of INSIDE, side by side."""
+    with zipfile.ZipFile(wheel) as z:
+        for name in z.namelist():
+            base = name.rpartition("/")[2]
+            if base in ("LICENSE", "LICENSE.txt") or (name.endswith(".txt") and "/licensing/" in name):
+                to.mkdir(exist_ok=True)
+                (to / ("LICENSE.txt" if base == "LICENSE" else base)).write_bytes(z.read(name))
+    if not (to / "LICENSE.txt").is_file():
+        raise SystemExit(f"{wheel.name} has no licence text")
+
+
 def collect(stage: pathlib.Path, platform: str, lock: dict, got: dict, wheels: list[dict], site: pathlib.Path) -> None:
     root = stage / "licenses"
     root.mkdir(exist_ok=True)
@@ -104,6 +123,14 @@ def collect(stage: pathlib.Path, platform: str, lock: dict, got: dict, wheels: l
         lines.append(f"  {facts['name']} {version}\n    {facts['license']}\n    {facts['home']}\n    licenses/{part}/\n")
     lines.append(BWRAP if platform == "linux-x64" else "")
     lines.append(GIT + sources.table(sources.read()) if "git" in got else "")
+    inside = [part for part in INSIDE if part in got]
+    if inside:
+        lines.append("\nParts of PyTorch under a licence of their own\n")
+        for part in inside:
+            facts = lock[part]
+            _texts(got[part], root / part)
+            lines.append(f"  {facts['name']} {facts['version']}\n    {facts['license']}\n    {facts['home']}\n    licenses/{part}/\n")
+        lines.append(GCC if platform == "linux-x64" else "")
     lines.append("\nPython packages\n")
     without = []
     for w in sorted(wheels, key=lambda w: w["name"].lower()):

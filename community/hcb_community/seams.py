@@ -5,6 +5,7 @@ Nothing under bizbuilder/ is edited (DESIGN.md section 1). Each seam names a mod
 replaces the first one: when the app moved, the start fails and says which seam, and never runs half patched."""
 from __future__ import annotations
 
+import functools
 import importlib
 import inspect
 import os
@@ -12,76 +13,11 @@ import shlex
 import sys
 import threading
 import types
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any, Callable
 
-
-class SeamError(Exception):
-    """The app is not the one this edition was written against. `names`: the seams that do not fit."""
-
-    def __init__(self, problems: list[str]):
-        super().__init__("This version of the community edition does not fit this version of Business Builder: "
-                         + "; ".join(problems))
-        self.problems = problems
-
-
-@dataclass(frozen=True)
-class Seam:
-    where: str                                        # "module.attribute" under bizbuilder (Playwright: the full name)
-    like: Any                                         # a function's parameters "a, b, *, c", or a type, or a check
-    make: Callable[[Any], Any]                        # the original -> what takes its place
-    why: str
-
-    def find(self) -> tuple[Any, str]:
-        mod, _, attr = self.where.rpartition(".")
-        if mod.startswith("playwright."):
-            m, _, cls = mod.rpartition(".")
-            return getattr(importlib.import_module(m), cls), attr
-        return importlib.import_module(f"bizbuilder.{mod}"), attr
-
-    def problem(self) -> str | None:
-        try:
-            owner, attr = self.find()
-            now = getattr(owner, attr)
-        except Exception as e:  # noqa: BLE001 - whatever keeps it from being found is the answer
-            return f"{self.where} is not there ({type(e).__name__}: {e})"
-        if isinstance(self.like, str):
-            got = parameters(now)
-            return None if got == self.like else f"{self.where} takes ({got}), not ({self.like})"
-        if isinstance(self.like, type):
-            return None if isinstance(now, self.like) else f"{self.where} is a {type(now).__name__}"
-        said = self.like(now)
-        return f"{self.where} {said}" if said else None
-
-
-def parameters(fn: Any) -> str:
-    """A function's parameters by name and kind, without types and defaults ("run, launch", "op, args, *, shell")."""
-    if not callable(fn):
-        return f"not a function: {type(fn).__name__}"
-    out, star = [], False
-    for p in inspect.signature(fn).parameters.values():
-        if p.kind is p.VAR_POSITIONAL:
-            star = True
-            out.append("*" + p.name)
-        elif p.kind is p.VAR_KEYWORD:
-            out.append("**" + p.name)
-        else:
-            if p.kind is p.KEYWORD_ONLY and not star:
-                star = True
-                out.append("*")
-            out.append(p.name)
-    return ", ".join(out)
-
-
-class Instead(types.SimpleNamespace):
-    """A module as one other module sees it: a few names of ours, everything else the module's own."""
-
-    def __init__(self, module: Any, **mine: Any):
-        super().__init__(**mine)
-        self.__dict__["_module"] = module
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.__dict__["_module"], name)
+from . import seams_agents, seams_chat, seams_engine, signedout
+from .seam import Instead, Seam, SeamError, keep as _keep
 
 
 def _in(module: str, name: str) -> Callable:
@@ -166,6 +102,20 @@ def _robot_account(account: Any) -> Any:
     def p34_key() -> str:
         return account.p34_key() or (router_key() if own_models() else "")
     return Instead(account, p34_key=p34_key)
+
+
+def _deliver(app: Callable) -> Callable:
+    """A robot's idea that waited to be sent when the member turned the switch off waits for the member now. The app looks at
+    the switch only when the robot writes the idea."""
+    @functools.wraps(app)
+    def deliver(iid: str, *, member_saw: bool = False, **more) -> dict | None:
+        from bizbuilder import improvements
+        row = improvements._row(iid)
+        if row and not member_saw and row["source"] == "agent" and row["status"] in improvements.SENDABLE \
+                and not improvements.send_at_once():
+            return row if row["status"] != "queued" else improvements._set(iid, status="draft", hold="review", error=None)
+        return app(iid, member_saw=member_saw, **more)
+    return deliver
 
 
 def _hub_usage(app: Callable) -> Callable:
@@ -337,7 +287,8 @@ def _pays(app: Callable) -> Callable:
 
 def _signed_in(app: Callable) -> Callable:
     def signed_in(rid: str) -> tuple[bool, str]:
-        ok, how = app(rid)
+        from . import agents_own
+        ok, how = agents_own.signed_in(rid, app(rid))
         return ok, "your own models" if ok and rid == "hyperc" and _on_own_models() else how
     return signed_in
 
@@ -348,6 +299,8 @@ OWN_NOTE = "Robots use the models you added on the Models page. You pay their pr
 def _capabilities(app: Callable) -> Callable:
     def capabilities() -> dict:
         from bizbuilder import tier
+
+        from . import engine
         caps = app()
         try:
             why = tier.datagw_refusal()
@@ -358,7 +311,7 @@ def _capabilities(app: Callable) -> Callable:
             caps["llm_ready"] = caps["llm_ready"] or caps["llm_provider"] == "hub"
             if not _hyperc_key():
                 caps["notes"] = [n for n in caps["notes"] if "DeepSeek key" not in n] + [OWN_NOTE]
-        return caps
+        return engine.caps(caps)
     return capabilities
 
 
@@ -427,8 +380,8 @@ def _terminal_command(app: Callable) -> Callable:
         and puts it into the vault, which nothing in the jail can open."""
         from bizbuilder import runtimes
 
-        from . import isolation
-        cmd = app(rid, purpose)
+        from . import agents_own, isolation
+        cmd = agents_own.command(app(rid, purpose), rid, purpose)
         if cmd.argv[0] == sys.executable:
             return cmd
         try:
@@ -443,10 +396,10 @@ def _run_env(app: Callable) -> Callable:
     def run_env(run: dict, launch: Any) -> dict[str, str]:
         from bizbuilder import codex_runner
 
-        from . import isolation
+        from . import isolation, unjailed
         env = _python(app(run, launch))
         if run.get("role") in (codex_runner.BOT_ROLE, codex_runner.CHAT_ROLE):
-            return env                                # (built from the app's own allowlist for their own jail)
+            return unjailed.env(run, env)             # (built from the app's own allowlist for their own jail)
         # the agent's own key stays, also when the member has the same one in their shell
         given = {k: v for k, v in launch.env.items() if env.get(k) == v}
         return isolation.marked({**isolation.clean_env(env), **given})
@@ -563,8 +516,8 @@ def _claim_run(app: Callable) -> Callable:
 def _secret_values(app: Callable) -> Callable:
     def secret_values() -> list[str]:
         """What the app masks wherever it shows, stores or sends a text."""
-        from . import shared
-        return [*app(), *shared.gateway_secrets().values()]
+        from . import shared, unjailed
+        return [*app(), *shared.gateway_secrets().values(), *unjailed.secrets()]
     return secret_values
 
 
@@ -639,12 +592,8 @@ def _one_start(_app: Any) -> Any:
     return lambda: False
 
 
-def _keep(now: Any) -> Any:
-    return now
-
-
 BROWSER = "playwright.sync_api._generated.BrowserType.launch_persistent_context"
-SEAMS = (
+CORE = (
     Seam("heap.objects_on_malloc", "", _one_start, "the process is loaded already and starts only once"),
     Seam("config.DEFAULT_SETTINGS", dict, _defaults, "privacy off by default; the harness the bundle has"),
     Seam("config.REGISTER_URL", str, lambda _: "https://api.hyperc.com/app/#register", "the app's own address answers forms only (405)"),
@@ -654,12 +603,19 @@ SEAMS = (
     Seam("tier.datagw_refusal", "", _datagw_refusal, "no call to a gateway that would refuse it, and why in words"),
     Seam("robot_models.TRANSPORT", type(None), _transport, "the model list comes from the router"),
     Seam("robot_models.account", types.ModuleType, _robot_account, "the list can be asked for without a HyperC key"),
+    Seam("p34_columns._call", "method, path, content, timeout", signedout.signed_in_only(signedout.columns_refusal), "nor new columns"),
+    Seam("goods_check._call", "method, path, body", signedout.signed_in_only(signedout.goods_refusal), "nor a sample of the goods"),
+    Seam("hub_store.call", "method, path, *, json, params, timeout, content, stream, key, headers",
+         signedout.signed_in_only(signedout.store_refusal, free=("/health", "/v1/community-data/")), "nor anything about markets and their data packs"),
+    Seam("ugs.gateway_call", "sid, method, path, *, json_body, params, max_charge, idempotency_key, timeout",
+         signedout.signed_in_only(signedout.service_refusal), "nor a robot's call to another member's service"),
+    Seam("improvements.deliver", "iid, *, member_saw, min_gap, tell_sent", _deliver, "a robot's idea is not sent once the switch is off"),
     Seam("robot_models.hub_usage", "since", _hub_usage, "signed out, nothing is asked of HyperC"),
     Seam("robot_models.install_model", "", _install_model, "signed out is not: HyperC removed the model"),
     Seam("robot_models.small_model", "", _small_model, "the supervisor stays on the member's choice as well"),
     Seam("robot_models.resolve", "b", _resolve, "a business waits for its model, and is never moved to one that costs money"),
     Seam("runtimes.hyperc_model", "run, b", _hyperc_model, "steps the app pins to HyperC's model follow the member's choice"),
-    Seam("runtimes._prepare_hyperc", "run", _prepare_hyperc, "the same at the start of such a run"),
+    Seam("runtimes._REGISTRY[hyperc].prepare", "run", _prepare_hyperc, "the same at the start of such a run"),
     Seam("llm.responses", "body, *, source, business_id, run_id, timeout, member, product, stop", _responses,
          "HyperC's charged web search only where the member wants it"),
     Seam("websearch.search", "q, n, *, business_id, run_id, source, order, member, product, before_hosted_call, "
@@ -693,6 +649,13 @@ SEAMS = (
     Seam(BROWSER, _launch_like, _launch_context, "Playwright turns the sandbox off unless it is asked not to"),
     Seam("resources.OPTIONS", list, _options, "a bigger plan of HyperC's gives this computer no memory and no disk"),
     # looked at, not replaced: what the seams above read
+    Seam("app.byom", "body", _keep, "share.py calls it and notes who made the market"),
+    Seam("app.create_business", "body, request", _keep, "share.py calls it and notes who made the business"),
+    Seam("app.put_description", "bid, body, request", _keep, "share.py calls it and notes an agent's words"),
+    Seam("descriptions.put_market_summary", "bid, body, request", _keep, "share.py calls it and notes an agent's words"),
+    Seam("contract.post_variant", "bid, body, request", _keep, "share.py calls it and notes who made the variant"),
+    Seam("connect.add_collector", "bid, request, body", _keep, "share.py calls it and notes an agent's command"),
+    Seam("connect.change_collector", "bid, cid, request, body", _keep, "share.py calls it and notes an agent's command"),
     Seam("codex_runner._procs", _process_kinds, _keep, "the robots that run"),
     Seam("execution._procs", _process_kinds, _keep, "the exit services that run"),
     Seam("execution.STOP_GRACE_S", float, _keep, "how long an exit service may take to stop"),
@@ -708,10 +671,18 @@ SEAMS = (
     Seam("app.login", "body", _keep, "signin.py calls it"),
     Seam("app.logout", "", _keep, "signin.py calls it"),
     Seam("app.index", "", _keep, "routes.py adds the page's own files to it"),
+    Seam("support._secret_values", "", _keep, "share_mask.py takes them out of what is shared"),
+    Seam("secretscan.find", "text, *, values", _keep, "share_mask.py looks for keys with it"),
+    Seam("vault.secret", "name", _keep, "share_mask.py reads what to take out"),
+    Seam("app_access.known_owner_name", "", _keep, "share_mask.py takes it out"),
+    Seam("markets._bundled", "", _keep, "share.py tells HyperC's markets from other members'"),
+    Seam("hub_store.health_doc", "force", _keep, "share.py asks whether HyperC takes the data"),
     Seam("app_access.forget_owner", "", _keep, "signin.py calls it"),
     Seam("app_access.owner", "force", _keep, "signin.py calls it"),
     Seam("ugs.bwrap_binary", "", _keep, "isolation.py calls it"),
 )
+# Three parts keep a table of their own. A name stands in one table only: what several parts want of it goes through hooks here.
+SEAMS = (*CORE, *seams_engine.SEAMS, *seams_agents.SEAMS, *seams_chat.SEAMS)
 _applied = False
 
 
@@ -721,6 +692,8 @@ def apply() -> None:
         return
     seams = SEAMS
     problems = [p for p in (s.problem() for s in seams) if p]
+    names = [s.where for s in seams]                  # (each replacement wraps the original: of two, the first would be lost)
+    problems += [f"{n} stands in the table twice" for n in sorted({n for n in names if names.count(n) > 1})]
     if problems:
         raise SeamError(problems)
     made = []

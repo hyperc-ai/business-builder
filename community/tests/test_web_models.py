@@ -181,8 +181,7 @@ def test_the_first_model_is_known_on_every_page(tab, app, fake):
     p.locator(f'[data-at="edit:{pid}"]').wait_for()
     tab.go("#/")
     p.get_by_role("heading", name="Give your AI a business.").wait_for()
-    p.wait_for_timeout(500)
-    assert p.locator(".hcbc-missing").get_by_text("A model to think with").count() == 0
+    p.locator(".hcbc-missing").get_by_text("A model to think with").wait_for(state="detached")
     tab.clean()
 
 
@@ -502,3 +501,60 @@ def test_a_failed_test_says_how_to_make_the_context_longer(tab, app, fake):
     assert d.get_by_role("button", name="Copy", exact=True).is_visible()
     assert "primary" in d.get_by_role("button", name="Test again").get_attribute("class")
     tab.fits(); tab.no_dashes(); tab.clean()
+
+
+def test_web_models_the_chatgpt_plan_comes_before_the_providers(tab, app, fake):
+    ready(app)
+    p = tab.open("#/models").page
+    p.get_by_text("You have not added a provider yet.").wait_for()
+    assert "your ChatGPT plan" in p.locator(".pagehead .sub").inner_text()
+    # (read in one go: the page may be drawn anew between two looks)
+    cards = """() => [...document.querySelectorAll('.hcbc-own > .card')].map(e => 'plan' in e.dataset ? 'plan' : e.dataset.provider || 'empty')"""
+    assert p.evaluate(cards) == ["plan", "empty"]
+    assert "Claude Code" not in p.locator(".hcbc-own").inner_text()
+    pid = add_provider(app, fake)["id"]                                     # with a provider the member's own come first
+    p.reload()
+    p.locator(f'[data-provider="{pid}"]').wait_for()
+    assert p.evaluate(cards) == [pid, "plan"]
+    tab.fits()
+    tab.no_dashes()
+    tab.clean()
+
+
+def test_web_models_claude_alone_needs_a_second_model(tab, app, fake):
+    """Robots run in Claude Code: both pages say that this choice stands, and what is still missing."""
+    ready(app, welcome=False)
+    tab.answers_with("/api/community/state", lambda s: s["agents"].update(robots="claude"))
+    p = tab.open("#/welcome").page
+    p.get_by_role("button", name="Next: choose a second model").wait_for()
+    tab.go("#/models")
+    tab.welcome()                                                           # (the first-run page comes first)
+    ready(app)
+    p.reload()
+    tab.go("#/models")
+    p.get_by_text("Your robots run in Claude Code. The Business chat and the short calls between the robots' steps need one more model.").wait_for()
+    p.get_by_text("You have not added a provider yet.").wait_for()
+    pid = add_provider(app, fake)["id"]                                     # a provider without a model is not enough
+    p.reload()
+    p.locator(f'[data-provider="{pid}"]').wait_for()
+    p.get_by_text("need one more model.").wait_for()
+    add_model(app, pid)
+    p.reload()
+    row(tab, "Large").wait_for()
+    assert p.get_by_text("need one more model.").count() == 0
+    tab.go("#/welcome")
+    p.reload()
+    p.get_by_role("button", name="Open Business Builder").wait_for()
+    tab.no_dashes()
+    tab.clean()
+
+
+def test_web_models_the_page_is_drawn_before_the_state_is_known(tab, app):
+    ready(app)
+    held = []
+    tab.page.route(re.compile("/api/community/state"), held.append)
+    p = tab.open("#/models").page
+    p.get_by_text("You have not added a provider yet.").wait_for()          # (the models' answer came first)
+    assert held and p.locator(".hcbc-models .banner").count() == 0          # nothing is said about an account nobody knows of
+    p.unroute(re.compile("/api/community/state"))                           # (the held answer goes on)
+    tab.clean()

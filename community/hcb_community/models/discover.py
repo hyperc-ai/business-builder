@@ -26,6 +26,9 @@ def target(p: dict, model: str = "") -> Target:
 
 async def _get(p: dict, url: str) -> Any:
     t = target(p)
+    if t.kind.plan:
+        from .. import chatgpt
+        await asyncio.to_thread(chatgpt.ready)
     headers = {"accept": "application/json", "user-agent": "business-builder-community"}
     if t.key:
         headers |= {"x-api-key": t.key} if t.kind.wire == "messages" else {"authorization": f"Bearer {t.key}"}
@@ -35,7 +38,10 @@ async def _get(p: dict, url: str) -> Any:
         async with netguard.client(p["id"], p["base_url"]).stream("GET", url, headers=headers,
                                                                   timeout=httpx.Timeout(LIST_S, connect=10)) as r:
             if r.status_code >= 300:
-                e = error_for(t, r.status_code, await error_text(r))
+                text = await error_text(r)
+                if t.kind.plan and (no := chatgpt.refusal(r.status_code, text, r.headers.get("x-request-id", ""))):
+                    raise no
+                e = error_for(t, r.status_code, text)
                 if r.status_code == 401:              # (403: a key that may do less, perhaps not list the models)
                     raise WrongKey(e.status, e.code, e.words, e.kind)
                 raise Missing(e.status, e.code, e.words) if r.status_code in (404, 405) else e
@@ -98,6 +104,10 @@ async def models(p: dict) -> list[dict]:
                 rows = _rows(await _get(p, f"{_root(p)}/api/v0/models"))
             except Missing:
                 rows = _rows(await _get(p, f"{p['base_url']}/models"))
+        elif kind == "chatgpt":
+            d = await _get(p, f"{p['base_url']}/models")
+            rows = [{"id": r["slug"], "display_name": r.get("display_name")} for r in (d.get("models") if isinstance(d, dict) else None) or []
+                    if isinstance(r, dict) and r.get("slug") and r.get("visibility") == "list"]
         else:
             rows = _rows(await _get(p, f"{p['base_url']}/models"))
     except Missing:
@@ -106,6 +116,8 @@ async def models(p: dict) -> list[dict]:
     except ProviderError as e:
         raise Invalid(e.words, 502, "wrong_key" if isinstance(e, WrongKey) else "") from None
     out = [_facts(kind, r) for r in rows if _speaks(kind, r)]
+    if kind == "chatgpt":
+        return out                                    # (OpenAI's own order, the best first)
     return sorted(out, key=lambda m: m["model"].lower())
 
 
@@ -185,7 +197,7 @@ def _facts(kind: str, r: dict) -> dict:
     else:
         meta = r.get("meta") if isinstance(r.get("meta"), dict) else {}            # llama.cpp
         out["context_window"] = _int(r.get("max_model_len")) or _int(r.get("context_length")) or \
-            _int(r.get("context_window")) or _int(meta.get("n_ctx"))
+            _int(r.get("context_window")) or _int(meta.get("n_ctx")) or presets.KINDS[kind].contexts.get(name)
     return out
 
 

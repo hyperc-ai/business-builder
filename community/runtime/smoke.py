@@ -53,19 +53,70 @@ assert d.execute("select count(*) from f where f match 'two'").fetchone() == (1,
 assert d.execute("select json_extract('{\\"a\\":[1,2]}', '$.a[1]')").fetchone() == (2,)
 d.commit(); d.close(); print("WAL, FTS5 and JSON work")
 """
-LOCAL_MODEL = """
-import numpy as np
-from bizbuilder import local_model
-model, kind = local_model._model()
-assert kind == "xgboost", kind
-x = np.random.default_rng(1).random((200, 4)); y = x[:, 0] * 3
-model.fit(x, y)
-off = float(abs(model.predict(x) - y).mean())
-assert off < 0.3, off
+LIBRARIES = """
+import numpy as np, scipy, scipy.optimize, sklearn
 from sklearn.ensemble import HistGradientBoostingRegressor
-HistGradientBoostingRegressor(max_iter=20).fit(x, y).predict(x)
-import xgboost, sklearn, scipy
-print(f"xgboost {xgboost.__version__} fits (mean error {off:.3f}); scikit-learn {sklearn.__version__}, scipy {scipy.__version__}")
+x = np.random.default_rng(1).random((200, 4)); y = x[:, 0] * 3
+off = float(abs(HistGradientBoostingRegressor(max_iter=60).fit(x, y).predict(x) - y).mean())
+assert off < 0.3, off
+print(f"scikit-learn {sklearn.__version__} fits (mean error {off:.3f}), scipy {scipy.__version__}")
+"""
+
+# A made-up market in the folders that kintsugi.run_folder reads: `known` offers have a profit, up to the size that was bought.
+MARKET = """
+import json, pathlib
+import numpy as np, pandas as pd
+
+def market(folder, menus=20, offers=12, sizes=4, features=3, seed=1, known=0.4, keys=None, words=False, wait=0):
+    folder, g, parts, n = pathlib.Path(folder), np.random.default_rng(seed), [], 0
+    for day in range(1, menus + 2):
+        f = np.round(g.random((offers, features)), 4)
+        cost = np.round(1 + 9 * g.random(offers), 2)
+        price = np.round(cost * (1.1 + 0.5 * f[:, 0]), 2)
+        wanted = 1 + np.floor(14 * f[:, 1] * (0.4 + g.random(offers)))
+        t = pd.DataFrame({"offer": np.repeat(np.arange(n, n + offers), sizes), "place": np.tile(np.arange(sizes), offers)})
+        at, n = t.offer - n, n + offers
+        t["qty"] = 2.0 ** t.place
+        t["lcogs"], t["price"] = cost[at], price[at]
+        for j in range(features):
+            t[f"f{j}"] = f[at, j]
+        if words:
+            t["kind"] = np.array(["red", "green", "blue"])[g.integers(0, 3, offers)][at]
+        t["key"] = (g.integers(0, keys, offers) if keys else np.arange(n - offers, n))[at]
+        t["date"], t["profit"] = float(day), np.minimum(t.qty, wanted[at]) * t.price - t.qty * t.lcogs
+        t["took"] = (t.place == g.integers(0, sizes, offers)[at]).astype(float)
+        parts.append(t)
+    history, menu = pd.concat(parts[:-1], ignore_index=True), parts[-1]
+    told = (g.random(n) < known) if known <= 1 else np.isin(np.arange(n), g.choice(n - offers, known, replace=False))
+    told = told[history.offer] & (history.place <= history.place.where(history.took > 0).groupby(history.offer).transform("max"))
+    columns = [c for c in menu if c not in ("offer", "place", "key", "date", "profit", "took")]
+    (folder / "metadata").mkdir(parents=True)
+    (folder / "eval").mkdir()
+    for to, part, t in ((folder, "labeled", history[told]), (folder, "unlabeled", history[~told]), (folder / "eval", "unlabeled", menu)):
+        t = t.reset_index(drop=True)
+        t[columns].to_parquet(to / f"X_{part}.parquet")
+        t[["key"]].to_parquet(to / f"x_{part}_keys.parquet")
+        t[["date"]].to_parquet(to / f"x_{part}_dates.parquet")
+        if to == folder:
+            t[["took"]].rename(columns={"took": "is_business_chosen_qty"}).to_parquet(to / f"metadata/{part}_meta.parquet")
+    history[told][["profit"]].reset_index(drop=True).to_parquet(folder / "y_labeled.parquet")
+    (folder / "metadata/metadata.json").write_text(json.dumps({"t_base": -menus - wait}))
+"""
+KINTSUGI = MARKET + """
+import os, sys, time
+from hcb_community import kintsugi
+assert kintsugi.check() is None, kintsugi.check()
+root = pathlib.Path(sys.argv[1])
+market(root / "market")
+began = time.monotonic()
+rows, bag = kintsugi.run_folder(root / "market", root / "market/eval", root / "answer")
+assert len(rows) == 12 and 0 < bag["n_selected"] <= 12 and bag["n_selected"] == sum(r["qty"] > 0 for r in rows), bag
+assert os.listdir(root / "answer") == [], "it left files behind"
+assert rows == kintsugi.run_folder(root / "market", root / "market/eval", root / "answer")[0], "the second answer is another one"
+import torch
+assert not torch.cuda.is_available()
+print(f"{bag['model']} orders {bag['n_selected']} of 12 for {bag['predicted_profit_sum']:.2f}, twice in "
+      f"{time.monotonic() - began:.1f} s; torch {torch.__version__}, {bag['threads']} threads")
 """
 
 
@@ -228,7 +279,8 @@ class Smoke:
         self.step("certificates", lambda: self.run([self.python, "-I", "-c", CERTIFICATES]))
         self.step("sqlite", lambda: self.run([self.python, "-I", "-c", SQLITE, self.scratch]))
         if self.facts["local_model"]:
-            self.step("local model", lambda: self.run([self.python, "-c", LOCAL_MODEL]))
+            self.step("libraries for robots' programs", lambda: self.run([self.python, "-c", LIBRARIES]))
+            self.step("Kintsugi", lambda: self.run([self.python, "-c", KINTSUGI, self.scratch / "kintsugi"], timeout=300))
         self.step("the member's own packages", self.members_packages)
         self.step("venv and pip", self.venv)
         self.step("hcb, python3, rg", self.robot_path)

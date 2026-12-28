@@ -1,6 +1,7 @@
 """Choose the versions the runtime is built from. The only step that decides anything: build.py takes what is written here.
 
     python3 community/runtime/update_lock.py wheels       locks/<platform>.txt, from requirements.in (needs `uv`)
+    python3 community/runtime/update_lock.py wheels --keep  the same, and what is locked already keeps its version
     python3 community/runtime/update_lock.py components   runtime.lock.json, from the versions below
     python3 community/runtime/update_lock.py sources      locks/win-x64-sources.json, after every other version of Git or a
                                                           change in gitwin.py
@@ -34,6 +35,15 @@ GIT_SDK = "9ee1ecbcc06de581bff25e523c903131aee12615"
 RIPGREP = "15.2.0"                           # the one inside Codex's package; only its licence is fetched
 # Every file of a bundle is given this date, so that two builds are the same: midnight UTC of the Python release's day.
 EPOCH = int(datetime.datetime.strptime(PYTHON_RELEASE + "+0000", "%Y%m%d%z").timestamp())
+
+# PyTorch without GPU code comes from its own index. Intel's oneMKL is inside the Linux and Windows builds, Intel's OpenMP
+# beside the Windows one, and PyTorch's wheels carry the licence of neither: these small wheels of Intel's hold only the texts.
+TORCH_INDEX = "https://download.pytorch.org/whl/cpu/"
+MKL_TEXTS = {"linux-x64": ("onemkl-license", "2026.2.0"), "win-x64": ("onemkl-license", "2026.2.0")}
+OPENMP_TEXTS = {"win-x64": ("intel-cmplr-lic-rt", "2026.2.1")}
+# Microsoft's C++ library: PyTorch for Windows needs it and does not bring it. This wheel holds Microsoft's own files; look at
+# their signatures (Get-AuthenticodeSignature) before a new version is locked.
+VCRUNTIME = {"win-x64": ("msvc-runtime", "14.51.36231")}
 
 # The oldest systems the bundle promises: glibc 2.28 (Debian 10, RHEL 8), macOS 14 (DSH's own floor).
 GLIBC, MACOS = (2, 28), (14, 0)
@@ -92,39 +102,72 @@ def _rank(py: str, abi: str, plat: str, platform: str, minor: int) -> tuple | No
     return None
 
 
-def resolve(platform: str, lines: list[str]) -> dict[str, str]:
-    """{package: version} for the target, from wheels only, by uv."""
+def best_wheel(files: list[dict], platform: str) -> dict | None:
+    """Of {filename, url, sha256}: the wheel that fits the target best."""
+    ranked = [(rank, f) for f in files if f["filename"].endswith(".whl")
+              and (rank := wheel_rank(f["filename"], platform, PYTHON[platform])) is not None]
+    return max(ranked, key=lambda r: r[0])[1] if ranked else None
+
+
+def pypi(name: str, version: str) -> list[dict]:
+    return [{"filename": f["filename"], "url": f["url"], "sha256": f["digests"]["sha256"], "size": f["size"]}
+            for f in json.loads(get(f"https://pypi.org/pypi/{name}/{version}/json"))["urls"] if not f["yanked"]]
+
+
+def torch_files(page: str, version: str) -> list[dict]:
+    """The wheels of one version on PyTorch's index page. A Mac has one build; for the others only `+cpu` will do."""
+    out = []
+    for name, digest in re.findall(r'href="[^"#]*/([^"/#]+\.whl)#sha256=([0-9a-f]{64})"', page):
+        filename = urllib.parse.unquote(name)
+        if filename.split("-")[1] == f"{version}+cpu" or (filename.split("-")[1] == version and "-macosx_" in filename):
+            out.append({"filename": filename, "url": TORCH_INDEX + urllib.parse.quote(filename), "sha256": digest})
+    return out
+
+
+def resolve(platform: str, lines: list[str], keep: dict[str, str]) -> dict[str, str]:
+    """{package: version} for the target, from wheels only, by uv. `keep`: versions that must not change."""
     with tempfile.TemporaryDirectory() as tmp:
-        want = pathlib.Path(tmp) / "want.in"
+        want, fixed = pathlib.Path(tmp) / "want.in", pathlib.Path(tmp) / "keep.txt"
         want.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        fixed.write_text("".join(f"{k}=={v}\n" for k, v in keep.items()), encoding="utf-8")
         out = subprocess.run(
             ["uv", "pip", "compile", str(want), "--quiet", "--no-config", "--only-binary", ":all:", "--no-header",
              "--no-annotate", "--python-version", ".".join(PYTHON[platform].split(".")[:2]),
-             "--python-platform", _UV[platform]],
+             "--python-platform", _UV[platform], "--constraint", str(fixed)],
             check=True, capture_output=True, text=True).stdout
     return dict(line.split("==") for line in out.split() if "==" in line)
 
 
-def lock_wheels(platform: str) -> str:
+def locked(platform: str) -> dict[str, str]:
+    """{package: version} of the lock as it is."""
+    text = (HERE / "locks" / f"{platform}.txt").read_text(encoding="utf-8")
+    return {m[1]: urllib.parse.unquote(m[2]).split("-")[1] for m in re.finditer(r"^(\S+) @ \S+/(\S+\.whl) ", text, re.M)}
+
+
+def lock_wheels(platform: str, keep: bool = False) -> str:
     """The lock file's text: one line per package, `name @ url --hash=sha256:…`, which pip reads as well."""
     text = (HERE / "requirements.in").read_text(encoding="utf-8")
     head, _, model = text.partition(f"# {LOCAL_MODEL}:")
-    base = resolve(platform, head.splitlines())
-    full = resolve(platform, [*head.splitlines(), *("#" + model).splitlines()])
+    model = "#" + model
+    version = re.search(r"^torch==(\S+)$", model, re.M)[1]
+    torch = best_wheel(torch_files(get(TORCH_INDEX + "torch/").decode(), version), platform)
+    if not torch:
+        raise SystemExit(f"{platform}: no wheel of torch {version} fits")
+    # given by its address, so that uv reads what this build asks for, and not what the one with GPU code does
+    model = model.replace(f"torch=={version}", f"torch @ {torch['url']}")
+    now = {k: v for k, v in locked(platform).items() if k != "torch"} if keep else {}
+    base = resolve(platform, head.splitlines(), now)
+    full = resolve(platform, [*head.splitlines(), *model.splitlines()], now)
     moved = sorted(k for k in base if full.get(k) != base[k])
     if moved:
         raise SystemExit(f"{platform}: the local model changes the version of {', '.join(moved)}; pin them in requirements.in")
     out = [f"# Made by update_lock.py for {platform}, Python {PYTHON[platform]}. Do not edit by hand.",
-           f"# A line that ends in `# {LOCAL_MODEL}` is there only for bizbuilder/local_model.py."]
-    for name, version in sorted(full.items()):
-        files = json.loads(get(f"https://pypi.org/pypi/{name}/{version}/json"))["urls"]
-        ranked = [(rank, f) for f in files if f["filename"].endswith(".whl") and not f["yanked"]
-                  and (rank := wheel_rank(f["filename"], platform, PYTHON[platform])) is not None]
-        if not ranked:
+           f"# A line that ends in `# {LOCAL_MODEL}` is there only for the models that run on this computer."]
+    for name, version in sorted({**full, "torch": version}.items()):
+        f = torch if name == "torch" else best_wheel(pypi(name, version), platform)
+        if not f:
             raise SystemExit(f"{platform}: no wheel of {name} {version} fits")
-        f = max(ranked, key=lambda r: r[0])[1]
-        out.append(f"{name} @ {f['url']} --hash=sha256:{f['digests']['sha256']}"
-                   + ("" if name in base else f"  # {LOCAL_MODEL}"))
+        out.append(f"{name} @ {f['url']} --hash=sha256:{f['sha256']}" + ("" if name in base else f"  # {LOCAL_MODEL}"))
     return "\n".join(out) + "\n"
 
 
@@ -159,6 +202,11 @@ def lock_components() -> dict:
     codex = github("openai/codex", f"rust-v{CODEX}")
     git = github("git-for-windows/git", f"v{GIT}")
     dsh = {f["filename"]: f for f in json.loads(get(f"https://pypi.org/pypi/deepseek-harness-runtime-bin/{DSH}/json"))["urls"]}
+
+    def wheel(wheels: dict) -> dict:
+        found = {p: best_wheel(pypi(*w), "win-x64") for p, w in wheels.items()}     # (the texts for Linux come in the same wheel)
+        return {p: {"url": f["url"], "sha256": f["sha256"], "size": f["size"]} for p, f in found.items()}
+
     raw = "https://raw.githubusercontent.com"
     short = GIT.replace(".windows.", ".")
     out = {
@@ -197,6 +245,21 @@ def lock_components() -> dict:
             # The .tar.bz2 and not PortableGit: the same files, in a format Python can open.
             "platforms": {"win-x64": pick(git, f"Git-{short}-64-bit.tar.bz2")},
             "texts": {"COPYING": text_file(f"{raw}/git-for-windows/git/v{GIT}/COPYING")},
+        },
+        # Inside PyTorch. These downloads are only the licence texts.
+        "mkl": {
+            "name": "Intel oneAPI Math Kernel Library, inside PyTorch", "version": "2026.2", "license": "Intel Simplified Software License",
+            "home": "https://www.intel.com/content/www/us/en/developer/tools/oneapi/onemkl.html", "platforms": wheel(MKL_TEXTS),
+        },
+        "openmp": {
+            "name": "Intel OpenMP runtime (libiomp5md.dll), beside PyTorch", "version": "2026.2",
+            "license": "Intel End User License Agreement for Developer Tools, as a redistributable",
+            "home": "https://pypi.org/project/intel-openmp/", "platforms": wheel(OPENMP_TEXTS),
+        },
+        "vcruntime": {
+            "name": "Microsoft Visual C++ runtime, beside PyTorch", "version": VCRUNTIME["win-x64"][1],
+            "license": "Microsoft Software License Terms, as Distributable Code",
+            "home": "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution", "platforms": wheel(VCRUNTIME),
         },
     }
     return out
@@ -261,9 +324,9 @@ def source_package(base: str, name: str, version: str, packager: str) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    if argv == ["wheels"]:
+    if argv in (["wheels"], ["wheels", "--keep"]):
         for platform in PLATFORMS:
-            text = lock_wheels(platform)
+            text = lock_wheels(platform, keep="--keep" in argv)
             (HERE / "locks" / f"{platform}.txt").write_text(text, encoding="utf-8", newline="\n")
             print(f"{platform}: {sum('@' in line for line in text.splitlines())} wheels")
         return 0

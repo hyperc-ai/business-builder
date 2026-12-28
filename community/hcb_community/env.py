@@ -13,7 +13,7 @@ from . import VERSION
 
 # A member's shell must not redirect the robots or give them another account's credentials.
 DROP_PREFIXES = ("ANTHROPIC_", "OPENAI_", "CODEX_", "DEEPSEEK_")
-DROP = ("CLAUDECODE",)
+DROP = ("CLAUDECODE", "HCB_UGS_URL", "P34_WS_UGS_URL")
 # (HCB_BROWSER_LINK: a program that lets a hosted app open sites on the member's own computer, where this one runs)
 OFF = ("HCB_HUB_COMMANDS", "HCB_LLM_JOURNAL", "HCB_ENGAGEMENT", "HCB_ACHIEVEMENTS", "HCB_BROWSER_LINK")
 LOCAL = ("127.0.0.1", "localhost")

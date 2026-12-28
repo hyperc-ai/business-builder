@@ -80,7 +80,7 @@ def _left_hyperc() -> bool:
     return bool(seeds.state().get("left_hyperc"))
 
 
-def _settle(request: Request, just: str) -> None:
+def _settle(request: Request | None, just: str) -> None:
     """Somebody who never had an account of HyperC's gets the own model they just added or tested as their choice for each
     role it fits, written down as such: another one tested later, or a sign-in, does not move the robots. When a choice
     stops fitting, only the member moves to a model that costs money."""
@@ -95,6 +95,25 @@ def _settle(request: Request, just: str) -> None:
             patch[key] = mine
     if patch:
         _set(patch, request)
+
+
+def plan_here(pid: str, model: str) -> None:
+    """The member connected their ChatGPT plan: it is a provider with one model, the one asked for where the plan has it. As
+    with any provider the member adds, it becomes their choice only without an account of HyperC's (_settle)."""
+    p = registry.plan_provider()
+    troubles.over(p["id"])
+    if not p["models"]:
+        try:
+            found = _wait(discover.models(p))
+        except Invalid:
+            found = []                                # (not to be read now: the model's name is known)
+        facts = next((m for m in found if m["model"] == model), found[0] if found else {"model": model})
+        p = registry.add_model(p["id"], {"model": facts["model"]}, facts)
+    _tell_app()
+    for m in p["models"]:
+        _settle(None, m["id"])
+    _model_here()
+    _wake(p["id"])
 
 
 def _today() -> dict[str, float]:
@@ -218,23 +237,23 @@ def edit_provider(pid: str, request: Request, body: dict = Body(...)) -> dict:
 
 
 @router.post("/providers/{pid}/discover")
-def discover_models(pid: str, request: Request) -> Any:
+def discover_models(pid: str, request: Request, body: dict | None = Body(None)) -> Any:
     _member(request)
     try:
-        found = _wait(discover.models(registry.provider(pid)))
+        found = _wait(discover.models(registry.trial(pid, (body or {}).get("key"))))
     except Invalid as e:
         return JSONResponse({"detail": str(e), "code": e.code}, e.status)
     return {"models": [{k: m.get(k) for k in ("model", "label", "context_window")} for m in found]}
 
 
 @router.post("/providers/{pid}/models")
-def add_model(pid: str, request: Request, body: dict = Body(...)) -> dict:
+def add_model(pid: str, request: Request, body: dict = Body(...)) -> Any:
     _member(request)
     try:
         facts = _wait(discover.one(registry.provider(pid), str(body.get("model") or "").strip()))
         p = registry.add_model(pid, body, facts)
     except Invalid as e:
-        raise _said(e) from None
+        return JSONResponse({"detail": str(e), "code": e.code}, e.status)
     _tell_app()
     _settle(request, next(m["id"] for m in p["models"] if m["model"] == str(body.get("model") or "").strip()))
     _model_here()
@@ -280,7 +299,7 @@ def _free(ids: set[str], request: Request, force: bool) -> None:
             robot_models.set_business_model(b, "", caller.MEMBER)
 
 
-def _set(patch: dict, request: Request) -> None:
+def _set(patch: dict, request: Request | None) -> None:
     """Through the app's own settings route, so that everything that follows a change of model follows this one. A
     default the app does not offer now (signed out, no model left) is only written: there is nothing to check it by."""
     from bizbuilder import app as host
@@ -297,7 +316,11 @@ def _set(patch: dict, request: Request) -> None:
 def remove_provider(pid: str, request: Request, force: int = 0) -> dict:
     _member(request)
     try:
-        _free({m["id"] for m in registry.provider(pid)["models"]}, request, bool(force))
+        p = registry.provider(pid)
+        _free({m["id"] for m in p["models"]}, request, bool(force))
+        if presets.KINDS[p["kind"]].plan:
+            from .. import chatgpt
+            chatgpt.signout()
         registry.remove_provider(pid)
     except Invalid as e:
         raise _said(e) from None

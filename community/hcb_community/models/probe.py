@@ -130,4 +130,4 @@ async def test(mid: str) -> dict:
         registry.note(mid, test=result)
     steps = registry.longer((registry.find(mid) or t).provider, m)
     checks = [{**c, "steps": steps} if c["key"] == "context" and not lost else c for c in checks]
-    return {"id": mid, "ok": result["ok"], "checks": checks, "roles": {r: registry.fits(m, r) for r in registry.NEEDS}}
+    return {"id": mid, "ok": result["ok"], "reached": not lost, "checks": checks, "roles": {r: registry.fits(m, r) for r in registry.NEEDS}}

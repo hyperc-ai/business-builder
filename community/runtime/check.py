@@ -24,7 +24,7 @@ LINUX_SYSTEM = ("libgcc_s.so.1", "libstdc++.so.6", "libz.so.1", "libatomic.so.1"
 MAC_SYSTEM = ("/usr/lib/", "/System/Library/")
 # Windows' own DLLs that the bundle's files ask for. A name that is neither here nor in the bundle is a missing file.
 WINDOWS_SYSTEM = set("""advapi32 authz bcrypt bcryptprimitives cabinet combase comctl32 comdlg32 crypt32 cryptbase cryptnet d2d1 d3d11
-d3dcompiler_47 dbgeng dbghelp dnsapi dsound dwmapi dwrite dxgi gdi32 gdi32full icu imm32 iphlpapi kernel32 mpr mscoree msi msvcrt mswsock
+d3dcompiler_47 dbgeng dbghelp dnsapi dsound dwmapi dwrite dxgi gdi32 gdi32full icu imagehlp imm32 iphlpapi kernel32 mpr mscoree msi msvcrt mswsock
 ncrypt netapi32 normaliz ntdll ole32 oleaut32 pdh powrprof profapi propsys psapi rpcrt4 rstrtmgr secur32 setupapi shell32
 shlwapi synchronization uiautomationcore ucrtbase urlmon user32 userenv usp10 uxtheme version virtdisk webservices winhttp wininet
 winmm winspool wintrust wldap32 ws2_32 wsock32 wtsapi32 fwpuclnt firewallapi kernelbase""".split())

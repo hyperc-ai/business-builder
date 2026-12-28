@@ -7,6 +7,7 @@ import { S, out, ownOnly } from "./shared.js";
 export const dollars = v => (v > 0 && v < 0.01 ? "under $0.01" : `$${(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 export const price = v => `$${Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
 export const LOCAL = new Set(["ollama", "lmstudio", "vllm"]);          // on the member's own hardware: no price
+export const FREE = p => p.plan || LOCAL.has(p.kind);                // no price per call: a server of one's own, or a plan
 const AGAIN_MS = 15000;
 
 let V = null, asked = 0, asking = null;
@@ -23,13 +24,17 @@ export function keep(v) { V = v; asked = Date.now(); paint(); return v; }
 
 const any = () => !!(S.state && S.state.own_models) || !!(V && V.spend.week_usd > 0);
 const providerOf = mid => V && V.providers.find(p => mid.startsWith(`own/${p.id}/`));
-/** Who is paid: the one provider there is, or "their providers". */
-const payees = () => (V.providers.length === 1 ? V.providers[0].label : "their providers");
+/** Who is paid: the one provider there is, or "their providers". A plan is paid already. */
+const paid = () => {
+  const by = V.providers.filter(p => !p.plan);
+  return !by.length && V.providers.length ? "covered by your ChatGPT plan" : `paid to ${by.length === 1 ? by[0].label : "their providers"}`;
+};
 
 /** "You pay OpenAI: …" for an own model, and what the member has not entered yet. */
 export function payLine(mid) {
   const p = providerOf(mid), m = p && p.models.find(x => x.id === mid);
   if (!m) return "You pay the model's provider.";
+  if (p.plan) return "It uses your ChatGPT plan, without a price per call.";
   if (LOCAL.has(p.kind)) return `It runs on your own server (${p.label}), without a price.`;
   const limit = p.daily_usd_limit === null ? "There is no daily limit." : `Daily limit ${dollars(p.daily_usd_limit)}.`;
   return m.prices ? `You pay ${p.label}: ${price(m.prices.miss)} in, ${price(m.prices.out)} out per 1M tokens. ${limit}`
@@ -62,7 +67,7 @@ const here = () => (location.hash.match(/^#\/b\/([\w-]+)/) || [])[1] || "";
 function tile(el) {
   if (!any() || el.querySelector(".hcbc-own-cost")) return;
   el.append(line(h("div", { class: "small hcbc-own-cost" }), "", x => {
-    x.replaceChildren(`Your own models: ${dollars(V.spend.today_usd)} today, ${dollars(V.spend.week_usd)} in 7 days, paid to ${payees()}. Not counted here. `, h("a", { href: "#/models" }, "See Models"));
+    x.replaceChildren(`Your own models: ${dollars(V.spend.today_usd)} today, ${dollars(V.spend.week_usd)} in 7 days, ${paid()}. Not counted here. `, h("a", { href: "#/models" }, "See Models"));
   }));
   follow();
 }
@@ -73,7 +78,7 @@ function spend(card) {
   if (!at || !bid || !any() || card.querySelector(".hcbc-own-cost")) return;
   if (ownOnly()) for (const dt of rows.filter(x => ["This business", "Daily cap"].includes(x.textContent))) { dt.classList.add("hcbc-gone"); dt.nextElementSibling.classList.add("hcbc-gone"); }
   at.nextElementSibling.after(h("dt", null, "Own models"), line(h("dd", { class: "hcbc-own-cost" }), bid, (x, b) => {
-    x.replaceChildren(`${dollars(b.today_usd)} today · ${dollars(b.total_usd)} total, paid to ${payees()}. `, h("a", { href: "#/models" }, "See Models"));
+    x.replaceChildren(`${dollars(b.today_usd)} today · ${dollars(b.total_usd)} total, ${paid()}. `, h("a", { href: "#/models" }, "See Models"));
   }));
   follow();
 }

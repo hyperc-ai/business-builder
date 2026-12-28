@@ -2,7 +2,7 @@
 // an account. The sign-in itself is the backend's (signin.py): this page opens the address it is given and waits.
 import { api, h, toast, modal, busyButton, copyButton, onLeave, safeUrl } from "../../static/js/core.js";
 import * as app from "../../static/js/app.js";
-import { S, loadState, onState, press, put, restart, saidBeforeReload, sayAfterReload, spinner, takeNext, wordsOf } from "./shared.js";
+import { S, left_out, loadState, onState, press, put, restart, saidBeforeReload, sayAfterReload, spinner, takeNext, whileHere, wordsOf } from "./shared.js";
 
 const POLL_MS = 1500, AGAIN_MS = 12000;
 const DASHBOARD = "https://api.hyperc.com/app/dashboard";
@@ -138,7 +138,7 @@ export function draw(page) {
           : st.signed_in ? [h("p", { role: "status" }, name ? `You are signed in as ${name}.` : "You are signed in."),
             h("div", { class: "row" }, h("button", { class: "btn primary", "data-first": "", onclick: () => enter() }, "Go to your businesses"),
               h("button", { class: "btn ghost", tip: "Sign out on this computer. Your businesses stay.", onclick: press(() => signOut()) }, "Sign out"))]
-            : [h("p", { class: "small dim" }, "Robots can use HyperC's models, and the Market Store's markets are open to you. HyperC's engine, called P34, learns from your past offers and results, then picks what to buy and how much. HyperC charges what you use to your account."),
+            : [h("p", { class: "small dim" }, "Robots can use HyperC's models, and the Market Store's markets are open to you. HyperC's engine, called P34, learns from your past offers and results, then picks what to buy and how much. " + (here() ? "Until you choose it in Settings, the model on this computer does this for free. " : "") + "HyperC charges what you use to your account."),
               choices(st),
               h("p", { class: "small dim hcbc-foot" }, "No account yet? ", h("a", { href: safeUrl(app.G.boot && app.G.boot.register_url) || DASHBOARD, target: "_blank", rel: "noopener noreferrer" }, "Register on hyperc.com ↗"))]);
     if (typing) form.input.focus({ preventScroll: true });
@@ -156,11 +156,24 @@ export function draw(page) {
   }
   let was_out = !!(S.state && !S.state.signed_in);
 
+  const local = () => (S.state && S.state.engine && S.state.engine.in_force === "local" && S.state.engine.local) || null;
+  const broken = () => !!local() && ["missing", "failed"].includes(local().state);
+  const here = () => !!local() && !broken();
+  const thinks = h("li"), chooser = h("li");
+  // (both depend on this computer, and are said again when the state arrives)
+  const sayHere = () => {
+    thinks.textContent = `Robots think with your ${left_out("claude") ? "ChatGPT plan" : "ChatGPT or Claude plan"}, a key of your own, or a model on this computer such as Ollama. You pay the provider.`;
+    chooser.textContent = broken() ? (local().state === "missing" ? local().words : "The model on this computer did not start. Settings says what to do.")
+      : here() ? "A new model on this computer picks what to buy and how much. It is free, was tested on simulated markets only, and can be wrong. HyperC's engine is not there."
+        : "HyperC's engine is not there. A simple model on this computer scores your trades instead. It does not pick what to buy or how much.";
+  };
+  sayHere();
+  whileHere(sayHere);
   const without = h("section", { class: "card", "aria-labelledby": "hcbc-without" }, h("h2", { id: "hcbc-without" }, "Without an account"),
     h("ul", { class: "small dim" },
-      h("li", null, "Robots think with models of your own: OpenAI, Anthropic, OpenRouter, DeepSeek, or a server on this computer such as Ollama. You pay the provider."),
+      thinks,
       h("li", null, "You describe your own market. From the Market Store only the open markets work, by their id."),
-      h("li", null, "HyperC's engine is not there. A simple model on this computer scores your trades instead. It does not pick what to buy or how much."),
+      chooser,
       h("li", null, "HyperC's data sources are not there. Robots collect data over your internet connection."),
       h("li", null, "You can sign in later. Your businesses stay.")),
     h("button", { class: "btn", tip: "Use the app with your own models and no HyperC account", onclick: press(async () => {

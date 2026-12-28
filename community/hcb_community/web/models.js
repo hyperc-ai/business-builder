@@ -4,19 +4,21 @@
 // the page only ever learns that one is set.
 import { api, h, toast, modal, busyButton, copyButton, sw, stat, ago, int, applyTip, safeUrl, setBilling, stale } from "../../static/js/core.js";
 import * as app from "../../static/js/app.js";
-import { S, loadState, noKey, press, put, spinner, whileHere, wordsOf } from "./shared.js";
+import { S, left_out, loadState, needsSecond, noKey, press, put, spinner, whileHere, wordsOf } from "./shared.js";
 import * as costs from "./costs.js";
-import { LOCAL, dollars, price } from "./costs.js";
+import { FREE, LOCAL, dollars, price } from "./costs.js";
+import { chatgptBox } from "./plans.js";
 
 const API = "community/models";
 const ROBOT_CONTEXT = 64000;
-const CHECKS = [["answer", "Answers a question"], ["tool", "Uses a tool when told to"], ["stream", "Works in steps, as a robot does"],
+export const CHECKS = [["answer", "Answers a question"], ["tool", "Uses a tool when told to"], ["stream", "Works in steps, as a robot does"],
   ["context", "Holds a long conversation"]];
 const ROLES = [["robot", "Robots", "The long work: research, collecting data, writing code. Needs a model that is good with tools and holds 64,000 tokens or more."],
   ["small", "Supervisor", "The short decisions between the robots' steps, and short texts. It is asked often, so a fast and cheap model fits."]];
 
 let V = null;                       // the last answer of GET community/models
-let P = null;                       // the page on screen: {box, nav, asks: how often HyperC's list was asked for, found: servers on this computer}
+let P = null;                       // the page on screen: {box, nav, asks: how often HyperC's list was asked for, found: servers on this computer,
+                                    // plan: the member's ChatGPT plan, one element that follows the state by itself}
 const HUB_ASKS = 15, HUB_MS = 2000;  // a new sign-in: the backend reads HyperC's list by itself, within seconds
 
 const enc = encodeURIComponent;
@@ -24,16 +26,35 @@ const plural = (n, w) => `${int(n)} ${w}${n === 1 ? "" : "s"}`;
 const provider = pid => V.providers.find(p => p.id === pid);
 const find = mid => { for (const p of V.providers) for (const m of p.models) if (m.id === mid) return { p, m }; return null; };
 const caps = () => (app.G.boot || {}).capabilities || {};
-const alertBox = () => h("div", { class: "banner error", role: "alert", hidden: true });
-const tell = (box, e) => { put(box, h("div", null, typeof e === "string" ? e : wordsOf(e))); box.hidden = false; box.scrollIntoView({ block: "nearest" }); };
+export const alertBox = () => h("div", { class: "banner error", role: "alert", hidden: true });
+export const tell = (box, e) => { put(box, h("div", null, typeof e === "string" ? e : wordsOf(e))); box.hidden = false; box.scrollIntoView({ block: "nearest" }); };
+
+/** Add a provider and its models from another page (the first-run page): the same dialogs. */
+export async function addHere() {
+  P = null;
+  V = await api(API);
+  addProvider();
+}
+
+/** The models of a provider that is there, chosen from another page. */
+export async function modelsHere(pid) {
+  P = null;
+  V = await api(API);
+  await models(dialog("Add models"), pid, true);
+}
 
 export function draw(page, nav) {
-  P = { box: h("div", null), nav, asks: 0, found: [] };
+  P = { box: h("div", null), nav, asks: 0, found: [], plan: chatgptBox() };
   put(page, h("div", { class: "pagehead" }, h("div", null, h("h1", null, "Models"),
-    h("p", { class: "sub" }, "The models your robots think with: HyperC's and your own, in one place.")),
-    h("button", { class: "btn primary", "data-add": "", tip: "Use a model of OpenAI, Anthropic, OpenRouter, DeepSeek, or of a server you run", onclick: () => (V ? addProvider() : load().then(() => V && addProvider())) }, "Add a provider")), P.box);
+    h("p", { class: "sub" }, "The models your robots think with: your ChatGPT plan, your own models and HyperC's, in one place.")),
+    h("div", { class: "row" }, h("a", { class: "btn", href: "#/setup", tip: `Your ChatGPT plan, ${left_out("claude") ? "" : "your Claude plan "}or a DeepSeek key, step by step` }, "Set up step by step"),
+      h("button", { class: "btn primary", "data-add": "", tip: "Use a model of OpenAI, Anthropic, OpenRouter, DeepSeek, or of a server you run", onclick: () => (V ? addProvider() : load().then(() => V && addProvider())) }, "Add a provider"))), P.box);
   if (V) paint(); else put(P.box, h("div", { class: "hcbc-wait", role: "status" }, spinner(), h("span", { class: "dim" }, "Reading your models")));
-  whileHere(() => { if (V && P.nav === nav) paint(); });
+  const plan = () => ((S.state || {}).chatgpt || {}).state;
+  let was = plan();
+  whileHere(() => {                                             // (signed in or out of ChatGPT: other models can be used)
+    if (P.nav === nav && plan() !== was) { was = plan(); load(); } else if (V && P.nav === nav) paint();
+  });
   load();
   capsAgain().then(() => { if (V && P.nav === nav && !stale(nav)) paint(); }).catch(() => {});
   look(nav);
@@ -54,6 +75,7 @@ async function load(focus = "") {
   const mine = P;
   try { V = await api(API); }
   catch (e) {
+    if (!mine) throw e;
     if (mine !== P || stale(mine.nav)) return;
     put(mine.box, h("div", { class: "banner error", role: "alert" }, h("div", { class: "grow" }, h("b", null, "Your models could not be read. "), wordsOf(e)),
       h("button", { class: "btn sm", onclick: press(() => load()) }, "Try again")));
@@ -62,7 +84,7 @@ async function load(focus = "") {
   costs.keep(V);
   // the rest of the page knows how many own models there are from the state, and who pays from the app's capabilities
   if (S.state && S.state.own_models !== V.providers.reduce((n, p) => n + p.models.length, 0)) { loadState(); capsAgain().catch(() => {}); }
-  if (mine !== P || stale(mine.nav)) return;
+  if (!mine || mine !== P || stale(mine.nav)) return;
   paint();
   if (waitsForHub() && mine.asks++ < HUB_ASKS) setTimeout(() => { if (mine === P && !stale(mine.nav)) load(); }, HUB_MS);
   if (focus) { const el = mine.box.querySelector(focus); if (el) el.focus({ preventScroll: true }); }
@@ -72,13 +94,16 @@ async function load(focus = "") {
 const waitsForHub = () => !!(S.state && S.state.signed_in) && !caps().free_key && !V.choices.some(c => !c.own) && !["unreachable", "saved"].includes((V.hub || {}).state);
 
 function paint() {
+  if (!P) return;
   const st = S.state || {}, own = V.providers, hub = V.choices.filter(c => !c.own);
   // the page is drawn anew at every change: what has the focus gets it back by its name
   const at = P.box.contains(document.activeElement) && document.activeElement.dataset.at;
   const first = !own.length && !st.signed_in;                 // nothing to think with yet: that comes first
-  put(P.box, notice(), waits(), P.found.filter(f => !own.some(p => p.kind === f.kind)).map(foundCard), first ? null : rolesCard(), own.length ? spendCard() : null, first ? null : hypercCard(st, hub),
+  put(P.box, notice(), waits(), P.found.filter(f => !own.some(p => p.kind === f.kind)).map(foundCard), first ? null : rolesCard(), own.some(p => !p.plan) ? spendCard() : null, first ? null : hypercCard(st, hub),
     h("section", { "aria-label": "My models", class: "hcbc-own" }, h("h2", null, "My models"),
-      own.length ? own.map(providerCard) : emptyCard()), first ? hypercCard(st, hub) : null);
+      needsSecond() ? h("p", null, "Your robots run in Claude Code. The Business chat and the short calls between the robots' steps need one more model.") : null,
+      // (with no provider yet the plan comes first: below the pay-per-use ones nobody would see it)
+      own.length ? null : planCard(), own.length ? own.map(providerCard) : emptyCard(), own.length && !own.some(p => p.plan) ? planCard() : null), first ? hypercCard(st, hub) : null);
   if (at) { const el = P.box.querySelector(`[data-at="${CSS.escape(at)}"]`); if (el) el.focus({ preventScroll: true }); }
 }
 
@@ -117,12 +142,13 @@ function noneYet(kind) {
 
 /** The app's older choice, a DeepSeek key in Settings, is used in place of this page while it is on. */
 function notice() {
-  if (S.state && !S.state.signed_in && V.roles.robot && !V.roles.robot.startsWith("own/") && V.choices.some(c => c.main_worker))
+  if (!S.state) return null;                                    // (the models came first: who is signed in is not known yet)
+  if (!S.state.signed_in && V.roles.robot && !V.roles.robot.startsWith("own/") && V.choices.some(c => c.main_worker))
     return h("div", { class: "banner warn" }, h("div", { class: "grow" }, h("b", null, "Robots wait. "),
       "They are set to HyperC's model, which needs your account. Choose a model of your own for them below, or sign in."),
     h("a", { class: "btn sm", href: "#/login" }, "Sign in to HyperC"));
-  if (caps().llm_provider !== "byok" || (S.state && !S.state.signed_in && !(app.G.boot.settings || {}).byok_key_set)) return null;
-  if (caps().free_key || (S.state && !S.state.signed_in)) return V.providers.some(p => p.models.length) ? null
+  if (caps().llm_provider !== "byok" || (!S.state.signed_in && !(app.G.boot.settings || {}).byok_key_set)) return null;
+  if (caps().free_key || !S.state.signed_in) return V.providers.some(p => p.models.length) ? null
     : h("div", { class: "banner info" }, h("div", null, "Robots use the DeepSeek key from Settings until you add a model here."));
   return h("div", { class: "banner warn" }, h("div", { class: "grow" }, h("b", null, noKey() ? "Robots have no model. " : "This page is not in use. "),
     noKey() ? "They are set to a DeepSeek key, and none is saved." : "Robots use the DeepSeek key from Settings now."),
@@ -134,7 +160,7 @@ function notice() {
     }) }, "Use this page's models"));
 }
 
-async function capsAgain() {
+export async function capsAgain() {
   const b = await api("bootstrap");
   Object.assign(app.G.boot, { capabilities: b.capabilities, settings: b.settings });
   setBilling(b.capabilities.llm_provider === "byok" ? "byok" : "credits");
@@ -142,6 +168,7 @@ async function capsAgain() {
 
 /** Why an own model cannot take a role ("" when it can), as the backend decides it (registry.fits). */
 function whyNot(m, role) {
+  if (m.id.startsWith("own/chatgpt/") && S.state && (S.state.chatgpt || {}).state !== "on") return "not signed in to ChatGPT";
   if (role === "robot" && !m.context_window) return "context length missing";
   if (role === "robot" && m.context_window < ROBOT_CONTEXT) return "context too short";
   if (m.test && m.test.roles && m.test.roles[role] === false) return "did not pass its test";
@@ -197,14 +224,14 @@ function stepsField() {
   } }, h("option", { value: "own", selected: !V.steps.hyperc || null }, "The business's own model"),
   h("option", { value: "hyperc", selected: V.steps.hyperc || null }, "HyperC's model (charged to your account)"));
   return h("div", { class: "field" }, h("label", { for: id }, "Special steps of a business on your own model"), sel,
-    h("div", { class: "hint", id: `${id}-hint` }, "Outcome paths, the risk strategy, investigations and web search. HyperC wrote them for its own model, so yours may do them less well. With your own model the web search is a free one that finds less. HyperC Bot and the Business chat always use HyperC's models."));
+    h("div", { class: "hint", id: `${id}-hint` }, "Outcome paths, the risk strategy, investigations and web search. HyperC wrote them for its own model, so yours may do them less well. With your own model the web search is a free one that finds less."));
 }
 
 function spendCard() {
   return h("section", { class: "card", "aria-label": "What your own models cost" }, h("h2", null, "What your own models cost"),
     h("div", { class: "grid g2 hcbc-stats" }, stat("Today", dollars(V.spend.today_usd)), stat("Last 7 days", dollars(V.spend.week_usd))),
     h("p", { class: "tiny muted hcbc-last" }, "Counted from the prices below and the tokens each provider reports. The provider's own bill is the one that counts. HyperC charges nothing for these.",
-      V.providers.some(p => !LOCAL.has(p.kind) && p.models.some(m => !m.prices)) ? " A model without a price counts as $0." : null));
+      V.providers.some(p => !FREE(p) && p.models.some(m => !m.prices)) ? " A model without a price counts as $0." : null));
 }
 
 function hypercCard(st, hub) {
@@ -231,9 +258,16 @@ function emptyCard() {
 
 const kindButton = (k, onclick) => h("button", { class: "hcbc-kind", type: "button", "data-kind": k.kind, onclick }, h("b", null, k.label), h("span", { class: "tiny" }, k.note));
 
+/** The member's ChatGPT plan, before it is one of the providers. */
+const planCard = () => h("div", { class: "card", "data-plan": "" }, P.plan);
+
 // ---- one provider ----------------------------------------------------------------------------------------------------
 
 function providerCard(p) {
+  if (p.plan) return h("article", { class: "card hcbc-provider", "data-provider": p.id, "aria-label": p.label }, P.plan,
+    h("ul", { class: "hcbc-rows" }, p.models.map(m => modelRow(p, m))),
+    h("div", { class: "row" }, h("button", { class: "btn sm", "data-at": `more:${p.id}`, tip: "Choose from the models your plan has", onclick: () => addModels(p.id) }, "Add models"),
+      h("button", { class: "btn sm danger", "data-at": `remove:${p.id}`, tip: "Take the plan and its models off this computer", onclick: () => removeProvider(p) }, "Remove")));
   const limit = p.daily_usd_limit, today = p.spend.today_usd, full = limit !== null && today >= limit, at = x => `${x}:${p.id}`;
   return h("article", { class: "card hcbc-provider", "data-provider": p.id, "aria-label": p.label },
     h("div", { class: "hcbc-head" }, h("div", { class: "grow" }, h("h3", null, p.label), h("div", { class: "tiny muted hcbc-url" }, p.base_url)),
@@ -251,7 +285,7 @@ function providerCard(p) {
 
 /** Robots or the supervisor use this paid provider: what is not entered yet and keeps its cost unknown or unlimited. */
 function unbounded(p) {
-  if (LOCAL.has(p.kind)) return null;
+  if (FREE(p)) return null;
   const used = p.models.filter(m => ROLES.some(([r]) => V.roles[r] === m.id)), bare = used.find(m => !m.prices);
   if (!used.length || (!bare && p.daily_usd_limit !== null)) return null;
   return h("div", { class: "banner info hcbc-unbounded" }, h("div", { class: "grow" }, bare ? `${bare.label} has no price here, so its cost shows as $0 and a daily limit cannot work. ${p.label} still charges you.`
@@ -269,7 +303,7 @@ function modelRow(p, m) {
   return h("li", { "data-model": m.id },
     h("div", { class: "grow" }, h("div", { class: "hcbc-name" }, h("b", null, m.label), used), m.label !== m.model ? h("div", { class: "tiny muted hcbc-url" }, m.model) : null,
       h("div", { class: "hcbc-facts tiny" }, m.context_window ? h("span", { class: "muted" }, `${int(m.context_window)} tokens`) : h("span", { class: "gold" }, "Context length missing"),
-        LOCAL.has(p.kind) ? null : m.prices ? h("span", { class: "muted" }, `${price(m.prices.miss)} in, ${price(m.prices.out)} out per 1M`) : h("span", { class: "muted" }, "No price entered"), verdict)),
+        p.plan ? h("span", { class: "muted" }, "Counts toward your plan") : LOCAL.has(p.kind) ? null : m.prices ? h("span", { class: "muted" }, `${price(m.prices.miss)} in, ${price(m.prices.out)} out per 1M`) : h("span", { class: "muted" }, "No price entered"), verdict)),
     h("div", { class: "row" }, h("button", { class: "btn sm", "data-at": at("test"), tip: "Ask the model four short things and see whether it can do a robot's work", onclick: () => testDialog(m.id) }, "Test"),
       h("button", { class: "btn sm ghost", "data-at": at("medit"), tip: "Change the name, context length and prices", onclick: () => editModel(p, m) }, "Edit"),
       h("button", { class: "btn sm ghost", "data-at": at("mremove"), "aria-label": `Remove ${m.label}`, tip: "Take this model off your list", onclick: () => removeModel(p, m) }, "Remove")));
@@ -294,15 +328,15 @@ function dialog(label, { onClose } = {}) {
   };
 }
 const foot = (...kids) => h("div", { class: "mfoot" }, ...kids);
-const field = (label, input, hint) => {
+export const field = (label, input, hint) => {
   if (!input.id) input.id = `hcbc-f${++field.n}`;
   if (hint) input.setAttribute("aria-describedby", `${input.id}-hint`);
   return h("div", { class: "field" }, h("label", { for: input.id }, label), input, hint ? h("div", { class: "hint", id: `${input.id}-hint` }, hint) : null);
 };
 field.n = 0;
 /** What a number field holds: null when empty, NaN when it is not a number. */
-const numberOf = input => (input.value.trim() === "" ? (input.validity.badInput ? NaN : null) : Number(input.value));
-const form = (onsubmit, ...kids) => h("form", { novalidate: true, onsubmit: e => {
+export const numberOf = input => (input.value.trim() === "" ? (input.validity.badInput ? NaN : null) : Number(input.value));
+export const form = (onsubmit, ...kids) => h("form", { novalidate: true, onsubmit: e => {
   e.preventDefault();
   const btn = e.currentTarget.querySelector('button[type="submit"]');
   busyButton(btn, () => onsubmit());
@@ -450,7 +484,7 @@ function editProvider(p, first = "") {
 }
 
 function editModel(p, m, first = "") {
-  const d = dialog(`Edit ${m.label}`), error = alertBox(), local = LOCAL.has(p.kind), pr = m.prices || {};
+  const d = dialog(`Edit ${m.label}`), error = alertBox(), local = FREE(p), pr = m.prices || {};
   const money = v => h("input", { type: "number", min: 0, step: "any", value: v ?? "", inputmode: "decimal" });
   const label = h("input", { type: "text", value: m.label, maxlength: 60, autocomplete: "off" });
   const ctx = h("input", { type: "number", min: 1000, step: 1, value: m.context_window ?? "", inputmode: "numeric" });
@@ -503,7 +537,7 @@ function remove(title, text, path, done, back) {
 }
 
 const removeProvider = p => remove(`Remove ${p.label}?`,
-  `${p.models.length ? `Its ${plural(p.models.length, "model")} and its` : "Its"} key are taken off this computer. Your account at the provider stays, and so does the key there.`,
+  p.plan ? "Its models are taken off this computer, and this app is signed out of ChatGPT. Your plan stays as it is." : `${p.models.length ? `Its ${plural(p.models.length, "model")} and its` : "Its"} key are taken off this computer. Your account at the provider stays, and so does the key there.`,
   `${API}/providers/${enc(p.id)}`, `${p.label} is removed`, "[data-at]");
 const removeModel = (p, m) => remove(`Remove ${m.label}?`, `It is taken off your list. ${p.label} and its other models stay.`,
   `${API}/providers/${enc(p.id)}/models?model=${enc(m.id)}`, `${m.label} is removed`, `[data-at="${CSS.escape(`more:${p.id}`)}"]`);
@@ -514,6 +548,11 @@ const removeModel = (p, m) => remove(`Remove ${m.label}?`, `It is taken off your
 const howTo = steps => h("div", { class: "hcbc-howto small" }, steps.map(s => h("div", null, h("div", null, s.words),
   s.copy ? h("div", { class: "hcbc-cmd" }, h("pre", null, s.copy), copyButton("Copy", "Copy this text", () => s.copy, { cls: "btn sm" })) : null)));
 
+/** One of the test's checks: running (no `c`), passed or failed, with what helps. */
+export const checkRow = (title, c) => h("li", { class: c ? (c.ok ? "ok" : "bad") : "run" }, h("span", { class: "hcbc-mark", "aria-hidden": "true" }, c ? (c.ok ? "✓" : "✕") : spinner()),
+  h("div", { class: "grow" }, h("b", null, title), c ? h("div", { class: "small dim" }, c.words) : null, c && !c.ok && c.steps && c.steps.length ? howTo(c.steps) : null),
+  c && c.ms ? h("span", { class: "tiny muted" }, c.ms < 1000 ? "under 1 s" : `${Math.round(c.ms / 1000)} s`) : null);
+
 /** Four checks, asked in one call. `past`: show a finished test instead of making a new one. */
 function testDialog(mid, past = null) {
   const hit = find(mid);
@@ -521,9 +560,6 @@ function testDialog(mid, past = null) {
   const { p, m } = hit, local = LOCAL.has(p.kind);
   let timer = 0;
   const d = dialog(`Test ${m.label}`, { onClose: () => clearInterval(timer) });
-  const step = (title, c) => h("li", { class: c ? (c.ok ? "ok" : "bad") : "run" }, h("span", { class: "hcbc-mark", "aria-hidden": "true" }, c ? (c.ok ? "✓" : "✕") : spinner()),
-    h("div", { class: "grow" }, h("b", null, title), c ? h("div", { class: "small dim" }, c.words) : null, c && !c.ok && c.steps && c.steps.length ? howTo(c.steps) : null),
-    c && c.ms ? h("span", { class: "tiny muted" }, c.ms < 1000 ? "under 1 s" : `${Math.round(c.ms / 1000)} s`) : null);
   const show = r => {
     const byKey = Object.fromEntries(r.checks.map(c => [c.key, c])), can = ROLES.filter(([k]) => r.roles[k]);
     const verdict = can.length === 2 ? "This model can run robots and be the supervisor." : can.length ? `This model can only be used for: ${can[0][1]}.` : "Robots cannot use this model.";
@@ -535,7 +571,7 @@ function testDialog(mid, past = null) {
         show(r);
         paint();
       }) }, role === "robot" ? "Use it for robots" : "Use it as supervisor");
-    d.show(h("h2", null, `Test of ${m.label}`), h("ol", { class: "hcbc-steps" }, CHECKS.map(([k, t]) => byKey[k] ? step(t, byKey[k]) : null)),
+    d.show(h("h2", null, `Test of ${m.label}`), h("ol", { class: "hcbc-steps" }, CHECKS.map(([k, t]) => byKey[k] ? checkRow(t, byKey[k]) : null)),
       h("p", { class: "hcbc-verdict " + (can.length === 2 ? "pos" : can.length ? "gold" : "neg"), role: "status" }, verdict),
       can.length ? h("div", { class: "row" }, can.map(take)) : null,
       foot(can.length === 2 ? [h("button", { class: "btn ghost", onclick: () => run() }, "Test again"), h("button", { class: "btn primary", autofocus: true, onclick: () => d.close() }, "Close")]
@@ -547,7 +583,7 @@ function testDialog(mid, past = null) {
     timer = setInterval(() => { clock.textContent = `${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
     d.show(h("h2", null, `Testing ${m.label}`), h("p", { class: "small dim" }, local ? "Four short questions. A model on your own computer can take a few minutes, longest the first time."
       : `Four short questions. This usually takes under a minute. They count like any other call to ${p.label}.`),
-      h("ol", { class: "hcbc-steps", "aria-busy": "true" }, CHECKS.map(([, t]) => step(t))), h("div", { class: "row", role: "status" }, clock),
+      h("ol", { class: "hcbc-steps", "aria-busy": "true" }, CHECKS.map(([, t]) => checkRow(t))), h("div", { class: "row", role: "status" }, clock),
       foot(h("button", { class: "btn ghost", tip: "The test goes on. Its result appears beside the model.", onclick: () => d.close() }, "Close")));
     let r = null, problem = "";
     try { r = await api(`${API}/test`, { body: { id: mid } }); } catch (e) { problem = wordsOf(e); }

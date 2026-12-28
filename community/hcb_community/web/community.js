@@ -3,6 +3,7 @@
 //
 //   #/login     the app's sign-in page is replaced (signin.js)
 //   #/welcome   once after the first sign-in or skip (welcome.js)
+//   #/setup     the steps to the member's own models (setup.js)
 //   #/models    HyperC's and the member's own models (models.js)
 //
 // The app draws a page by clearing #main, in one go, whenever the address changes (app.js route). Watching #main catches
@@ -14,6 +15,7 @@ import * as app from "../../static/js/app.js";
 import { S, loadState, onState, pageOf, restart, saidBeforeReload, wantNext } from "./shared.js";
 import * as signin from "./signin.js";
 import * as welcome from "./welcome.js";
+import * as setup from "./setup.js";
 import * as models from "./models.js";
 import * as fixes from "./fixes.js";
 import * as costs from "./costs.js";
@@ -22,6 +24,7 @@ import * as business from "./business.js";
 const PAGES = {
   login: { draw: signin.draw, there: main => main.querySelector('input[type="password"]'), front: true },
   welcome: { draw: welcome.draw, front: true },
+  setup: { draw: setup.draw, front: true },
   models: { draw: models.draw },
 };
 const broken = new Set();
@@ -64,7 +67,7 @@ function look() {
 function firstRun(name) {
   const caps = app.G.boot && app.G.boot.capabilities;
   if (!S.state || !S.state.welcome || S.state.welcome.done || !caps || !caps.logged_in) return false;
-  if (name === "welcome" || name === "login" || broken.has("welcome")) return false;
+  if (name === "welcome" || name === "setup" || name === "login" || broken.has("welcome")) return false;
   if (name === "store" || name === "build") wantNext(location.hash);
   location.replace("#/welcome");
   return true;

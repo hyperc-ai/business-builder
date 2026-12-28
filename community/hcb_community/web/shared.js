@@ -75,13 +75,21 @@ export function noModel() {
   return !S.state.own_models && !(b.settings || {}).byok_key_set && (!S.state.signed_in || !!(b.capabilities || {}).free_key);
 }
 
+/** Robots run in Claude Code, and the Business chat and the short calls between the steps have no model yet, or only ones
+ *  that failed their test. */
+export function needsSecond() {
+  const b = app.G.boot || {};
+  return !!(S.state && (S.state.agents || {}).robots === "claude") && !S.state.own_small && !(b.settings || {}).byok_key_set
+    && (!S.state.signed_in || !!(b.capabilities || {}).free_key);
+}
+
 /** Signed in, the app's older switch is on "my own DeepSeek key", and there is no such key. */
 export function noKey() {
   const b = app.G.boot || {};
   return !!S.state.signed_in && !(b.capabilities || {}).free_key && (b.capabilities || {}).llm_provider === "byok" && !(b.settings || {}).byok_key_set;
 }
 
-function keep(store, key, value) { try { value === null ? store.removeItem(key) : store.setItem(key, value); } catch { /* no storage */ } }
+export function keep(store, key, value) { try { value === null ? store.removeItem(key) : store.setItem(key, value); } catch { /* no storage */ } }
 function take(key) {
   try { const v = sessionStorage.getItem(key); sessionStorage.removeItem(key); return v || ""; } catch { return ""; }
 }

@@ -22,6 +22,7 @@ RUNTIME = ROOT / "community" / "runtime"
 sys.path.insert(0, str(RUNTIME))
 
 import build  # noqa: E402
+import notices  # noqa: E402
 import sources  # noqa: E402
 
 DATA = os.urandom(300_000)
@@ -147,6 +148,33 @@ def test_pruning_never_takes_a_part_of_python_itself(tmp_path):
     build.remove(tmp_path, build.PRUNE_POSIX)
     left = {p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()}
     assert {"Lib/threading.py", "lib/python3.14/threading.py"} == left
+
+
+def test_pruning_leaves_what_torch_starts_with(tmp_path):
+    keep = ["torch/__init__.py", "torch/lib/libtorch_cpu.so", "torch/lib/torch_cpu.dll", "torch/lib/libgomp.so.1", "torch/lib/libshm.so",
+            "torch/lib/libiomp5md.dll", "torch/bin/torch_shm_manager", "torch/testing/__init__.py", "torch-2.dist-info/licenses/LICENSE"]
+    go = ["torch/include/a.h", "torch/share/cmake/x", "torch/test/a", "torch/bin/protoc", "torch/bin/HashStoreTest", "torch/lib/torch_cpu.lib",
+          "torch/lib/libgfortran.so.5", "torch/lib/libiompstubs5md.dll", "torch-2.dist-info/licenses/third_party/a/LICENSE"]
+    for name in keep + go:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("")
+    build.remove(tmp_path, build.PRUNE_PACKAGES)
+    assert {p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()} == set(keep)
+
+
+def test_microsofts_library_and_the_licences_torch_does_not_carry(tmp_path):
+    top = "msvc_runtime-1.data/data/"
+    w = wheel(tmp_path / "msvc_runtime-1-py3-none-any.whl", {
+        **{top + n: n.encode() for n in ("msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140_threads.dll", "vcamp140.dll")},
+        top + "Scripts/msvcp140.dll": b"copy", "msvc_runtime-1.dist-info/licenses/LICENSE": b"terms"})
+    (tmp_path / "lib").mkdir()
+    build.put_vcruntime(w, tmp_path / "lib")
+    assert {p.name: p.read_text() for p in (tmp_path / "lib").iterdir()} == \
+        {n: n for n in ("msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140_threads.dll")}
+    notices._texts(w, tmp_path / "vcruntime")
+    assert (tmp_path / "vcruntime/LICENSE.txt").read_text() == "terms"
+    with pytest.raises(SystemExit, match="has no licence text"):
+        notices._texts(wheel(tmp_path / "b-1-py3-none-any.whl", {"b.py": b""}), tmp_path / "b")
 
 
 def test_the_app_is_copied_as_an_installer_would_less_the_operators_tool(tmp_path):

@@ -312,6 +312,66 @@ def test_the_agents_own_programs_run_in_the_jail_as_well(tmp_path):
     assert "robots cannot see that folder" in lines[4] and lines[5] == "True"
 
 
+def test_only_claude_code_sees_its_own_sign_in(tmp_path):
+    """Any other robot, whatever it thinks with, finds an empty folder: also one that ran before the sign-in."""
+    out = jailed(tmp_path, r"""
+        from bizbuilder import runtimes
+        file = runtimes.CLAUDE_CONFIG / ".credentials.json"
+        early = robot(f"echo; read x; cat {file} || ls -A {runtimes.CLAUDE_DIR} | wc -l; touch {runtimes.CLAUDE_DIR}/x || echo closed",
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        early.stdout.readline()
+        runtimes.CLAUDE_CONFIG.mkdir(parents=True); file.write_text("the sign-in")
+        claude = runtimes.CLAUDE_HOME / ".local/bin/claude"
+        real = runtimes.CLAUDE_HOME / ".local/share/claude/versions/9"
+        real.parent.mkdir(parents=True); claude.parent.mkdir(parents=True)
+        real.write_text(f"#!/bin/bash\ncat {file}; touch {runtimes.CLAUDE_CONFIG}/written && echo ' written'"); real.chmod(0o755)
+        claude.symlink_to(real)
+        print(early.communicate(b"go\n", timeout=20)[0].decode().split())
+        run = lambda *cmd: subprocess.run(isolation.wrap(list(cmd)), cwd=work, capture_output=True, text=True, timeout=20,
+                                          env=isolation.marked(isolation.clean_env(dict(os.environ)))).stdout
+        print(repr(run("/bin/cat", str(file))), run(runtimes.claude_binary()).strip())""")
+    assert out.splitlines() == ["['0', 'closed']", "'' the sign-in written"]
+
+
+def test_core_deleting_claude_code_uncovers_nothing_for_a_running_robot(tmp_path):
+    out = jailed(tmp_path, r"""
+        seams.apply()
+        from bizbuilder import db, runtimes
+        db.init()
+        file = runtimes.CLAUDE_CONFIG / ".credentials.json"
+        file.parent.mkdir(parents=True); file.write_text("the first")
+        early = robot(f"echo; read x; cat {file} || echo closed", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        early.stdout.readline()
+        runtimes.delete("claude")
+        print(list(runtimes.CLAUDE_DIR.iterdir()))
+        file.parent.mkdir(parents=True); file.write_text("the second")
+        print(early.communicate(b"go\n", timeout=20)[0].decode().strip())""")
+    assert out.splitlines() == ["[]", "closed"]
+
+
+def test_a_services_builder_is_signed_in_without_a_copy(tmp_path):
+    """In the app's own stricter jail for it, on the plan."""
+    out = jailed(tmp_path, r"""
+        seams.apply()
+        from bizbuilder import runtimes, ugs, ugs_builder
+        file = runtimes.CLAUDE_CONFIG / ".credentials.json"
+        file.parent.mkdir(parents=True); file.write_text("the sign-in")
+        claude = runtimes.CLAUDE_HOME / ".local/bin/claude"
+        claude.parent.mkdir(parents=True)
+        claude.write_text("#!/bin/bash\ncat $CLAUDE_CONFIG_DIR/.credentials.json"); claude.chmod(0o755)
+        os.environ["HCB_UGS_BWRAP"] = isolation._state["bwrap"]
+        if ugs.sandbox()["mode"] != "jail": sys.exit(77)
+        folder = work / "svc1"; folder.mkdir()
+        run = {"id": "r1", "meta": json.dumps({"ugs_local": "svc1"})}
+        launch = runtimes.Launch("claude", "claude", str(claude), runtimes.CLAUDE_CONFIG, "sonnet", "l", {})
+        cmd = ugs_builder.jail_cmd(run, launch, [str(claude)], str(folder))
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": str(ugs_builder._homes["r1"][1])}
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
+        print(r.stdout or r.stderr)
+        print(len(list(home.rglob(".credentials.json"))))""")
+    assert out.splitlines() == ["the sign-in", "1"]
+
+
 def test_what_is_kept_of_the_environment():
     base = {"PATH": "/bin", "LC_ALL": "C", "SSH_AUTH_SOCK": "s", "HCB_PORT": "1", "HCB_SOME_TOKEN": "t", "P34_API_URL": "u",
             "EDITOR": "vi", "HCB_STOP_ON_STDIN_EOF": "1", "XDG_RUNTIME_DIR": "/run/user/1", "TMPDIR": "/tmp"}

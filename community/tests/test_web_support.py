@@ -155,6 +155,7 @@ class Tab:
             self.bad.append(f"{m.type}: {m.text}")
 
     def open(self, hash_: str = "") -> Tab:
+        assert self.app.word == "HCB_READY", (self.app.lines, self.app.p.poll(), self.app.said[-2000:])
         self.page.goto(f"{self.app.url}/{hash_}")
         self.page.wait_for_selector("#main > *", state="attached")
         return self

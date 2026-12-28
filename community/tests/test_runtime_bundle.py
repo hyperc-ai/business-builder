@@ -1,5 +1,5 @@
 """A built bundle, checked and used. Name it in HCB_RUNTIME_BUNDLE (community/runtime/build.py makes one); the tests are
-skipped without. Building takes a minute and about 1.3 GB, so it is a step of its own and not a part of every test run."""
+skipped without. Building takes a minute and about 2 GB, so it is a step of its own and not a part of every test run."""
 from __future__ import annotations
 
 import json
@@ -42,6 +42,9 @@ def test_it_holds_what_its_lock_says():
     for name in want:
         assert any((BUNDLE / "licenses/python-packages" / name).rglob("*")), name
         assert f"licenses/python-packages/{name}/" in notice
+    if facts()["local_model"]:
+        for part, on in (("mkl", platform != "mac-arm64"), ("openmp", platform == "win-x64"), ("vcruntime", platform == "win-x64")):
+            assert (BUNDLE / "licenses" / part / "LICENSE.txt").is_file() == on == (f"licenses/{part}/" in notice), part
     if platform == "win-x64":
         packages = sources.read()["packages"]
         assert sources.programs(BUNDLE / "git") == sorted(name for p in packages for name in p["holds"])
