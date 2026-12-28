@@ -74,8 +74,11 @@ class Hub:
 def x(tmp_path, monkeypatch):
     """The app's own tables with one business, HyperC's stand-in, and the clock in the test's hand."""
     from bizbuilder import account, app as hosted, codex_runner, config, db, hub_store, support, vault  # noqa: F401 - they add the tables
-    from hcb_community import agents_own, share, shared, signedout
+    from hcb_community import agents_own, seeds, share, shared, signedout
     db.init()
+    monkeypatch.setenv("HCB_EARNINGS_REPORT", "off")
+    for k in seeds.PRIVACY:                            # (as the first start writes them)
+        db.set_setting(k, False)
     for t in ("businesses", "runs", "events", "usage", "collectors", "monitors", "vault", "byom_markets", "p34_descriptions", "market_merges"):
         db.x(f"DELETE FROM {t}")
     base = tmp_path / "community"
@@ -112,9 +115,15 @@ def x(tmp_path, monkeypatch):
         share.work(me.now)
     monkeypatch.setattr(share.time, "time", lambda: me.now)
 
-    def say(version=share.CONSENT_VERSION, **on):
+    def press(on=True, version=share.CONSENT_VERSION):
         fresh()
-        return page.post("/api/community/share", json={**{k: False for k in share.KINDS}, "version": version, **on})
+        return page.post("/api/community/share", json={"on": on, "version": version})
+
+    def say(**on):
+        """Only some of it, as in the versions with a switch for each."""
+        fresh()
+        share.set_consent({k: on.get(k, False) for k in share.KINDS})
+        return page.get("/api/community/share")
 
     def run(text="I looked at the shop.", runtime="hyperc", business="b1", role="", model="", **more):
         me.n += 1
@@ -125,7 +134,7 @@ def x(tmp_path, monkeypatch):
                                  ("user", "a word from the member", None), ("message", text, None)):
             db.insert("events", {"run_id": rid, "business_id": business, "ts": me.now, "kind": kind, "text": said, "data": data})
         return rid
-    me.work, me.say, me.run, me.fresh = work, say, run, fresh
+    me.work, me.say, me.press, me.run, me.fresh = work, say, press, run, fresh
     yield me
     hub.server.shutdown()
     hub_store.set_transport(None)
@@ -160,15 +169,15 @@ def test_each_switch_stands_for_its_kind_alone(x):
 
 
 def test_a_yes_needs_the_member_and_the_words_they_read(x):
-    body = {"description": True, "code": False, "conversation": False, "version": x.share.CONSENT_VERSION}
+    body = {"on": True, "version": x.share.CONSENT_VERSION}
     assert x.robot.post("/api/community/share", json=body).status_code == 403
-    assert x.say(version=0, description=True).status_code == 409 and x.say(version=None, description=True).status_code == 409
-    for wrong in ({}, {**body, "code": 1}, {**body, "more": True}):
+    assert x.press(version=0).status_code == 409 and x.press(version=None).status_code == 409
+    for wrong in ({}, {**body, "on": 1}, {**body, "code": True}):
         assert x.page.post("/api/community/share", json=wrong).status_code == 422
-    assert x.share.state()["on"] is False
-    x.say(description=True, code=True)
-    off = x.robot.post("/api/community/share", json={**body, "description": False, "version": 0})      # a robot may turn it off
-    assert off.status_code == 200 and off.json()["on"] is False
+    assert x.share.state()["switch"] == "off"
+    x.press()
+    off = x.robot.post("/api/community/share", json={"on": False, "version": 0})      # a robot may turn it off
+    assert off.status_code == 200 and off.json()["switch"] == "off"
     x.say(description=True)
     x.work()
     iid = x.share.items()[0]["id"]
@@ -176,6 +185,109 @@ def test_a_yes_needs_the_member_and_the_words_they_read(x):
                                ("POST", "/exclude", {"business_id": "b1", "excluded": True}), ("POST", "/forget", {})):
         assert x.robot.request(method, f"/api/community/share{path}", json=sent).status_code == 403, path
     assert len(x.share.items()) == 1
+
+
+def test_the_one_switch_stands_for_all_of_it(x, monkeypatch):
+    from bizbuilder import earnings_report
+    from hcb_community import seeds
+    told = []
+    monkeypatch.setattr(earnings_report, "sharing_changed", lambda **kw: told.append(kw))
+    seeds.agree(False)
+    told.clear()
+    assert x.share.state()["left_out"] == [*x.share.KINDS, *seeds.PRIVACY]
+    v = x.press().json()
+    assert (v["switch"], v["left_out"], all(v["kinds"].values())) == ("on", [], True) and all(seeds.privacy().values())
+    x.press()
+    assert told == [{"telemetry": True}]                         # once: nothing changed the second time
+    x.db.set_setting("improvements_send", False)                 # (a robot may do that)
+    assert (x.share.state()["switch"], x.share.state()["left_out"]) == ("part", ["improvements_send"])
+    assert x.robot.post("/api/community/share", json={"on": True, "version": x.share.CONSENT_VERSION}).status_code == 403
+    assert x.press().json()["switch"] == "on"
+    assert x.press(False).json()["switch"] == "off" and not any(seeds.privacy().values())
+    x.press()
+    assert x.page.post("/api/community/share/forget", json={}).json()["switch"] == "off" and not any(seeds.privacy().values())
+    assert told == [{"telemetry": True}, {"telemetry": False}] * 2
+
+
+def test_a_no_right_after_a_slow_yes_stands(x, monkeypatch):
+    import threading
+    from hcb_community import seeds
+    asked, go = threading.Event(), threading.Event()
+    monkeypatch.setattr(x.share, "_ask", lambda *_: asked.set() or go.wait(5))
+    t = threading.Thread(target=x.press)
+    t.start()
+    assert asked.wait(5)                                         # HyperC is slow to answer
+    assert x.press(False).json()["switch"] == "off"
+    go.set()
+    t.join(10)
+    assert x.share.state()["switch"] == "off" and not any(seeds.privacy().values())
+
+
+def test_a_yes_that_fails_half_way_is_none(x, monkeypatch):
+    from hcb_community import seeds
+    real = x.db.set_setting
+
+    def fails(k, v):
+        if k == "auto_escalate" and v:
+            raise RuntimeError("database is locked")
+        real(k, v)
+    monkeypatch.setattr(x.db, "set_setting", fails)
+    with pytest.raises(RuntimeError):
+        x.press()
+    assert x.share.state()["switch"] == "off" and not any(seeds.privacy().values())
+
+
+def test_a_yes_with_a_damaged_outbox_is_none(x):
+    from hcb_community import seeds
+    x.say(description=True)
+    p = x.base / "share.sqlite"
+    p.write_bytes(b"\xff" * p.stat().st_size)
+    v = x.press().json()
+    assert v["switch"] == "off" and "was damaged" in v["words"] and not any(seeds.privacy().values())
+    assert x.press().json()["switch"] == "on"
+
+
+def test_a_yes_that_cannot_be_kept_whole_is_none(x, monkeypatch):
+    from hcb_community import seeds
+    real = x.share._do
+
+    def full(sql, *a):
+        if sql == "DELETE FROM held":
+            raise RuntimeError("database or disk is full")
+        return real(sql, *a)
+    monkeypatch.setattr(x.share, "_do", full)
+    with pytest.raises(RuntimeError):
+        x.press()
+    assert x.share.state()["switch"] == "off" and not any(seeds.privacy().values())
+
+
+def test_the_page_says_yes_to_its_own_words(x):
+    import re
+    from pathlib import Path
+    js = (Path(x.share.__file__).parent / "web" / "share.js").read_text()
+    assert int(re.search(r"^const VERSION = (\d+);", js, re.M)[1]) == x.share.CONSENT_VERSION
+
+
+def test_what_stays_at_hyperc_or_still_goes_is_said(x):
+    from bizbuilder import earnings_report
+    from bizbuilder import outcomes_share
+    x.press()
+    x.press(False)
+    assert x.share.state()["forget"] is None                     # HyperC never had any totals
+    x.press()
+    earnings_report._save(sent_at=100.0)
+    for on in (False, True, False):                              # (a yes in between deletes nothing there)
+        x.press(on)
+    assert earnings_report._state()["delete_due"] and x.share.state()["forget"] == "pending"
+    earnings_report._save(deleted_at=100.0)                      # deleted and sent again in one pass
+    assert x.share.state()["forget"] == "pending"
+    earnings_report._save(deleted_at=101.0)
+    assert x.share.state()["forget"] is None
+    assert x.share.state()["own_switch"] == 0
+    x.db.x("UPDATE businesses SET share_outcomes=1 WHERE id='b1'")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(outcomes_share, "applies", lambda b, m=None: None)
+        assert x.share.state()["own_switch"] == 1
 
 
 def test_a_yes_to_older_words_no_longer_counts(x, monkeypatch):
@@ -776,7 +888,7 @@ def test_a_damaged_outbox_turns_all_off_and_leaves_no_copy(x):
     assert x.say(description=True).json()["words"] == ""
 
 
-@pytest.mark.parametrize("path, body", [("", {"description": False, "code": False, "conversation": False}), ("/forget", {})])
+@pytest.mark.parametrize("path, body", [("", {"on": False}), ("/forget", {})])
 @pytest.mark.parametrize("whole", [0, 4096])           # its first page is damaged, or only what follows
 def test_off_and_forget_work_with_a_damaged_outbox(x, path, body, whole):
     x.say(description=True)
@@ -793,14 +905,14 @@ def test_in_the_app_signed_out_the_choice_is_kept_and_no_more_than_health_is_ask
     with hyperc() as h, App(tmp_path, hyperc=h) as a:
         folder = start_business(a, key=None)
         a.http.headers["X-HCB-Client"] = "app"
-        assert a.state()["share"] == {"kinds": {"description": False, "code": False, "conversation": False}, "on": False, "version": 2, "offered": "unknown",
-                                      "ask_again": False, "forget": None}
+        assert a.state()["share"] == {"switch": "off", "left_out": ["description", "code", "conversation", "telemetry", "improvements_send", "auto_escalate"], "kinds": {"description": False, "code": False, "conversation": False}, "on": False, "version": 2, "offered": "unknown",
+                                      "ask_again": False, "forget": None, "words": "", "own_switch": 0}
         (pathlib.Path(folder) / "business_description.md").write_text(f"Lenses. The password is {SECRET}.", encoding="utf-8")
         got = a.http.get("/api/community/share/preview").raise_for_status().json()
         assert SECRET not in json.dumps(got) and set(got) == {"items", "none"}
         assert httpx.get(f"{a.url}/api/community/share/preview", trust_env=False).status_code == 403
-        r = a.post("/api/community/share", {"description": True, "code": True, "conversation": True, "version": 2})
-        assert r.status_code == 200 and r.json()["offered"] == "no" and "does not take this now" in r.json()["words"], r.text
+        r = a.post("/api/community/share", {"on": True, "version": 2})
+        assert r.status_code == 200 and r.json()["offered"] == "no" and "does not take descriptions, code and conversations now" in r.json()["words"], r.text
         assert a.state()["share"]["on"] is True and a.http.get("/api/community/share/items").json() == {"items": []}
         assert a.post("/api/community/share/forget").json()["on"] is False
         assert not [c for c in h.calls if "community-data" in c["path"]] and not re.search("Traceback", a.said)

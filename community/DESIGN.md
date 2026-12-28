@@ -116,6 +116,7 @@ wrote against. All checks run before any replacement.
 | `ugs.jail_roots` | a jailed robot may use the robots' commands, never the member's routes |
 | `events._no_cart_links`, `codex_runner.claim_run`, `cloud_browser.secret_values` | the gateway's address and keys are in no console line, error or diagnostics |
 | `app.SETTINGS_TIPS` | the telemetry tip: HyperC asks about a market's license with a command, and this edition takes none, so it says that |
+| `resources.read_meminfo`, `resources.memory` | the memory counts what the system can take back from idle programs as available, on Windows and Linux (`memory.py` says how much, and where the hosted app's rule stays). The hosted app counts it as used, and a personal computer is nearly always full of it: robots stopped at 97 % although nothing was short |
 | `resources.OPTIONS` | no offer of a bigger plan when the disk or the memory is full: it gives this computer neither (the page's part is in `web/fixes.js`) |
 | `browser.LAUNCH_ARGS`, `browser.DESKTOP_UA_FORM`, Playwright's `launch_persistent_context` | Chromium's sandbox stays on; the user agent names the real system |
 
@@ -218,7 +219,7 @@ when the disk is full.
 | `POST /api/community/signin` | `{}` → `{url}`; the page opens it (`window.open`), the desktop sends it to the system browser |
 | `POST /api/community/signin/cancel` | `{}` → `{}` |
 | `GET /community/signed-in` | the redirect target; a plain page |
-| `POST /api/community/welcome` | `{telemetry, improvements_send, auto_escalate}` (bools) → state |
+| `POST /api/community/welcome` | `{}` → state: the first page is done |
 | `POST /api/community/browser/install` | `{}` → state |
 | `GET /api/community/models` | → `{providers:[Provider], presets:[Preset], roles:{robot,small,embed}, waits:{"<role>":"why the chosen own model cannot be used"}, steps:{ask:bool, hyperc:bool}, choices:[{id,label,own:bool,main_worker:bool,small:bool}], spend:{today_usd, week_usd, by_business:{"<business id>":{today_usd,total_usd}}}, hub:{state:"ok|saved|unreachable|signed_out", words}}` |
 | `POST /api/logout` (the app's) | `{}` or `{stop_robots:true}` → the app's answer and `{revoked, words}`; 409 `{detail, hyperc_runs}` while robots work on HyperC's models |
@@ -235,8 +236,8 @@ when the disk is full.
 | `POST /api/skip`, `/api/settings`, `/api/settings/byok` (the app's) | the app's answers; 409 for a DeepSeek choice without a key, and for removing the key in use |
 | `POST /api/community/engine` | `{choice:"local|hyperc"}` → state; `POST /api/community/engine/retry` `{}` → state. In the state: `engine:{choice, in_force, hyperc_available, local:{state:"missing|failed|working|ready", words, waiting, model}}` |
 | `POST /api/community/unrestricted` | `{on, v}` → state; `POST /api/community/chat-model` `{hyperc}` → state. 403 for an agent; 409 for an old `v` or a computer with a jail. In the state: `unrestricted:{offered, on, prominent, v, at, model:{label, why, ask, hyperc}}` |
-| `GET /api/community/share` | → `{kinds, on, version, offered:"yes|no|unknown", ask_again, forget, consent_at, share_id, waiting, sent, held:[{n, why}], never, excluded, businesses, words}` |
-| `POST /api/community/share` | `{description, code, conversation, version}`, all three as true or false → the same view. 409 for an older `version`, 403 when a robot turns one on |
+| `GET /api/community/share` | → `{switch:"on|off|part", left_out, kinds, on, version, offered:"yes|no|unknown", ask_again, forget, consent_at, share_id, waiting, sent, held:[{n, why}], never, excluded, businesses, words}` |
+| `POST /api/community/share` | `{on, version}`: all of it or none → the same view. 409 for an older `version`, 403 when a robot turns it on |
 | `GET /api/community/share/preview` | → `{items:[{kind, business_name, bytes, masked, body}], none:{kind: words}}`. Nothing is kept |
 | `GET /api/community/share/items`, `GET, DELETE …/items/{id}` | the outbox; one item's exact bytes; remove it, also at HyperC. Only the member |
 | `POST /api/community/share/exclude`, `…/forget` | `{business_id, excluded}`; `{}`. Only the member |
@@ -332,7 +333,10 @@ signatures before locking a new version.
 
 ## 12. What the member agrees to send
 
-`share.py`, its own switches and routes (`/api/community/share`), apart from the three of section 7. All off until the member turns them on. An item
+One switch, "Help HyperC improve trading models", off until the member turns it on, stands for six things and the page lists them. Three are the
+app's own settings (`telemetry`, `improvements_send`, `auto_escalate`; `seeds.agree` sets them, and `web/share.js` hides the app's switches for
+them). Three are made by `share.py` (`/api/community/share`): descriptions, code and conversations. Earlier versions had a switch for each, and a
+robot may turn a setting off: then the page says what is left out (`switch: "part"`) and offers all of it. An item of `share.py`
 is masked, shown, and held back for a day; the member can read and remove it. It goes without the account, under a random number.
 
 What a model of OpenAI or Anthropic made, or one whose maker is not known or whose terms nobody read (`agents_own.source_of`), is not built. The

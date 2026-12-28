@@ -1,7 +1,7 @@
 """What the member agrees to send, to improve HyperC's models: asked first, shown, held back for a day (DESIGN.md section 12).
 
-Three kinds, each with its own switch, all off: the businesses' descriptions, the programs robots wrote, and robots'
-conversations. An item is one JSON document. It is built and masked here (share_mask.py), waits HOLD_S in the outbox, where the
+One switch, off, stands for all that is sent to HyperC to improve its models. Three kinds are made here: the businesses' descriptions,
+the programs robots wrote, and robots' conversations. The app sends the other three itself (seeds.PRIVACY). An item is one JSON document. It is built and masked here (share_mask.py), waits HOLD_S in the outbox, where the
 member can read and remove it, and then goes to HyperC under a random number: never the account, never the install's id.
 
 Nothing is built that must not be sent: what a model of HOLD_SOURCES made or may have made, what nobody knows the maker of, a
@@ -26,7 +26,7 @@ from typing import Any, Iterable
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
-from . import VERSION, share_mask, shared
+from . import VERSION, seeds, share_mask, shared
 
 router = APIRouter()
 
@@ -59,8 +59,9 @@ HELD = {
     "market": "Businesses on another member's market are not sent. Its texts and programs belong to that member.",
     "unsafe": "Items the app could not check for passwords and keys are not sent.",
 }
-NOT_OFFERED = "HyperC does not take this now. Nothing is sent. Your choice is saved."
-NOT_ASKED = "HyperC could not be asked yet whether it takes this. Nothing is sent before it says yes. Your choice is saved."
+NOT_OFFERED = "HyperC does not take descriptions, code and conversations now, so none of them is sent. Your choice is saved."
+NOT_ASKED = ("HyperC could not be asked yet whether it takes descriptions, code and conversations. None of them is sent before it says yes. "
+             "Your choice is saved.")
 DAMAGED = ("The list of what waits and what was sent was damaged, so everything here was turned off. HyperC is asked to delete what it has. "
            "You can turn it on again. Items you removed before are then made again.")
 ONLY_MEMBER = "Only you can do this, on this app's own page."
@@ -136,6 +137,7 @@ def _start_over(p: pathlib.Path) -> None:
     s = _state()
     if s.get("share_id"):
         _save(**_given_up(s), problem=DAMAGED)
+        seeds.agree(False)
     for f in (p, p.with_name(p.name + "-journal")):
         f.unlink(missing_ok=True)
 
@@ -671,7 +673,7 @@ def _send(row: dict, s: dict, now: float) -> bool:
             _do("UPDATE items SET state='refused', there=?, error=? WHERE id=? AND state='ready'", row["there"], "HyperC did not take this one.", row["id"])
             return True
         if e.status == 409:
-            _save(problem="HyperC knows this sharing number with another key, so nothing more is sent. Delete everything that was sent, then turn it on again.")
+            _save(problem="HyperC knows this sharing number with another key, so no more descriptions, code or conversations are sent. Delete everything that was sent, then turn it on again.")
             return False
         wait = 0
         with contextlib.suppress(AttributeError, KeyError, TypeError, ValueError):
@@ -821,7 +823,33 @@ def _wake() -> None:
 # what the member does
 # ---------------------------------------------------------------------------------------------------------------------
 
+def choose(on: bool) -> None:
+    """The one switch: all of it, or none. One choice at a time, so the last one stands."""
+    with _lock:
+        if on:
+            try:
+                new = _consent(dict.fromkeys(KINDS, True))
+                if all(_kinds(_state()).values()):     # (a damaged outbox turns all off)
+                    seeds.agree(True)
+            except Exception:
+                try:
+                    _consent(dict.fromkeys(KINDS, False))      # (its first step keeps the no, whatever fails after it)
+                finally:
+                    seeds.agree(False)
+                raise
+        else:
+            seeds.agree(False)
+            new = _consent(dict.fromkeys(KINDS, False))
+    _begin(new)
+
+
 def set_consent(kinds: dict[str, bool]) -> None:
+    """To the three kinds that are made here."""
+    _begin(_consent(kinds))
+
+
+def _consent(kinds: dict[str, bool]) -> bool:
+    """Whether there is something new to send."""
     with _lock:
         s = _state()
         was = _kinds(s)
@@ -836,7 +864,11 @@ def set_consent(kinds: dict[str, bool]) -> None:
                 _unqueue("kind=?", k)
                 _do("DELETE FROM seen WHERE kind=?", k)
         _do("DELETE FROM held")
-    if any(kinds[k] and not was[k] for k in KINDS):
+    return any(kinds[k] and not was[k] for k in KINDS)
+
+
+def _begin(new: bool) -> None:
+    if new:
         t = threading.Thread(target=_ask, args=(time.time(), True), daemon=True)
         t.start()
         t.join(3)
@@ -866,6 +898,7 @@ def exclude(bid: str, out: bool) -> None:
 def forget() -> None:
     """Everything off and gone here, and HyperC is asked until it has deleted all of it. A later yes gets a new number."""
     with _lock:
+        seeds.agree(False)
         _save(**_given_up(_state()), problem=None)
         with _db() as c:
             for t in ("items", "seen", "held"):
@@ -910,14 +943,31 @@ def _offered(s: dict) -> str:
 
 
 def state() -> dict:
-    """For the first page and Settings: the switches, without a look at the data."""
+    """For the first page and Settings: the switch, without a look at the data. "part": an earlier version had a switch for each, or a
+    robot turned one off. `on` is about the three kinds that are made here."""
     try:
         s = _state()
     except OSError:
         s = {}
     on, c = _kinds(s), s.get("consent") or {}
-    return {"kinds": on, "on": any(on.values()), "version": CONSENT_VERSION, "offered": _offered(s),
-            "ask_again": bool(c) and c.get("version") != CONSENT_VERSION and any((c.get("kinds") or {}).values()), "forget": "pending" if s.get("forget") else None}
+    every = {**on, **seeds.privacy()}
+    left_out = [k for k, v in every.items() if not v]
+    words = s.get("problem") or ("" if not any(on.values()) or s.get("offered") else NOT_OFFERED if s.get("asked_at") else NOT_ASKED)
+    return {"switch": "on" if not left_out else "off" if len(left_out) == len(every) else "part", "left_out": left_out, "kinds": on, "on": any(on.values()), "version": CONSENT_VERSION, "offered": _offered(s),
+            "ask_again": bool(c) and c.get("version") != CONSENT_VERSION and any((c.get("kinds") or {}).values()), "forget": "pending" if s.get("forget") or _totals_wait() else None, "words": words, "own_switch": _own_switch()}
+
+
+def _totals_wait() -> bool:
+    """HyperC still has totals of the markets, and is to delete them."""
+    from bizbuilder import earnings_report
+    s = earnings_report._state()                       # (one pass can delete and send again, both at the same time)
+    return bool(s.get("delete_due") and s.get("sent_at") and s["sent_at"] >= (s.get("deleted_at") or 0))
+
+
+def _own_switch() -> int:
+    """The businesses whose own switch shares their finished trades, also while the one here is off."""
+    from bizbuilder import db, outcomes_share
+    return sum(outcomes_share.is_on(b) for b in db.businesses() if b.get("share_outcomes"))
 
 
 def view() -> dict:
@@ -926,11 +976,10 @@ def view() -> dict:
     sent = _rows("SELECT COUNT(*) AS n, COALESCE(SUM(bytes),0) AS bytes, MAX(sent_at) AS last_at FROM items WHERE state='sent'")[0]
     held = _rows("SELECT why, COUNT(*) AS n FROM held GROUP BY why ORDER BY why")
     s, st = _state(), state()                          # (after the outbox: a damaged one turns all off)
-    words = s.get("problem") or ("" if not st["on"] or st["offered"] == "yes" else NOT_OFFERED if st["offered"] == "no" else NOT_ASKED)
     out = set(s.get("excluded") or [])
     return {**st, "consent_at": (s.get("consent") or {}).get("at") if st["on"] else None, "share_id": s.get("share_id"), "waiting": waiting, "sent": sent,
             "held": [{"n": h["n"], "why": HELD[h["why"]]} for h in held], "never": HELD["provider"], "excluded": sorted(out),
-            "businesses": [{"id": b["id"], "name": b["name"], "excluded": b["id"] in out} for b in db.businesses()], "words": words}
+            "businesses": [{"id": b["id"], "name": b["name"], "excluded": b["id"] in out} for b in db.businesses()]}
 
 
 def items() -> list[dict]:
@@ -974,14 +1023,13 @@ def get_share():
 
 @router.post("/api/community/share")
 def post_share(request: Request, body: dict = Body(...)):
-    if set(body) - {*KINDS, "version"} or any(not isinstance(body.get(k), bool) for k in KINDS):
-        raise HTTPException(422, f"Say yes or no for each of these: {', '.join(KINDS)}.")
-    on = state()["kinds"]
-    if any(body[k] and not on[k] for k in KINDS):      # (a robot may turn it off, never on)
+    if set(body) - {"on", "version"} or not isinstance(body.get("on"), bool):
+        raise HTTPException(422, "Say yes or no.")
+    if body["on"]:                                     # (a robot may turn it off, never on)
         _member(request)
         if body.get("version") != CONSENT_VERSION:
             raise HTTPException(409, "What is sent has changed since you opened this page. Reload it and read it again.")
-    return _shown(lambda: set_consent({k: body[k] for k in KINDS}))
+    return _shown(lambda: choose(body["on"]))
 
 
 @router.get("/api/community/share/preview")

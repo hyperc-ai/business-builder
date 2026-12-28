@@ -83,12 +83,13 @@ def privacy() -> dict:
     return {k: bool(db.get_setting(k, False)) for k in PRIVACY}
 
 
-def welcome(choices: dict) -> None:
-    """The first screen's answers. Only the three switches, only true or false."""
-    from bizbuilder import db
-    wrong = [k for k in choices if k not in PRIVACY] + [k for k in PRIVACY if not isinstance(choices.get(k), bool)]
-    if wrong:
-        raise ValueError(f"Say yes or no for each of these: {', '.join(PRIVACY)}.")
+def agree(on: bool) -> None:
+    """All three on or off: they belong to the one switch of share.py. As when the app saves them: with the market figures off, HyperC
+    is asked to delete the totals it has."""
+    from bizbuilder import db, earnings_report
+    was = privacy()
     for k in PRIVACY:
-        db.set_setting(k, choices[k])
-    remember(welcome=True)
+        if was[k] != on:
+            db.set_setting(k, on)
+            if k == "telemetry":                       # (at once: if the next one fails, a second try finds nothing changed)
+                earnings_report.sharing_changed(telemetry=on)

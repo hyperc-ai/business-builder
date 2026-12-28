@@ -218,8 +218,7 @@ def ready(app: App, *, welcome: bool = True, key: str | None = None) -> App:
     r = app.post("/api/login", {"p34_key": key}) if key else app.post("/api/skip")
     assert r.status_code == 200, r.text
     if welcome:
-        assert app.post("/api/community/welcome", {"telemetry": False, "improvements_send": False,
-                                                   "auto_escalate": False}).status_code == 200
+        assert app.post("/api/community/welcome").status_code == 200
     return app
 
 

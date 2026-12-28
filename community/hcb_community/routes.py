@@ -117,11 +117,8 @@ def signed_in(request: Request):
 
 
 @router.post("/api/community/welcome")
-def post_welcome(body: dict = Body(...)):
-    try:
-        seeds.welcome(body)
-    except ValueError as e:
-        raise HTTPException(422, str(e)) from None
+def post_welcome():
+    seeds.remember(welcome=True)
     return state()
 
 

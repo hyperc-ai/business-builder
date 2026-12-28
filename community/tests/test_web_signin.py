@@ -180,13 +180,12 @@ def test_without_an_account(tab, app):
     tab.welcome()
     boxes = p.get_by_role("region", name="What is sent to HyperC").get_by_role("checkbox")
     boxes.first.wait_for(state="attached")
-    assert [b.is_checked() for b in boxes.all()] == [False, False, False]
-    p.get_by_text("Report repeated P34 failures to HyperC").click()
+    assert [b.is_checked() for b in boxes.all()] == [False]
     p.get_by_role("button", name="Next: choose a model").click()
     tab.at("#/setup")
     p.get_by_role("heading", name="What should your robots think with?").wait_for()
     s = app.state()
-    assert s["privacy"] == {"telemetry": False, "improvements_send": False, "auto_escalate": True} and s["welcome"]["done"]
+    assert not any(s["privacy"].values()) and s["welcome"]["done"]
     tab.go("#/models")                                          # once only
     p.reload()
     p.get_by_text("You have not added a provider yet.").wait_for()
@@ -289,23 +288,6 @@ def test_with_a_robot_at_work(browser, hc, tmp_path):
         assert not app.state()["signed_in"] and app.state()["hyperc_runs"] == 0
         tab.clean("409 POST /api/logout")
         tab.close()
-
-
-def test_a_privacy_switch_is_saved_when_pressed(tab, app):
-    ready(app, welcome=False)
-    p = tab.open().page
-    tab.welcome()
-    with p.expect_response("**/api/settings"):
-        p.get_by_text("Report repeated P34 failures to HyperC").click()
-    p.get_by_text("Only what is turned on below is sent.").wait_for()
-    s = app.state()
-    assert s["privacy"] == {"telemetry": False, "improvements_send": False, "auto_escalate": True} and not s["welcome"]["done"]
-    p.reload()                                                  # the page was left without its button
-    tab.welcome()
-    boxes = p.get_by_role("region", name="What is sent to HyperC").get_by_role("checkbox")
-    boxes.first.wait_for(state="attached")
-    assert [b.is_checked() for b in boxes.all()] == [False, False, True]
-    tab.clean()
 
 
 def test_what_hyperc_s_engine_is(tab):

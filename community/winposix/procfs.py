@@ -209,9 +209,106 @@ def _booted() -> float:
     return _boot[0]
 
 
-def _meminfo() -> str:
+def _status() -> _STATUS:
     m = _STATUS(cb=ctypes.sizeof(_STATUS))
-    win.k32.GlobalMemoryStatusEx(ctypes.byref(m))
+    if not win.k32.GlobalMemoryStatusEx(ctypes.byref(m)):
+        raise win.error()
+    return m
+
+
+class _PAGEFILE(ctypes.Structure):
+    _fields_ = [("Next", _U), ("Total", _U), ("InUse", _U), ("Peak", _U), ("Name", _USTR)]
+
+
+CreateMemoryResourceNotification = win.fn("CreateMemoryResourceNotification", win.H, ctypes.c_int)
+QueryMemoryResourceNotification = win.fn("QueryMemoryResourceNotification", win.B, win.H, ctypes.POINTER(win.B))
+_low = [None]
+GIB = 1 << 30
+
+
+def _short() -> bool:
+    """Windows' own word that its memory runs low."""
+    if _low[0] is None:
+        _low[0] = CreateMemoryResourceNotification(0) or None
+    said = win.B()
+    return bool(_low[0] and QueryMemoryResourceNotification(_low[0], ctypes.byref(said)) and said.value)
+
+
+def _pagefiles() -> dict[str, tuple[int, int]]:
+    """{drive: (size, free)} of each page file, in bytes."""
+    buf, out, off = ctypes.create_string_buffer(1 << 14), {}, 0
+    if _nt.NtQuerySystemInformation(18, buf, len(buf), None):
+        return {}
+    while True:
+        e = _PAGEFILE.from_buffer(buf, off)
+        name = ctypes.wstring_at(e.Name.Buffer, e.Name.Length // 2) if e.Name.Buffer else ""
+        if e.Total:                                        # "\\??\\C:\\pagefile.sys"
+            size, free = out.get(name[4:6].upper(), (0, 0))
+            out[name[4:6].upper()] = (size + e.Total * PAGE, free + (e.Total - e.InUse) * PAGE)
+        if not e.Next:
+            return out
+        off += e.Next
+
+
+def growth(entries: list[str], total: int, now: dict[str, int], disk) -> int:
+    """How much the page files can still grow. `entries`: Windows' own list, each "C:\\pagefile.sys LEAST MOST" in MB, with 0 0 or without
+    numbers where Windows chooses: then up to three times the memory, at least 4 GB, and an eighth of the disk at most. A file never
+    takes more than half of what is free there. `now`: {drive: its size}; `disk(drive)`: (all, free)."""
+    more = 0
+    for entry in entries:
+        path, *sizes = entry.strip().rsplit(" ", 2) if entry.strip()[-1:].isdigit() else [entry.strip()]
+        drive = path[:2].upper()
+        for d in ([drive] if drive != "?:" else list(now) or ["C:"]):
+            try:
+                size, free = disk(d)
+            except OSError:
+                continue
+            most = int(sizes[1]) << 20 if len(sizes) == 2 and sizes[1].isdigit() else 0
+            most = most or min(max(3 * total, 4 * GIB), size // 8)
+            more += max(0, min(most - now.get(d, 0), free // 2))
+    return more
+
+
+def _can_grow(total: int, now: dict[str, int]) -> int:
+    import shutil
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management") as k:
+            entries = winreg.QueryValueEx(k, "PagingFiles")[0]
+    except OSError:
+        return 0
+    return growth([e for e in entries if e.strip()], total, now, lambda d: shutil.disk_usage(d + "\\")[::2])
+
+
+_grow = {"at": None, "bytes": 0}
+
+
+def machine(root: int) -> dict:
+    """What decides whether this computer runs out of memory, in bytes. `free`: what Windows can give at once, files it only remembers
+    included. `others`: what programs other than `root`, those it started and the app's job hold for themselves. WSL's virtual machine is
+    among it (Windows may move its memory to the page file), any other is not: its memory may be fixed. `pagefile`: room in the page file, `promise`: how much more Windows can promise to programs at
+    all, both with what the file can still grow. `short`: Windows says that it runs low."""
+    m, files = _status(), _pagefiles()
+    if _grow["at"] is None or time.monotonic() - _grow["at"] > 60:
+        _grow.update(at=time.monotonic(), bytes=_can_grow(m.total, {d: size for d, (size, _) in files.items()}))
+    table = rows()
+    from . import procs
+    left = win.job_pids(procs._mine[0]) if root == os.getpid() and procs._mine[0] is not None else []
+    kids: dict[int, list[int]] = {}
+    for r in table.values():
+        kids.setdefault(r["ppid"], []).append(r["pid"])
+    ours, look = {root, *left}, [root, *left]             # (`left`: a robot's program whose parent has ended is ours as well)
+    while look:
+        new = [p for p in kids.get(look.pop(), ()) if p not in ours]
+        ours.update(new)
+        look += new
+    others = sum(r["private"] for p, r in table.items() if p not in ours and (r["name"].lower().startswith("vmmemwsl") or not r["name"].lower().startswith("vmmem")))
+    return {"total": m.total, "free": m.free, "others": others, "pagefile": sum(free for _, free in files.values()) + _grow["bytes"],
+            "promise": m.commit_free + _grow["bytes"], "short": _short()}
+
+
+def _meminfo() -> str:
+    m = _status()
     swap, swap_free = max(0, m.commit - m.total), max(0, min(m.commit - m.total, m.commit_free - m.free))
     return "".join(f"{k + ':':<16}{int(v) // 1024} kB\n" for k, v in (
         ("MemTotal", m.total), ("MemFree", m.free), ("MemAvailable", m.free), ("Buffers", 0), ("Cached", 0),

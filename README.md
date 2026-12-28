@@ -203,22 +203,35 @@ robots: the app tries what a robot needs, and does not give a model work it fail
 
 ## What leaves your computer
 
-Three switches are **off** until you turn them on, on the first screens or later in Settings:
+One switch, **Help HyperC improve trading models**, is **off** until you turn it on, on the first screens or later in Settings. When it is
+on, the app sends HyperC all of this:
 
-- market figures: which markets you run, when you add, pause or delete one, and, every hour, the totals of each (trades, capital,
-  profit). A new business on another member's market also shares the results of its finished trades with that member
-- robots' ideas for the product: the text, with the name, market and stage of the business it is about
-- repeated failures of P34: the error, the business's name and market, and the robot's notes
+- business descriptions
+- the code robots wrote to collect data, prepare it and watch your orders, with its instructions and how often it runs, without the data
+- robots' conversations, with what you told them. Your Business chat and HyperC Bot are never sent
+- market figures: which markets you run, with the names of your own; when you add, start, pause, publish or delete a business, when it
+  begins to collect data or to buy, and once a day that it runs; and every hour the totals of each market (businesses, trades, capital,
+  profit)
+- trades on other members' markets: the member whose market it is gets, through HyperC and without your name, the day of each finished
+  trade, the money in it, and the quantity, prices and result of each item, also for trades that finished before you turned this on. You
+  can turn it off for each business
+- your agents' ideas for the product: the text and later comments, with the name, market and stage of the business it is about
+- problems with P34, when it keeps failing or a robot asks HyperC to look at a calculation: the error, what P34 answered, the size of the
+  request, the business's name, market and state, the titles of your open questions about it, and the robot's notes
 
-Three more switches, also **off**, are under **Help improve HyperC's models**. You can send HyperC your business descriptions, the code
-robots wrote to collect and prepare data, and the robots' conversations, to train and improve its models. HyperC may publish those
-models. People at HyperC who work on them can read what you send. HyperC does not sell or publish it. The app first removes saved
-passwords and keys, e-mail addresses and folder names. **It cannot find everything**: names of people and companies can remain. You can
-see an example before you agree. Each item waits 24 hours, and you can read it and remove it. It goes without your name or account.
-What ChatGPT or Claude made is not sent, because the terms of OpenAI and Anthropic restrict training other companies' models on what
-their models write.
+HyperC uses the descriptions, code and conversations to train and improve its models, and may publish those models. People at HyperC who
+work on them can read them. HyperC does not sell or publish these three. The app first removes saved passwords and keys, e-mail addresses
+and folder names. **It cannot find everything**: names of people and companies can remain. You can see an example before you agree. Each
+item waits 24 hours, and you can read it and remove it. It goes without your name or account. What ChatGPT or Claude made is not sent,
+because the terms of OpenAI and Anthropic restrict training other companies' models on what their models write.
 
-HyperC keeps an item for one year at most, and you can have what was sent deleted before. HyperC moves it to a storage server, and
+The others go at once, and with your account when you are signed in. When you are not, market events and ideas still go, with a fixed number
+of the installation, and ideas also with the e-mail address and name you gave in Support. The totals of a market can be shown on its card in
+the Market Store, also when you are the only one who runs it, and HyperC uses them to set prices. When you turn the switch off, HyperC is
+asked to delete the totals. The record of which markets you ran and when stays, and so do ideas and reports that were sent. Trades
+that were shared with other members stay until you press **Forget my shared trades** on the business's Settings tab.
+
+HyperC keeps descriptions, code and conversations for one year at most, and you can have what was sent deleted before. HyperC moves it to a storage server, and
 deleting it there can take a few days. Copies in backups can stay longer, and what a model has already learned from it cannot be taken back. HyperC does not keep your internet address with the data, but its web
 server's log has the address and the time for about two weeks.
 
@@ -294,8 +307,10 @@ read again.
 | `.hyperc-business` | the database, your encrypted keys, logs, the robots' browser, the fits made on this computer |
 | `hyperc-business` | your businesses: data, programs and results of the robots |
 
-1. If you sent data to improve HyperC's models and want it deleted, press **Turn off and delete everything** in Settings first, and wait
-   until Settings no longer says that HyperC has not confirmed it. Without the app's folder nobody can ask for that.
+1. If you sent data to HyperC and want it deleted, press **Turn off and delete what was sent** in Settings first, while you are signed in,
+   and wait until Settings no longer says that HyperC has not confirmed it. Without the app's folder nobody can ask for that.
+   If the button is not there, turn the switch off. For trades shared with other members, also press **Forget my shared trades** on the
+   Settings tab of each business on another member's market.
 2. Sign out in the app. This removes the key the sign-in made. A key you pasted yourself stays valid until you delete it on your
    HyperC dashboard.
 3. Turn off **Start when I log in** in the app's menu if you turned it on, then choose **Quit and stop robots**.

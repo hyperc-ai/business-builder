@@ -289,15 +289,15 @@ def test_smoke_looks_at_a_scratch_home_and_leaves_nothing(tmp_path):
 
 def test_the_privacy_choices_are_written_once(tmp_path):
     with App(tmp_path) as a:
-        assert a.post("/api/community/welcome", {"telemetry": "yes"}).status_code == 422
-        assert a.state()["welcome"] == {"done": False}
-        r = a.post("/api/community/welcome", {"telemetry": True, "improvements_send": False, "auto_escalate": True})
-        assert r.status_code == 200 and r.json()["privacy"]["telemetry"] is True
+        assert a.state()["welcome"] == {"done": False} and a.state()["share"]["switch"] == "off"
         assert httpx.post(f"{a.url}/api/community/welcome", json={}, trust_env=False).status_code == 403   # another page
+        assert a.post("/api/community/welcome").json()["welcome"] == {"done": True}
+        a.http.headers["X-HCB-Client"] = "app"
+        assert a.post("/api/settings", {"telemetry": True, "auto_escalate": True}).status_code == 200      # (an earlier version's choice)
         a.stop()
     with App(tmp_path) as b:                                      # a later start does not touch them
         assert b.state()["privacy"] == {"telemetry": True, "improvements_send": False, "auto_escalate": True}
-        assert b.state()["welcome"] == {"done": True}
+        assert b.state()["share"]["switch"] == "part" and b.state()["welcome"] == {"done": True}
         b.stop()
     with sqlite3.connect(tmp_path / "app" / "state.db") as c:
         rows = dict(c.execute("SELECT key, value FROM settings WHERE key IN ('telemetry', 'auto_escalate')"))

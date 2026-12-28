@@ -129,3 +129,37 @@ def test_modules():
         with pytest.raises(ImportError):
             __import__(name)
     assert not hasattr(os, "fork") and not hasattr(os, "setsid")
+
+
+def test_what_the_machine_can_still_give():
+    from winposix import procfs
+    m = procfs.machine(os.getpid())
+    assert m["total"] > m["free"] > 0 and m["others"] > 0 and m["pagefile"] >= 0 and m["promise"] > 0 and m["short"] in (True, False)
+    p = subprocess.Popen([sys.executable, "-c", "x=bytearray(b'x')*200_000_000; print('up', flush=True); input()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        p.stdout.readline()
+        time.sleep(0.1)
+        ours = procfs.machine(os.getpid())["others"]         # (what we started is ours)
+        everybody = procfs.machine(-1)["others"]
+        assert everybody - ours > 190_000_000
+    finally:
+        p.communicate("\n", timeout=20)
+
+
+@pytest.mark.parametrize("entry, now, more", [
+    ("?:\\pagefile.sys", 2, 28),                           # Windows chooses: an eighth of the disk at most, half of what is free
+    ("C:\\pagefile.sys", 2, 28),
+    ("c:\\pagefile.sys 0 0", 2, 28),
+    ("C:\\pagefile.sys 1024 4096", 2, 2),                  # the member chose
+    ("C:\\pagefile.sys 4096 4096", 4, 0),
+])
+def test_how_much_a_page_file_can_grow(entry, now, more):
+    from winposix import procfs
+    G = 1 << 30
+    assert procfs.growth([entry], 16 * G, {"C:": now * G}, lambda d: (240 * G, 100 * G)) == more * G
+    assert procfs.growth([entry], 16 * G, {"C:": now * G}, lambda d: (240 * G, 1 * G)) <= G // 2
+
+
+def test_no_page_file_does_not_grow():
+    from winposix import procfs
+    assert procfs.growth([], 16 << 30, {}, lambda d: (1, 1)) == 0

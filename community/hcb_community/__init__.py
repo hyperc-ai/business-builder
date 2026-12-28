@@ -2,4 +2,4 @@
 
 Everything here wraps `bizbuilder` from outside (community/DESIGN.md). `bizbuilder` never imports this package."""
 
-VERSION = "2026.1228.3"
+VERSION = "2026.1228.4"
