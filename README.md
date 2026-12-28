@@ -1,11 +1,12 @@
 # HyperC Business Builder, community edition
 
-**Robots that run small businesses, on your own computer.** You describe a market: what you can buy, where you can sell. The robots
-find offers, collect data about them, learn from the results which ones are worth taking, and propose what to do. You see what
-they do, and you decide about money.
+**Robots that run small businesses on your own computer.** Describe what you can buy and where you can sell it.
+Business Builder looks for gaps in market data, reconstructs past opportunities and uses that history to propose trades.
+You decide whether to spend money.
 
 [**Download**](https://github.com/hyperc-ai/business-builder/releases) for Linux, Windows and Mac ·
-[Install](#install) · [Your own models](#your-own-models) · [What leaves your computer](#what-leaves-your-computer) ·
+[Install](#install) · [The hypothesis](#the-void-alpha-hypothesis) · [Your own models](#your-own-models) ·
+[What leaves your computer](#what-leaves-your-computer) ·
 [Build it yourself](community/README.md)
 
 ![A new business in the app: the robot waits for an answer, and what was spent so far](images/business.png)
@@ -32,6 +33,43 @@ This is an early version. It can spend real money and run programs on your compu
    Without one, a simple model on your computer scores each option by itself.
 4. **Decide.** You get a proposal with its costs and risks. You place it, or let the app do it within your limits.
 5. **Learn.** Results come back, and the next round starts from them.
+
+## The Void Alpha Hypothesis
+
+A profitable trade can go unnoticed when the information needed to recognize it is missing, unreliable or scattered
+across sources. We call this the **Void Alpha Hypothesis**.
+
+Suppose a supplier lists a case of 12 filters under a part number, while a marketplace lists individual filters by
+brand and model. Matching the two listings reveals a possible trade. Whether it pays depends on how many filters
+you can sell, how quickly they sell and what you spend on fees, shipping and unsold stock.
+
+To evaluate a trade like this, Business Builder asks three questions.
+
+1. **What could you have bought?** A purchase log leaves out offers you passed on. The robots search old listings,
+   quotes and other records to reconstruct the choices available at each decision, including quantities and prices.
+   Some offers may have left no trace.
+2. **Which offers are comparable?** The robots describe each offer with features available at the time and group
+   economically equivalent items, such as the same filter sold under different names. The rules of the trade
+   (the *instrument*) specify how a case becomes individual units, what costs apply and when to write off unsold stock.
+3. **What would each choice have earned?** The robots use later sales and costs to estimate what you might have
+   earned on offers you passed up. They distinguish those estimates from actual results. Net profit can be positive,
+   negative or zero. When the evidence is too thin to estimate a result, the offer stays in the table with its profit
+   left blank. **A blank means unknown. Zero means break-even.**
+
+### How P34 chooses trades
+
+The history can still be biased. If you bought only the filters you expected to sell quickly, your sales records
+tell you much more about those filters than about the ones you passed over.
+
+With a HyperC account, Business Builder sends the history and today's offers to P34. P34 uses a pre-trained tabular
+model to estimate how much each trade could earn or lose at different quantities. We call this approach
+**profit-as-regression machine learning (PARML)**. P34 uses the full set of recorded choices, including those with
+unknown outcomes, to calibrate the model to your market.
+
+P34 proposes a **portfolio** of trades, with a quantity for each selection and an estimate of total profit.
+It can also recommend buying nothing. Even a portfolio with a positive forecast can lose money.
+
+Without a HyperC account, a simpler local model scores each offer independently.
 
 ## What you need
 
