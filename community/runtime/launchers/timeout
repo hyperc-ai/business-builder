@@ -1,0 +1,92 @@
+#!/bin/sh
+'''exec' "$(dirname -- "$(realpath -- "$0")")/python3" -I -S "$0" "$@"
+' '''
+"""`timeout` for macOS, which has none: robots and the scripts they write use it as on Linux.
+
+    timeout [-k SECONDS] [-s SIGNAL] [--preserve-status] SECONDS COMMAND [ARG...]"""
+import getopt
+import os
+import signal
+import subprocess
+import sys
+
+UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def seconds(word):
+    return float(word[:-1]) * UNITS[word[-1]] if word[-1:] in UNITS else float(word)
+
+
+def main(argv):
+    options, rest = getopt.getopt(argv, "+k:s:v", ["kill-after=", "signal=", "preserve-status", "foreground", "verbose"])
+    given = dict(options)
+    after = given.get("-k", given.get("--kill-after"))
+    name = str(given.get("-s", given.get("--signal", "TERM"))).upper().removeprefix("SIG")
+    sig = signal.Signals(int(name)) if name.isdigit() else signal.Signals["SIG" + name]
+    if len(rest) < 2:
+        raise ValueError("give the seconds and a command")
+    limit = seconds(rest[0]) or None
+    if "--foreground" not in given:          # as coreutils does: a group of its own, so the command's children end too
+        os.setpgid(0, 0)
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    try:
+        child = subprocess.Popen(rest[1:], preexec_fn=lambda: signal.signal(signal.SIGTTOU, signal.SIG_DFL))
+    except FileNotFoundError:
+        print(f"timeout: {rest[1]}: command not found", file=sys.stderr)
+        return 127
+    except OSError as e:
+        print(f"timeout: {rest[1]}: {e.strerror}", file=sys.stderr)
+        return 126
+    over = []
+
+    def stop(number, _frame):
+        over.append(number)
+
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, stop)
+
+    def wait(for_):
+        """The child's return code, or None once the time is up or a signal asked us to stop."""
+        try:
+            return child.wait(for_)
+        except subprocess.TimeoutExpired:
+            return None
+
+    import time
+    end = None if limit is None else time.monotonic() + limit
+    while True:
+        left = 0.2 if end is None else min(0.2, end - time.monotonic())
+        code = wait(max(0.0, left))
+        if code is not None:
+            return code if code >= 0 else 128 - code
+        if over or (end is not None and time.monotonic() >= end):
+            break
+    send = over[0] if over else sig
+
+    def tell(number):
+        if "--foreground" in given:
+            child.send_signal(number)
+        else:
+            signal.signal(number, signal.SIG_IGN) if number not in (signal.SIGKILL, signal.SIGSTOP) else None
+            if number == signal.SIGKILL:
+                child.kill()                 # the group holds us too; its other members got the first signal
+            else:
+                os.killpg(0, number)
+
+    tell(send)
+    code = wait(None if after is None else seconds(after))
+    if code is None:
+        tell(signal.SIGKILL)
+        child.wait()
+        return 137
+    if "--preserve-status" in given:
+        return code if code >= 0 else 128 - code
+    return 137 if send == signal.SIGKILL else 124
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except (ValueError, KeyError, getopt.GetoptError) as e:
+        print(f"timeout: {e}. Use: timeout [-k SECONDS] [-s SIGNAL] SECONDS COMMAND [ARG...]", file=sys.stderr)
+        raise SystemExit(125)

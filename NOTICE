@@ -1,0 +1,58 @@
+HyperC Business Builder, community edition
+Copyright 2026 HyperC
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+"HyperC", its logo and the names of its services are HyperC's. The licence of the code gives no right to use them as the
+name of another product.
+
+
+Other people's work in this repository
+
+  jsQR 1.4.0, Apache-2.0, https://github.com/cozmo/jsQR
+    bizbuilder/static/vendor/jsQR.js, unchanged; licence in bizbuilder/static/vendor/jsQR.LICENSE
+
+  html2canvas 1.4.1, MIT, Copyright (c) 2012 Niklas von Hertzen, https://github.com/niklasvh/html2canvas
+    bizbuilder/static/feedback/html2canvas.min.js, unchanged; licence in bizbuilder/static/feedback/feedback-LICENSE.txt
+
+  Codex, Apache-2.0, Copyright 2025 OpenAI, https://github.com/openai/codex
+    bizbuilder/data/codex-models.json holds model entries copied from Codex and changed for other models
+
+  Public Suffix List, MPL-2.0, https://publicsuffix.org, as in golang.org/x/net (BSD-3-Clause, Copyright 2009 The Go Authors)
+    bizbuilder/data/public_suffix_list.json holds its rules; licence texts beside it
+
+
+What an installer holds besides this repository
+
+An installer is built from this repository and from the programs below, unchanged except where noted there. The exact
+versions, addresses and checksums are in community/runtime/runtime.lock.json, community/runtime/locks/ and
+community/desktop/package-lock.json. Each installer carries every licence text, with a list, in the folder
+runtime/licenses (NOTICE.txt), and Electron's and Chromium's beside the program.
+
+  Electron              MIT; it holds Chromium and Node.js under their own licences
+  Python                PSF-2.0, built by python-build-standalone, with the licences of the libraries in it
+  Codex                 Apache-2.0
+  bubblewrap            LGPL-2.0-or-later, from Codex's release (Linux)
+  ripgrep               MIT or Unlicense, from Codex's release
+  DeepSeek Harness      MIT
+  Git for Windows       GPL-2.0-only, with bash and the Unix tools beside it under their own licences (Windows). The source
+                        package of each program is named in community/runtime/locks/win-x64-sources.json, and all of
+                        them are published beside every Windows installer (…-win-x64-sources.tar)
+
+  Python packages:
+    Apache-2.0                 opentelemetry-api, playwright, pyarrow, xgboost, xgboost-cpu
+    Apache-2.0 or BSD-3-Clause cryptography
+    Apache-2.0 and MIT         uvloop
+    BSD (2- or 3-Clause)       click, cloudpickle, httpcore, httpx, idna, joblib, lxml, pandas, psutil, pycparser,
+                               python-dateutil, python-dotenv, scikit-learn, scipy, starlette, threadpoolctl, uvicorn,
+                               websockets, xlsxwriter
+    BSD-3-Clause and others    numpy
+    MIT, MIT-0, MIT-CMU        annotated-doc, annotated-types, anyio, cffi, fastapi, h11, httptools, narwhals, pillow,
+                               pip, pydantic, pydantic-core, python-docx, python-pptx, pywinpty, pyyaml,
+                               typing-inspection, watchfiles
+    MIT and PSF-2.0            greenlet
+    PSF-2.0                    typing-extensions
+    MPL-2.0                    certifi
+    Apache-2.0                 tzdata
+
+The app downloads Chromium and FFmpeg on first use from Playwright's servers. They are not part of an installer.

@@ -1,0 +1,13 @@
+
+.bv-card .bv-sub { margin: 0 0 .6rem; overflow-wrap: anywhere; }
+.bv-card .bv-warn { margin: 0 0 .6rem; }
+.bv-card .bv-warn .grow { overflow-wrap: anywhere; }
+.bv-card .bv-tbl { max-height: 420px; }
+.bv-card .bv-tbl table { min-width: 520px; }
+.bv-card td { overflow-wrap: break-word; vertical-align: top; }
+.bv-card .bv-badge { white-space: nowrap; }
+.bv-card .bv-switch { width: 1%; white-space: nowrap; }
+.bv-card .bv-switch input { margin: .15rem 0 0; }
+.bv-card tr.bv-hidden td { opacity: .7; }
+.bv-card .bv-reads { color: var(--ink2); }
+.bv-card .bv-link { margin: .6rem 0 0; }

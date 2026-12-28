@@ -1,0 +1,5 @@
+# ripgrep's defaults for the robots (codex_runner.run_env sets RIPGREP_CONFIG_PATH to this file).
+# Never a file over 64 MB, whatever the search: read whole, a huge
+# one-line file into 5.5 GB of memory and stalled the app for three hours. A search that must read
+# a bigger file says so on its own command line (`--max-filesize 2G`) — or reads it in chunks.
+--max-filesize=64M

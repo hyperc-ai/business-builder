@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HyperC Business Builder</title>
+    <link rel="stylesheet" href="status.css" />
+    <script src="status.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" />
+        <circle cx="16.4" cy="6.8" r="2.2" />
+        <path d="M21.07 13.73A6.6 6.6 0 1 0 21.07 23.07" />
+      </svg>
+      <h1 id="title"></h1>
+      <p id="text"></p>
+      <p id="said" role="status"></p>
+      <progress id="bar" hidden max="100" aria-labelledby="title"></progress>
+      <div id="actions"></div>
+      <details id="lines" hidden>
+        <summary>The last lines of its log</summary>
+        <pre id="log" tabindex="0"></pre>
+      </details>
+    </main>
+  </body>
+</html>

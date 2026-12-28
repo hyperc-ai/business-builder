@@ -1,0 +1,55 @@
+{
+  "ids": ["<username>-shared-ebay"],
+  "name": "Shared eBay seller account",
+  "summary": "List items through our company's one eBay seller account: each colleague sees only their own listings and orders and pays per listing and per first sale.",
+  "description": "One company seller account on eBay, shared by colleagues through HyperC. Each colleague (identified by HyperC, never by a password) creates inventory items, offers and listings through eBay-style Sell Inventory routes and reads their own orders through a Fulfillment route; nobody sees another colleague's SKUs, offers, listings or orders. The account owner sets the marketplace, inventory location and business policies every offer inherits. Charges: 0.05 credits when a listing is published (listing.created) and 0.25 credits when a listing first sells (listing.sold, billed later, at most once per listing). Reading, editing items and offers, withdrawing and orders are free. In test mode (the default) the marketplace is simulated and nothing is billed. GET /v1/usage shows what you were charged.",
+  "version": "1.0.0",
+  "start": "python3 server.py",
+  "health": "/health",
+  "openapi": "openapi.json",
+  "docs": "README.md",
+  "pricing": {
+    "currency": "credits",
+    "per_call": "0",
+    "meters": {
+      "listing.created": {
+        "price": "0.05",
+        "unit": "listing",
+        "max_per_call": 1,
+        "description": "Publishing an offer as a live listing (POST /sell/inventory/v1/offer/{offerId}/publish)."
+      },
+      "listing.sold": {
+        "price": "0.25",
+        "unit": "sale",
+        "async": true,
+        "max_per_request": 1,
+        "max_per_day_per_caller": 500,
+        "description": "A listing's first sale, billed after the order arrives and bound to the call that published the listing (once per listing)."
+      }
+    }
+  },
+  "require_verified_email": true,
+  "wants_email": true,
+  "tags": ["marketplace", "ebay", "shared-account", "selling"],
+  "keywords": ["ebay", "ebay seller account", "shared seller account", "marketplace", "online selling", "listing",
+               "create listing", "publish listing", "inventory", "inventory item", "offer", "fixed price",
+               "orders", "order fulfillment", "sales", "e-commerce", "reseller", "colleagues", "team selling",
+               "sell inventory api", "fulfillment api", "pay per listing", "test mode"],
+  "memory_mb": 256,
+  "env": {
+    "MARKETPLACE_ADAPTER": "mock",
+    "MARKETPLACE_BILL_MOCK": "0",
+    "MARKETPLACE_SALE_RATE": "0",
+    "EBAY_API_BASE": "https://api.sandbox.ebay.com"
+  },
+  "vault": {},
+  "owner_panel": [
+    {"title": "Colleagues", "path": "/admin/tenants", "kind": "table"},
+    {"title": "Seller settings", "path": "/admin/settings", "kind": "form"}
+  ],
+  "smoke": [
+    {"method": "GET", "path": "/health"},
+    {"method": "GET", "path": "/v1/usage"},
+    {"method": "GET", "path": "/admin/settings"}
+  ]
+}

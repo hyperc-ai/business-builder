@@ -1,0 +1,78 @@
+
+.cost-tab { display: grid; gap: 14px; min-width: 0; }
+.cost-tab .card { min-width: 0; }
+.cost-tab h3 { margin: 0 0 .35rem; }
+.cost-tab .cost-lead { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.cost-tab .cost-version { margin: 0 0 .35rem; color: var(--ink); }
+.cost-tab .cost-readonly { margin: 0 0 .35rem; color: var(--ink2); }
+.cost-tab .cost-step { margin: 0 0 .35rem; color: var(--blue); overflow-wrap: anywhere; }
+.cost-tab .cost-notice { margin: 0 0 .4rem; padding: .4rem .6rem; border-radius: 8px; border: 1px solid var(--line2);
+  border-left: 3px solid var(--blue); background: var(--blue-bg); overflow-wrap: anywhere; }
+.cost-tab .cost-notice[data-tone="warn"] { border-left-color: var(--gold); background: var(--gold-bg); }
+.cost-tab .cost-notice[data-tone="muted"] { border-left-color: var(--line2); background: var(--panel2); color: var(--ink2); }
+.cost-tab .cost-notice a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.cost-tab .cost-running { margin: 0 0 .35rem; color: var(--blue); overflow-wrap: anywhere; }
+.cost-tab .cost-checked { margin: .2rem 0 0; overflow-wrap: anywhere; }
+
+.cost-tab .cost-meanwhile { margin: 0 0 .5rem; padding: .4rem .6rem; border-radius: 8px; border: 1px solid rgba(233,175,69,.45);
+  background: var(--gold-bg); color: var(--gold2); overflow-wrap: anywhere; }
+.cost-tab .cost-err { color: var(--red); white-space: pre-line; margin: .3rem 0 .4rem; overflow-wrap: anywhere; }
+.cost-tab .cost-err[hidden] { display: none; }
+.cost-tab .cost-empty { margin: 0 0 .5rem; color: var(--ink2); overflow-wrap: anywhere; }
+.cost-tab .cost-tw { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.cost-tab .cost-table { width: 100%; table-layout: fixed; }
+.cost-tab .cost-table th { background: var(--panel2); }
+.cost-tab .cost-table th.cost-c { width: 32%; }
+.cost-tab .cost-table th.cost-x { width: 6.5rem; }
+.cost-tab .cost-table td { vertical-align: top; min-width: 0; }
+.cost-tab .cost-table tr:last-child td { border-bottom: 0; }
+.cost-tab .cost-table tr.cost-bad td { background: var(--red-bg); }
+.cost-tab .cost-table tr.cost-errrow td { padding-top: 0; background: var(--red-bg); }
+.cost-tab .cost-table tr.cost-errrow .cost-err { margin: 0; }
+.cost-tab .cost-table textarea.cost-cell { display: block; width: 100%; min-height: 0; resize: vertical; padding: .4rem .55rem;
+  font-size: .86rem; line-height: 1.4; }
+.cost-tab .cost-text { white-space: pre-line; overflow-wrap: anywhere; }
+.cost-tab .cost-comp { font-weight: 600; }
+.cost-tab .cost-kind { display: inline-block; max-width: 100%; margin-top: .3rem; padding: .05rem .45rem; border-radius: 99px;
+  border: 1px solid var(--line2); background: var(--panel2); color: var(--ink3); font-size: .72rem; line-height: 1.5;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+.cost-tab .cost-by { margin-top: .25rem; overflow-wrap: anywhere; }
+.cost-tab .cost-table td.cost-x { text-align: right; }
+.cost-tab .cost-remove { color: var(--ink3); }
+.cost-tab .cost-remove:hover { color: var(--red); }
+.cost-tab .cost-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; margin-top: .6rem; }
+.cost-tab .cost-badge { display: inline-flex; align-items: center; padding: .1rem .55rem; border-radius: 99px; font-size: .76rem;
+  border: 1px solid rgba(233,175,69,.45); background: var(--gold-bg); color: var(--gold2); white-space: nowrap; }
+.cost-tab .cost-bar .cost-badge { margin-left: auto; }
+.cost-tab .cost-kinds { margin-top: .7rem; }
+.cost-tab .cost-kinds > summary, .cost-tab .cost-history > summary { cursor: pointer; color: var(--ink2); font-size: .86rem; }
+.cost-tab .cost-kinds dl { display: grid; grid-template-columns: minmax(9rem, max-content) minmax(0, 1fr); gap: .25rem .8rem;
+  margin: .45rem 0 0; font-size: .84rem; }
+.cost-tab .cost-kinds dt { color: var(--ink); }
+.cost-tab .cost-kinds dd { margin: 0; color: var(--ink2); overflow-wrap: anywhere; }
+
+.cost-tab .cost-asklead { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.cost-tab textarea.cost-askbox { display: block; width: 100%; min-height: 0; resize: vertical; }
+.cost-tab .cost-askrow { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .5rem; }
+.cost-tab .cost-busy { margin: .4rem 0 0; }
+
+.cost-tab .cost-history ul { margin: .45rem 0 0; padding-left: 1.1rem; font-size: .84rem; color: var(--ink2); }
+.cost-tab .cost-history li { margin: 0 0 .15rem; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .cost-tab .cost-tw { border: 0; border-radius: 0; overflow: visible; }
+  .cost-tab .cost-table thead { display: none; }
+  .cost-tab .cost-table, .cost-tab .cost-table tbody, .cost-tab .cost-table tr, .cost-tab .cost-table td { display: block; width: auto; }
+  .cost-tab .cost-table tr[data-row] { padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 10px; margin-bottom: .5rem; }
+  .cost-tab .cost-table tr.cost-bad { margin-bottom: 0; border-bottom: 0; border-radius: 10px 10px 0 0; background: var(--red-bg); }
+  .cost-tab .cost-table tr.cost-errrow { margin-bottom: .5rem; padding: 0 .6rem .5rem; border: 1px solid var(--line); border-top: 0;
+    border-radius: 0 0 10px 10px; background: var(--red-bg); }
+  .cost-tab .cost-table td { padding: .15rem 0; border: 0; }
+  .cost-tab .cost-table tr.cost-bad td, .cost-tab .cost-table tr.cost-errrow td { background: none; }
+  .cost-tab .cost-table td[data-label]::before { content: attr(data-label); display: block; font-size: .68rem; color: var(--ink3);
+    text-transform: uppercase; letter-spacing: .04em; margin-bottom: .15rem; }
+  .cost-tab .cost-table td.cost-x { text-align: right; padding-top: .3rem; }
+  .cost-tab .cost-bar .cost-badge { margin-left: 0; }
+  .cost-tab .cost-kinds dl { grid-template-columns: minmax(0, 1fr); gap: .05rem; }
+  .cost-tab .cost-kinds dd { margin-bottom: .35rem; }
+}

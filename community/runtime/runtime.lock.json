@@ -1,0 +1,143 @@
+{
+ "schema": 1,
+ "epoch": 1797292800,
+ "python": {
+  "name": "Python (python-build-standalone)",
+  "license": "PSF-2.0 and the licences of the libraries inside",
+  "home": "https://github.com/astral-sh/python-build-standalone/releases/tag/20261215",
+  "platforms": {
+   "linux-x64": {
+    "version": "3.14.11",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    "sha256": "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19",
+    "size": 32766168
+   },
+   "mac-arm64": {
+    "version": "3.14.11",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c",
+    "size": 24151264
+   },
+   "win-x64": {
+    "version": "3.12.16",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    "sha256": "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da",
+    "size": 22404750
+   }
+  },
+  "compilers": {
+   "3.12.16": {
+    "version": "3.12.16",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    "sha256": "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad",
+    "size": 31010528
+   },
+   "3.14.11": {
+    "version": "3.14.11",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    "sha256": "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19",
+    "size": 32766168
+   }
+  },
+  "texts": {
+   "python-licenses.rst": {
+    "url": "https://raw.githubusercontent.com/astral-sh/python-build-standalone/20261215/python-licenses.rst",
+    "sha256": "e43fb936c6655d7996dba480d7ebdea492d6040ec388eb8ed9d1000f72de8cab",
+    "size": 105875
+   }
+  }
+ },
+ "codex": {
+  "name": "Codex",
+  "version": "0.153.4",
+  "license": "Apache-2.0",
+  "home": "https://github.com/openai/codex/tree/rust-v0.153.4",
+  "platforms": {
+   "linux-x64": {
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.153.4/codex-package-x86_64-unknown-linux-musl.tar.gz",
+    "sha256": "a822187e1a2420c61c5926721bfbd878701ed95547c9bb0d4de4498a16ba1821",
+    "size": 126196303
+   },
+   "win-x64": {
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.153.4/codex-package-x86_64-pc-windows-msvc.tar.gz",
+    "sha256": "a6ef3442cb12766a88b39311d79244289e4f9763e2c53ff4fbebc2cb653cc5f3",
+    "size": 136067504
+   },
+   "mac-arm64": {
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.153.4/codex-package-aarch64-apple-darwin.tar.gz",
+    "sha256": "35438da1fbf7a6db7ddb3bcec84448fa6015ba188461472a97d9d1da7d9c4353",
+    "size": 111554884
+   }
+  },
+  "texts": {
+   "LICENSE": {
+    "url": "https://raw.githubusercontent.com/openai/codex/rust-v0.153.4/LICENSE",
+    "sha256": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+    "size": 10926
+   },
+   "NOTICE": {
+    "url": "https://raw.githubusercontent.com/openai/codex/rust-v0.153.4/NOTICE",
+    "sha256": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+    "size": 242
+   },
+   "bubblewrap-COPYING": {
+    "url": "https://raw.githubusercontent.com/openai/codex/rust-v0.153.4/codex-rs/vendor/bubblewrap/COPYING",
+    "sha256": "b7993225104d90ddd8024fd838faf300bea5e83d91203eab98e29512acebd69c",
+    "size": 25383
+   },
+   "ripgrep-LICENSE-MIT": {
+    "url": "https://raw.githubusercontent.com/BurntSushi/ripgrep/15.2.0/LICENSE-MIT",
+    "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
+    "size": 1081
+   },
+   "ripgrep-UNLICENSE": {
+    "url": "https://raw.githubusercontent.com/BurntSushi/ripgrep/15.2.0/UNLICENSE",
+    "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+    "size": 1211
+   }
+  }
+ },
+ "dsh": {
+  "name": "DeepSeek Harness",
+  "version": "0.2.3a3",
+  "license": "MIT",
+  "home": "https://pypi.org/project/deepseek-harness-runtime-bin/0.2.3a3/",
+  "platforms": {
+   "linux-x64": {
+    "url": "https://files.pythonhosted.org/packages/b1/29/09a42230ba7a04a5df491bcf45b35431740c1a1db418fd779eb3fae29302/deepseek_harness_runtime_bin-0.2.3a3-py3-none-manylinux_2_28_x86_64.whl",
+    "sha256": "bc8c96614ea930489024f8fe2a4a7e0119940a5428bfafd00fc1bc7a3b373043",
+    "size": 99678482
+   },
+   "win-x64": {
+    "url": "https://files.pythonhosted.org/packages/43/ea/e05ed607d6a5691f316667dc8b146d483beb609b8190bc6b9bfc1182fc5a/deepseek_harness_runtime_bin-0.2.3a3-py3-none-win_amd64.whl",
+    "sha256": "34808da45bcb777d6b2110ece225d074f0a0d8312a89e5740306ae4a2cfa9991",
+    "size": 89288861
+   },
+   "mac-arm64": {
+    "url": "https://files.pythonhosted.org/packages/c2/68/bfe3c9333fa66e21ebba827e1abd18607258efc77b589fc6b79b10333982/deepseek_harness_runtime_bin-0.2.3a3-py3-none-macosx_14_0_arm64.whl",
+    "sha256": "1f4832a6552b438e8204c0e4165b8f49531a9b9e4637c75271f6901ed6d41315",
+    "size": 93886285
+   }
+  }
+ },
+ "git": {
+  "name": "Git for Windows",
+  "version": "2.56.1.windows.2",
+  "license": "GPL-2.0-only, and the licences of the tools beside it",
+  "home": "https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2",
+  "platforms": {
+   "win-x64": {
+    "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.tar.bz2",
+    "sha256": "72af905d9b890c0d3f9d5107dad790cc9a6218d9fd66514556cb790e5ea91875",
+    "size": 207515373
+   }
+  },
+  "texts": {
+   "COPYING": {
+    "url": "https://raw.githubusercontent.com/git-for-windows/git/v2.56.1.windows.2/COPYING",
+    "sha256": "5b2198d1645f767585e8a88ac0499b04472164c0d2da22e75ecf97ef443ab32e",
+    "size": 18765
+   }
+  }
+ }
+}

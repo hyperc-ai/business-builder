@@ -1,0 +1,24 @@
+
+.rm-field { min-width: 0; }
+.rm-select { width: 100%; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.rm-grid { margin-top: .6rem; }
+.rm-long { white-space: pre-line; }
+.rm-long:empty { display: none; }
+.rm-source { margin: .4rem 0 0; }
+.rm-spend { margin-top: .8rem; }
+.rm-spend h4 { margin: 0 0 .35rem; font-size: .9rem; }
+.rm-rows { display: grid; gap: .2rem; }
+.rm-row { display: flex; flex-wrap: wrap; gap: .25rem .8rem; align-items: baseline; font-size: .85rem; }
+.rm-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.rm-amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rm-tok { font-size: .78rem; white-space: nowrap; }
+.rm-box .rm-select, .rm-card .rm-select, .rm-claim .rm-select { width: 100%; }
+.rm-card .rm-pick { display: grid; grid-template-columns: minmax(0, 640px) auto; gap: .2rem .8rem; align-items: start; }
+.rm-card .rm-save { padding-top: 1.45rem; }
+.rm-warn { margin: .4rem 0 .6rem; }
+.rm-ver { margin-left: .35rem; text-transform: none; }
+
+@media (max-width: 760px) {
+  .rm-card .rm-pick { grid-template-columns: minmax(0, 1fr); }
+  .rm-card .rm-save { padding-top: 0; }
+}

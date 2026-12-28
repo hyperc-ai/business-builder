@@ -1,0 +1,1032 @@
+{
+ "about": "The exit policy (catalogue 2.1, exit policy schema v1).",
+ "catalog_version": "2.1",
+ "original_counts": {
+  "families": 106,
+  "buy": 28,
+  "sell": 41
+ },
+ "append": {
+  "families": [
+   {
+    "id": "configured_exit",
+    "title": "Configured exit",
+    "structural_choices": {
+     "base": "long.asset",
+     "leg_sequence": "acquire_exit",
+     "cash_return": "unit_receipts",
+     "operations": "execute_sale",
+     "close_rule": "exit_policy_h"
+    },
+    "policy": "Acquire the unit by an ordinary purchase and sell it under the attached exit policy: its reference, update and execution decide the asks and the fills, and its final sale and residual close what remains at H.",
+    "grouping_basis": "One acquisition and one configured sale. The exit policy is part of the instrument: the same route under two policies produces different sales and different training labels.",
+    "buy_requires": {
+     "ordinary_purchase": [
+      true
+     ]
+    },
+    "sell_requires": {
+     "kind": [
+      "unit_sale"
+     ]
+    },
+    "sell_any": [
+     {
+      "role": [
+       "retail_marketplace"
+      ],
+      "price": [
+       "posted_fixed",
+       "formula",
+       "price_discovery"
+      ]
+     },
+     {
+      "role": [
+       "dealer"
+      ],
+      "price": [
+       "firm_quote"
+      ]
+     },
+     {
+      "role": [
+       "market_spot"
+      ],
+      "price": [
+       "spot",
+       "book_sweep",
+       "limit_order"
+      ]
+     }
+    ],
+    "routing_rule": "as_selected",
+    "parameter_names": [
+     "q",
+     "quantity_increment",
+     "H_days"
+    ],
+    "anchor_pairs": [
+     [
+      "supplier-posted_fixed-one",
+      "retail_marketplace-formula-different_from_buy"
+     ]
+    ],
+    "representative_pair": [
+     "supplier-posted_fixed-one",
+     "retail_marketplace-formula-different_from_buy"
+    ],
+    "catalog_presets": [],
+    "requires_exit_policy": true
+   }
+  ],
+  "buy_bundles": [],
+  "sell_bundles": [
+   {
+    "id": "market_spot-limit_order-different_from_buy",
+    "role": "market_spot",
+    "price": "limit_order",
+    "scope": "different_from_buy",
+    "kind": "unit_sale",
+    "terms": "Rest a native sell limit order on a spot market outside the buying venue set. It fills only at or above the limit; track the queue and partial fills, and reconcile a cancellation with late fills.",
+    "routing": "Use one designated selling venue or direct buyer channel outside the buying venue set.",
+    "origin": "exit_policy"
+   },
+   {
+    "id": "market_spot-book_sweep-same_as_buy",
+    "role": "market_spot",
+    "price": "book_sweep",
+    "scope": "same_as_buy",
+    "kind": "unit_sale",
+    "terms": "Sell into independent, executable spot bids. Use the size-weighted price at the successive executable bid levels reached by q.",
+    "routing": "Use the same named market for purchase and sale. This includes successive sales and purchases in a single market.",
+    "origin": "exit_policy"
+   },
+   {
+    "id": "retail_marketplace-formula-same_as_buy",
+    "role": "retail_marketplace",
+    "price": "formula",
+    "scope": "same_as_buy",
+    "kind": "unit_sale",
+    "terms": "Offer units to end buyers through the named retail marketplace. The ask follows a fixed rule using eligible reference prices, grade or another stated variable.",
+    "routing": "Use the same named market for purchase and sale. This includes successive sales and purchases in a single market.",
+    "origin": "exit_policy"
+   },
+   {
+    "id": "retail_marketplace-price_discovery-same_as_buy",
+    "role": "retail_marketplace",
+    "price": "price_discovery",
+    "scope": "same_as_buy",
+    "kind": "unit_sale",
+    "terms": "Offer units to end buyers through the named retail marketplace. The operator tests or revises asks against offers or order flow under the fixed feedback rule.",
+    "routing": "Use the same named market for purchase and sale. This includes successive sales and purchases in a single market.",
+    "origin": "exit_policy"
+   }
+  ]
+ },
+ "close_rules": {
+  "exit_policy_h": "The exit policy decides the sales until H; its final sale and residual close what remains at H."
+ },
+ "operations": {
+  "execute_sale": "Sell under the attached exit policy: reference, update and execution."
+ },
+ "exit_policy": {
+  "version": 1,
+  "profiles": [
+   {
+    "id": "buy_box",
+    "label": "Buy Box",
+    "help": "A marketplace with a featured offer: the price follows a reference competitor; briefly jump under the rival, then restore slightly above it; without a rival, reduce toward liquidation on pace to H.",
+    "reference": [
+     "featured_offer"
+    ],
+    "update": [
+     "pulse_and_pace",
+     "match_reference"
+    ],
+    "execution": [
+     "customer_orders"
+    ],
+    "defaults": {
+     "reference": "featured_offer",
+     "update": "pulse_and_pace",
+     "execution": "customer_orders"
+    }
+   },
+   {
+    "id": "dealer",
+    "label": "Dealer / market maker",
+    "help": "Only the dealer trades: sell at the reserve trigger, follow a ladder of tiers from the top, and liquidate what is left by H.",
+    "reference": [
+     "dealer_tiers"
+    ],
+    "update": [
+     "take_quote"
+    ],
+    "execution": [
+     "reserve_trigger",
+     "at_horizon",
+     "on_arrival",
+     "immediate"
+    ],
+    "defaults": {
+     "reference": "dealer_tiers",
+     "update": "take_quote",
+     "execution": "reserve_trigger"
+    }
+   },
+   {
+    "id": "comparables",
+    "label": "Free market (comparables)",
+    "help": "Price from similar completed sales, then mark down on pace until sold through, aware of P34's predicted profit.",
+    "reference": [
+     "comparable_sales"
+    ],
+    "update": [
+     "pace_markdown",
+     "fixed_ask",
+     "zero_order_markdown"
+    ],
+    "execution": [
+     "customer_orders"
+    ],
+    "defaults": {
+     "reference": "comparable_sales",
+     "update": "pace_markdown",
+     "execution": "customer_orders"
+    }
+   },
+   {
+    "id": "deep_book",
+    "label": "Deep order book",
+    "help": "Close the whole position at the spot bids, or by a resting limit.",
+    "reference": [
+     "executable_depth"
+    ],
+    "update": [
+     "take_quote"
+    ],
+    "execution": [
+     "immediate",
+     "rest_limit",
+     "at_horizon"
+    ],
+    "defaults": {
+     "reference": "executable_depth",
+     "update": "take_quote",
+     "execution": "immediate"
+    }
+   },
+   {
+    "id": "shallow_book",
+    "label": "Shallow order book",
+    "help": "Sell as fresh bids arrive, in tranches, or by a resting limit, closing out by H.",
+    "reference": [
+     "executable_depth"
+    ],
+    "update": [
+     "take_quote"
+    ],
+    "execution": [
+     "on_arrival",
+     "scheduled",
+     "rest_limit"
+    ],
+    "defaults": {
+     "reference": "executable_depth",
+     "update": "take_quote",
+     "execution": "on_arrival"
+    }
+   }
+  ],
+  "reference": [
+   {
+    "id": "featured_offer",
+    "label": "Featured offer (Buy Box)",
+    "help": "The eligible rival's featured offer, the operator excluded; without one, the previous valid market price within its age bound."
+   },
+   {
+    "id": "dealer_tiers",
+    "label": "Dealer tiers",
+    "help": "A dealer's firm executable bids, by tier or as whole-block quotes."
+   },
+   {
+    "id": "comparable_sales",
+    "label": "Comparable sales",
+    "help": "Completed sales of matching items within the lookback, reduced by the estimator."
+   },
+   {
+    "id": "executable_depth",
+    "label": "Executable depth",
+    "help": "The bids accessible in the book now, level by level."
+   }
+  ],
+  "update": [
+   {
+    "id": "pulse_and_pace",
+    "label": "Pulse and pace",
+    "help": "Undercut the rival briefly each cycle, restore above it, and cut further when sales fall behind the target curve."
+   },
+   {
+    "id": "match_reference",
+    "label": "Match the reference",
+    "help": "Re-read the reference at each review and post the ask its rule gives."
+   },
+   {
+    "id": "pace_markdown",
+    "label": "Pace markdown",
+    "help": "Hold while sales are on the target curve; cut by the deficit and its increase when behind (PID-like)."
+   },
+   {
+    "id": "fixed_ask",
+    "label": "Fixed opening ask",
+    "help": "Post the opening ask (e.g. computed from comparables at entry) and keep it."
+   },
+   {
+    "id": "zero_order_markdown",
+    "label": "Zero-order markdown",
+    "help": "Cut by a fixed step at each review without an order."
+   },
+   {
+    "id": "take_quote",
+    "label": "Take the quote",
+    "help": "Reassess the executable quote at each decision; no ask is posted."
+   }
+  ],
+  "execution": [
+   {
+    "id": "customer_orders",
+    "label": "Customer orders",
+    "help": "End buyers fill the posted ask; units leave as orders arrive."
+   },
+   {
+    "id": "reserve_trigger",
+    "label": "Reserve trigger",
+    "help": "Accept a firm bid at or above the reserve as soon as one exists."
+   },
+   {
+    "id": "at_horizon",
+    "label": "At H",
+    "help": "Sell what the book or the dealer takes at H."
+   },
+   {
+    "id": "on_arrival",
+    "label": "On arrival",
+    "help": "Sell into each fresh eligible bid as it arrives, net of what was consumed before."
+   },
+   {
+    "id": "immediate",
+    "label": "Immediately",
+    "help": "Sell across the accessible depth now."
+   },
+   {
+    "id": "rest_limit",
+    "label": "Resting limit",
+    "help": "Rest a native sell limit; track the queue and partial fills."
+   },
+   {
+    "id": "scheduled",
+    "label": "Scheduled tranches",
+    "help": "Offer a share of the position at fixed intervals."
+   }
+  ],
+  "fields": [
+   {
+    "id": "policy_revision",
+    "label": "Policy revision",
+    "help": "Your revision label for this policy (e.g. comps/1). Raise it whenever the sell rule, the estimator or a pricing input changes: it is stored with every scored deal and every price decision, so a replay knows which rule priced it.",
+    "type": "text"
+   },
+   {
+    "id": "source",
+    "label": "Reference source",
+    "help": "Which observations establish the reference price (the feed, archive or venue page) and their as-of rule, e.g. \"USD resale archive, completed_at < review_at\".",
+    "type": "text"
+   },
+   {
+    "id": "max_age_min",
+    "label": "Maximum reference age (minutes)",
+    "help": "The oldest reference observation a decision may use. An older one counts as missing.",
+    "type": "number",
+    "min": 0
+   },
+   {
+    "id": "missing_reference",
+    "label": "When the reference is missing",
+    "help": "What a decision does without a fresh reference: wait (no change), use the previous valid price, or read a fallback source.",
+    "type": "enum",
+    "options": [
+     {
+      "id": "wait",
+      "label": "Wait (change nothing)"
+     },
+     {
+      "id": "previous_valid",
+      "label": "Use the previous valid price"
+     },
+     {
+      "id": "fallback_source",
+      "label": "Read a fallback source"
+     }
+    ]
+   },
+   {
+    "id": "fallback_source",
+    "label": "Fallback source",
+    "help": "Where the previous valid price or the fallback reference comes from, and its own age bound.",
+    "type": "text",
+    "when": [
+     {
+      "missing_reference": [
+       "previous_valid",
+       "fallback_source"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "matching",
+    "label": "Matching rule",
+    "help": "Which completed sales count as comparable: the attributes that must match (catalogue id, condition, currency…) and what is excluded (bundles, refunds…).",
+    "type": "text",
+    "when": [
+     {
+      "reference": [
+       "comparable_sales"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "lookback_days",
+    "label": "Lookback (days)",
+    "help": "How far back completed sales are eligible, as of each review.",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "reference": [
+       "comparable_sales"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "min_comps",
+    "label": "Minimum comparables",
+    "help": "The fewest matched sales an estimate needs; with fewer the reference counts as missing.",
+    "type": "integer",
+    "min": 1,
+    "when": [
+     {
+      "reference": [
+       "comparable_sales"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "estimator",
+    "label": "Estimator",
+    "help": "How the matched prices become one reference: the median, a weighted median (bind the weights in the matching rule) or a quantile.",
+    "type": "enum",
+    "options": [
+     {
+      "id": "median",
+      "label": "Median"
+     },
+     {
+      "id": "weighted_median",
+      "label": "Weighted median"
+     },
+     {
+      "id": "quantile",
+      "label": "Quantile"
+     }
+    ],
+    "when": [
+     {
+      "reference": [
+       "comparable_sales"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "quantile_pct",
+    "label": "Quantile (%)",
+    "help": "The quantile of the matched prices, in percent (50 = the median).",
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "when": [
+     {
+      "reference": [
+       "comparable_sales"
+      ]
+     },
+     {
+      "estimator": [
+       "quantile"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "review_min",
+    "label": "Review interval (minutes)",
+    "help": "How often the operator re-reads the reference and may change the ask.",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace",
+       "match_reference",
+       "pace_markdown",
+       "zero_order_markdown"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "floor",
+    "label": "Floor price",
+    "help": "The lowest ask any update may post (optional). Leave it empty for none.",
+    "type": "number",
+    "min": 0,
+    "optional": true,
+    "when": [
+     {
+      "execution": [
+       "customer_orders"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "cap",
+    "label": "Cap price",
+    "help": "The highest ask any update may post (optional; at least the floor).",
+    "type": "number",
+    "min": 0,
+    "optional": true,
+    "when": [
+     {
+      "execution": [
+       "customer_orders"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "pulse_below_pct",
+    "label": "Undercut (%)",
+    "help": "At each pulse start the ask is the eligible rival's price less this percent.",
+    "type": "number",
+    "min": 1e-06,
+    "max": 100,
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "restore_above_pct",
+    "label": "Restore above (%)",
+    "help": "At each pulse end the ask is restored to the rival's price plus this percent.",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "pulse_minutes",
+    "label": "Time under (minutes)",
+    "help": "How long each undercut lasts. It must be shorter than the cycle.",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "cycle_minutes",
+    "label": "Cycle (minutes)",
+    "help": "Time from one pulse start to the next.",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "previous_price",
+    "label": "Previous market price",
+    "help": "Which price stands in when no eligible rival is present (the previous valid market price and its age bound).",
+    "type": "text",
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "pace_curve",
+    "label": "Sell-through curve",
+    "help": "The cumulative sales target over time: linear from opening to H, or a custom curve (seasonality, a delayed listing).",
+    "type": "enum",
+    "options": [
+     {
+      "id": "linear",
+      "label": "Linear"
+     },
+     {
+      "id": "custom",
+      "label": "Custom"
+     }
+    ],
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace",
+       "pace_markdown"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "curve_definition",
+    "label": "Custom curve",
+    "help": "The cumulative target C(t) as a share of the opening quantity at each point in time.",
+    "type": "text",
+    "when": [
+     {
+      "pace_curve": [
+       "custom"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "pace_gain",
+    "label": "Pace gain",
+    "help": "Percent cut per unit of sales deficit e = max(0, (C(t) - sold) / q0).",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace",
+       "pace_markdown"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "acceleration",
+    "label": "Acceleration",
+    "help": "Extra percent cut per unit of the deficit's increase since the previous review.",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace",
+       "pace_markdown"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "max_step_pct",
+    "label": "Maximum step (%)",
+    "help": "The largest cut of one review, in percent.",
+    "type": "number",
+    "min": 1e-06,
+    "max": 100,
+    "when": [
+     {
+      "update": [
+       "pulse_and_pace",
+       "pace_markdown"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "zero_cut_pct",
+    "label": "Cut without orders (%)",
+    "help": "The cut applied at a review when no order arrived since the previous one.",
+    "type": "number",
+    "min": 1e-06,
+    "max": 100,
+    "when": [
+     {
+      "update": [
+       "zero_order_markdown"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "dealer_terms",
+    "label": "Dealer terms",
+    "help": "The dealer, its quote identity and expiry rules, and how a firm bid is requested or accepted.",
+    "type": "text",
+    "when": [
+     {
+      "profile": [
+       "dealer"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "tier_basis",
+    "label": "Tier basis",
+    "help": "Marginal tiers fill in order (2 at 100 then 3 at 95); whole-block quotes are alternatives and one is chosen.",
+    "type": "enum",
+    "options": [
+     {
+      "id": "marginal",
+      "label": "Marginal"
+     },
+     {
+      "id": "whole_block",
+      "label": "Whole block"
+     }
+    ],
+    "when": [
+     {
+      "profile": [
+       "dealer"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "reserve",
+    "label": "Reserve",
+    "help": "The local trigger: a firm executable bid at or above this net price is accepted.",
+    "type": "number",
+    "min": 0,
+    "when": [
+     {
+      "execution": [
+       "reserve_trigger"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "depth_terms",
+    "label": "Depth terms",
+    "help": "Which levels of the book are eligible, the price tolerance, and how fills are booked.",
+    "type": "text",
+    "when": [
+     {
+      "profile": [
+       "deep_book",
+       "shallow_book"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fresh_capacity",
+    "label": "Fresh capacity",
+    "help": "How a newly arrived bid is told from one already consumed: quote identity, version, and the consumption subtracted.",
+    "type": "text",
+    "when": [
+     {
+      "execution": [
+       "on_arrival"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "limit",
+    "label": "Limit price",
+    "help": "The resting sell limit.",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "execution": [
+       "rest_limit"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "limit_terms",
+    "label": "Limit terms",
+    "help": "The order type the venue supports, queue handling, cancellation and partial fills.",
+    "type": "text",
+    "when": [
+     {
+      "execution": [
+       "rest_limit"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "tranche_pct",
+    "label": "Tranche (%)",
+    "help": "The share of the position offered at each scheduled tranche.",
+    "type": "number",
+    "min": 1e-06,
+    "max": 100,
+    "when": [
+     {
+      "execution": [
+       "scheduled"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "tranche_min",
+    "label": "Tranche interval (minutes)",
+    "help": "Time between tranches.",
+    "type": "number",
+    "min": 1e-06,
+    "when": [
+     {
+      "execution": [
+       "scheduled"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "forecast",
+    "label": "Forecast feedback",
+    "help": "review = compare P34's opening profit with the projected net profit at each review and choose hold or the allowed cut by expected value; off = no feedback.",
+    "type": "enum",
+    "options": [
+     {
+      "id": "off",
+      "label": "Off"
+     },
+     {
+      "id": "review",
+      "label": "Review"
+     }
+    ],
+    "when": [
+     {
+      "update": [
+       "pace_markdown",
+       "pulse_and_pace"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "forecast_gap_amount",
+    "label": "Forecast gap",
+    "help": "When P34's opening profit exceeds the projection by more than this amount, hold and cut are compared by expected net result (a tie holds).",
+    "type": "number",
+    "min": 0,
+    "when": [
+     {
+      "forecast": [
+       "review"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "demand_model",
+    "label": "Demand model",
+    "help": "How the probability of an order at a given ask and days remaining is estimated (from matched exposures and completed sales).",
+    "type": "text",
+    "when": [
+     {
+      "forecast": [
+       "review"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "terminal",
+    "label": "Final sale at H",
+    "help": "What closes the remaining stock at H: take what is available, a clearance sale, or nothing (the residual rule only).",
+    "type": "enum",
+    "options": [
+     {
+      "id": "take_available",
+      "label": "Take what is available"
+     },
+     {
+      "id": "clearance",
+      "label": "Clearance"
+     },
+     {
+      "id": "residual_only",
+      "label": "Residual only"
+     }
+    ]
+   },
+   {
+    "id": "terminal_terms",
+    "label": "Final sale terms",
+    "help": "The terms of the final sale (e.g. \"Day 30 from receipt, cancel listings and take fresh dealer bids net of fees\").",
+    "type": "text"
+   },
+   {
+    "id": "residual",
+    "label": "Residual",
+    "help": "What happens to the units still unsold after the final sale: written off, or a supported net salvage per unit.",
+    "type": "enum",
+    "options": [
+     {
+      "id": "write_off",
+      "label": "Write off"
+     },
+     {
+      "id": "net_salvage",
+      "label": "Net salvage"
+     }
+    ]
+   },
+   {
+    "id": "salvage",
+    "label": "Salvage per unit",
+    "help": "The supported net salvage value per remaining unit.",
+    "type": "number",
+    "when": [
+     {
+      "residual": [
+       "net_salvage"
+      ]
+     }
+    ]
+   }
+  ],
+  "enum_defaults": {
+   "missing_reference": "wait",
+   "estimator": "median",
+   "pace_curve": "linear",
+   "forecast": "off",
+   "tier_basis": "marginal",
+   "terminal": "take_available",
+   "residual": "write_off"
+  },
+  "arrangement": [
+   {
+    "when": {
+     "execution": [
+      "customer_orders"
+     ],
+     "update": [
+      "fixed_ask"
+     ]
+    },
+    "role": "retail_marketplace",
+    "price": [
+     "posted_fixed"
+    ],
+    "words": "a fixed customer ask"
+   },
+   {
+    "when": {
+     "execution": [
+      "customer_orders"
+     ],
+     "update": [
+      "match_reference",
+      "pulse_and_pace"
+     ]
+    },
+    "role": "retail_marketplace",
+    "price": [
+     "formula"
+    ],
+    "words": "an ask that follows a reference"
+   },
+   {
+    "when": {
+     "execution": [
+      "customer_orders"
+     ],
+     "update": [
+      "pace_markdown",
+      "zero_order_markdown"
+     ]
+    },
+    "role": "retail_marketplace",
+    "price": [
+     "price_discovery"
+    ],
+    "words": "a pace-based or zero-order markdown"
+   },
+   {
+    "when": {
+     "reference": [
+      "dealer_tiers"
+     ]
+    },
+    "role": "dealer",
+    "price": [
+     "firm_quote"
+    ],
+    "words": "accepting a dealer's bid or tier"
+   },
+   {
+    "when": {
+     "execution": [
+      "rest_limit"
+     ]
+    },
+    "role": "market_spot",
+    "price": [
+     "limit_order"
+    ],
+    "words": "a resting sell limit"
+   },
+   {
+    "when": {
+     "reference": [
+      "executable_depth"
+     ],
+     "execution": [
+      "immediate",
+      "at_horizon",
+      "on_arrival",
+      "scheduled"
+     ]
+    },
+    "role": "market_spot",
+    "price": [
+     "book_sweep",
+     "spot"
+    ],
+    "words": "taking book liquidity"
+   }
+  ]
+ }
+}

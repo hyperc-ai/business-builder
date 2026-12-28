@@ -1,0 +1,26 @@
+.bc-slot:not(:empty) { margin-bottom: 14px; }
+.bc-card { min-width: 0; }
+.bc-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
+.bc-head h3 { margin: 0; }
+.bc-chip { display: inline-block; font-size: .72rem; font-weight: 650; line-height: 1.5; padding: 0 .5rem; border-radius: 99px;
+  border: 1px solid var(--line2); background: var(--panel2); color: var(--ink2); white-space: nowrap; }
+.bc-chip.t-ok { color: var(--green); border-color: rgba(111,203,130,.45); background: var(--green-bg); }
+.bc-chip.t-warn { color: var(--gold); border-color: rgba(233,175,69,.5); background: var(--gold-bg); }
+.bc-chip.t-info { color: var(--blue); border-color: rgba(143,182,234,.45); background: var(--blue-bg); }
+.bc-chip.t-muted { color: var(--ink3); }
+.bc-summary { margin: .45rem 0 .2rem; max-width: 72rem; white-space: pre-line; overflow-wrap: anywhere; }
+.bc-kind, .bc-line, .bc-desc { margin: .3rem 0 0; max-width: 72rem; overflow-wrap: anywhere; }
+.bc-venues ul { margin: .15rem 0 0; padding-left: 1.2rem; }
+.bc-venues li { overflow-wrap: anywhere; }
+.bc-stages { display: flex; flex-wrap: wrap; gap: .35rem; list-style: none; margin: .6rem 0 0; padding: 0; }
+.bc-st { border: 1px solid var(--line2); border-radius: 8px; padding: .25rem .55rem; min-width: 0; max-width: 100%; }
+.bc-st.bc-done { border-color: rgba(111,203,130,.45); }
+.bc-st.bc-done .bc-stt::before { content: "✓ "; color: var(--green); }
+.bc-st.bc-current { border-color: rgba(233,175,69,.6); background: var(--gold-bg); }
+.bc-st.bc-ahead { color: var(--ink3); }
+.bc-stt { font-weight: 600; font-size: .85rem; }
+.bc-rep { margin-top: .15rem; max-width: 28rem; overflow-wrap: anywhere; color: var(--ink2); }
+.bc-acts { margin-top: .6rem; }
+.bc-earlier { margin-top: .6rem; }
+.bc-earlier .bc-one { margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+.bc-how { margin: .6rem 0 0; }

@@ -1,0 +1,16 @@
+{
+  "name": "marketplace",
+  "title": "Shared marketplace seller account (eBay-style)",
+  "summary": "One company seller account your colleagues list through: each sees only their own items, offers, listings and orders, and is charged per listing and per first sale. Starts in a test mode that bills nothing; switch to real eBay when you are ready.",
+  "local_name_default": "shared-ebay",
+  "setup_prompt": "Please set up the shared marketplace seller account (the eBay-style marketplace template of my Business Builder), so the colleagues in my company group can list items through our one seller account, each seeing only their own listings and paying for their own. Follow the template setup guide (SETUP.md) step by step: install the template, start the service, test it with signed calls as me and as a test colleague in its test mode, fill in the seller settings with me, and show me what you did. Stop at everything that is mine to do and tell me when it is my turn: entering the eBay keys and token in Passwords & Keys, binding them and switching the service to real eBay, and publishing the service and listing it in my group (my clicks on the Services page). Never ask me to paste a password, key or token into this chat.",
+  "needs_vault": ["ebay-client-id", "ebay-client-secret", "ebay-refresh-token"],
+  "vault_bindings": {
+    "EBAY_CLIENT_ID": "ebay-client-id",
+    "EBAY_CLIENT_SECRET": "ebay-client-secret",
+    "EBAY_REFRESH_TOKEN": "ebay-refresh-token"
+  },
+  "vault_needed_for": "Only the real eBay mode (MARKETPLACE_ADAPTER=ebay). The test mode the template starts in needs no secret, so service.json binds none.",
+  "guide": "SETUP.md",
+  "readme": "README.md"
+}

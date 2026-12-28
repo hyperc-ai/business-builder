@@ -1,0 +1,2422 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Shared marketplace seller account",
+  "version": "1.0.0",
+  "summary": "One company eBay seller account shared by colleagues, each in their own namespace.",
+  "description": "An eBay-style Sell Inventory + Fulfillment API over ONE seller account shared by colleagues through HyperC's group proxy. You are identified by HyperC (the gateway signs every request; no password, no eBay token on your side) and see only your own inventory items, offers, listings and orders: another colleague's ids answer 404.\n\nCharges (credits): publishing a listing 0.05 (listing.created); a listing's first sale 0.25 (listing.sold, billed when the order arrives, at most once per listing, bound to the publish call). Everything else is free. In the test mode (the default) the marketplace is simulated and nothing is billed. GET /v1/usage shows what you were charged.\n\nSeller settings (marketplace, inventory location, business policies) belong to the account owner: offers inherit them and cannot override them.\n\nErrors use eBay's shape: {\"errors\":[{\"errorId\",\"domain\",\"category\",\"message\"}]}."
+ },
+ "servers": [
+  {
+   "url": "/",
+   "description": "HyperC replaces this with the service's call base."
+  }
+ ],
+ "tags": [
+  {
+   "name": "inventory",
+   "description": "Your inventory items (eBay Sell Inventory)."
+  },
+  {
+   "name": "offer",
+   "description": "Your offers and listings (eBay Sell Inventory)."
+  },
+  {
+   "name": "fulfillment",
+   "description": "Orders of your listings (eBay Sell Fulfillment)."
+  },
+  {
+   "name": "usage",
+   "description": "Your accounting."
+  },
+  {
+   "name": "owner",
+   "description": "The seller account owner's routes."
+  },
+  {
+   "name": "service",
+   "description": "Liveness and this document."
+  }
+ ],
+ "security": [
+  {
+   "hypercSignature": []
+  }
+ ],
+ "paths": {
+  "/health": {
+   "get": {
+    "operationId": "health",
+    "summary": "Health",
+    "description": "No signature needed. HyperC checks it every 5 minutes: 200 when it can serve, 503 when it cannot.",
+    "tags": [
+     "service"
+    ],
+    "responses": {
+     "200": {
+      "description": "Alive.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Health"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "It cannot serve now (not configured).",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Health"
+        }
+       }
+      }
+     }
+    },
+    "security": []
+   },
+   "head": {
+    "operationId": "healthHead",
+    "summary": "Health (headers only)",
+    "description": "No signature needed.",
+    "tags": [
+     "service"
+    ],
+    "responses": {
+     "200": {
+      "description": "Alive."
+     },
+     "503": {
+      "description": "It cannot serve now."
+     }
+    },
+    "security": []
+   }
+  },
+  "/openapi.json": {
+   "get": {
+    "operationId": "openapi",
+    "summary": "This document",
+    "description": "No signature needed.",
+    "tags": [
+     "service"
+    ],
+    "responses": {
+     "200": {
+      "description": "The OpenAPI document.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    },
+    "security": []
+   }
+  },
+  "/sell/inventory/v1/inventory_item": {
+   "get": {
+    "operationId": "getInventoryItems",
+    "summary": "Your inventory items",
+    "description": "eBay getInventoryItems — only yours.",
+    "tags": [
+     "inventory"
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of your items.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InventoryItems"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     }
+    ]
+   }
+  },
+  "/sell/inventory/v1/inventory_item/{sku}": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/sku"
+    }
+   ],
+   "put": {
+    "operationId": "createOrReplaceInventoryItem",
+    "summary": "Create or replace one of your inventory items",
+    "description": "eBay createOrReplaceInventoryItem. On real eBay the item is stored as `t<your account>-<sku>` in the shared seller account. Free.",
+    "tags": [
+     "inventory"
+    ],
+    "responses": {
+     "200": {
+      "description": "Replaced.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InventoryItemSaved"
+        }
+       }
+      }
+     },
+     "201": {
+      "description": "Created.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InventoryItemSaved"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "502": {
+      "$ref": "#/components/responses/Upstream"
+     },
+     "503": {
+      "$ref": "#/components/responses/Unavailable"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InventoryItemInput"
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "getInventoryItem",
+    "summary": "One of your inventory items",
+    "description": "eBay getInventoryItem.",
+    "tags": [
+     "inventory"
+    ],
+    "responses": {
+     "200": {
+      "description": "The item.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InventoryItem"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   },
+   "delete": {
+    "operationId": "deleteInventoryItem",
+    "summary": "Delete one of your inventory items",
+    "description": "eBay deleteInventoryItem; refused while one of its offers is published. Free.",
+    "tags": [
+     "inventory"
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted."
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/Upstream"
+     },
+     "503": {
+      "$ref": "#/components/responses/Unavailable"
+     }
+    }
+   }
+  },
+  "/sell/inventory/v1/offer": {
+   "post": {
+    "operationId": "createOffer",
+    "summary": "Create an offer for one of your SKUs",
+    "description": "eBay createOffer. The marketplace, inventory location and business policies come from the owner's seller settings. Free.",
+    "tags": [
+     "offer"
+    ],
+    "responses": {
+     "201": {
+      "description": "Created.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OfferCreated"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "502": {
+      "$ref": "#/components/responses/Upstream"
+     },
+     "503": {
+      "$ref": "#/components/responses/Unavailable"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OfferInput"
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "operationId": "getOffers",
+    "summary": "Your offers",
+    "description": "eBay getOffers (sku optional here: without it, all your offers).",
+    "tags": [
+     "offer"
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of your offers.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Offers"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     }
+    },
+    "parameters": [
+     {
+      "name": "sku",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     }
+    ]
+   }
+  },
+  "/sell/inventory/v1/offer/{offerId}": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/offerId"
+    }
+   ],
+   "get": {
+    "operationId": "getOffer",
+    "summary": "One of your offers",
+    "description": "eBay getOffer.",
+    "tags": [
+     "offer"
+    ],
+    "responses": {
+     "200": {
+      "description": "The offer.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Offer"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   },
+   "put": {
+    "operationId": "updateOffer",
+    "summary": "Replace one of your offers",
+    "description": "eBay updateOffer (revises the live listing when published). Free.",
+    "tags": [
+     "offer"
+    ],
+    "responses": {
+     "200": {
+      "description": "Updated.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OfferCreated"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     },
+     "502": {
+      "$ref": "#/components/responses/Upstream"
+     },
+     "503": {
+      "$ref": "#/components/responses/Unavailable"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OfferInput"
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "deleteOffer",
+    "summary": "Delete one of your unpublished offers",
+    "description": "eBay deleteOffer. Free.",
+    "tags": [
+     "offer"
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted."
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/Upstream"
+     },
+     "503": {
+      "$ref": "#/components/responses/Unavailable"
+     }
+    }
+   }
+  },
+  "/sell/inventory/v1/offer/{offerId}/publish": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/offerId"
+    }
+   ],
+   "post": {
+    "operationId": "publishOffer",
+    "summary": "Publish your offer as a live listing",
+    "description": "eBay publishOffer. Charged: listing.created (0.05 credits) when billing is on. The call's request id is kept on the listing: its first sale is charged later as listing.sold (0.25 credits), bound to this call.",
+    "tags": [
+     "offer"
+    ],
+    "responses": {
+     "200": {
+      "description": "Published.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListingResult"
+        }
+       }
+      },
+      "headers": {
+       "X-HyperC-Usage": {
+        "description": "listing.created=1 when billing is on (ebay mode, or the test mode with MARKETPLACE_BILL_MOCK=1); the gateway reads and removes it and charges the publish call.",
+        "schema": {
+         "type": "string",
+         "examples": [
+          "listing.created=1"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/Upstream"
+     },
+     "503": {
+      "$ref": "#/components/responses/Unavailable"
+     }
+    }
+   }
+  },
+  "/sell/inventory/v1/offer/{offerId}/withdraw": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/offerId"
+    }
+   ],
+   "post": {
+    "operationId": "withdrawOffer",
+    "summary": "End your live listing",
+    "description": "eBay withdrawOffer. Free.",
+    "tags": [
+     "offer"
+    ],
+    "responses": {
+     "200": {
+      "description": "Withdrawn.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListingResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/Upstream"
+     },
+     "503": {
+      "$ref": "#/components/responses/Unavailable"
+     }
+    }
+   }
+  },
+  "/sell/fulfillment/v1/order": {
+   "get": {
+    "operationId": "getOrders",
+    "summary": "Orders of your listings",
+    "description": "eBay getOrders — your line items only, newest first. Free.",
+    "tags": [
+     "fulfillment"
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of your orders.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Orders"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     }
+    ]
+   }
+  },
+  "/sell/fulfillment/v1/order/{orderId}": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/orderId"
+    }
+   ],
+   "get": {
+    "operationId": "getOrder",
+    "summary": "One of your orders",
+    "description": "eBay getOrder — your line items only.",
+    "tags": [
+     "fulfillment"
+    ],
+    "responses": {
+     "200": {
+      "description": "The order.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Order"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
+  },
+  "/v1/usage": {
+   "get": {
+    "operationId": "getUsage",
+    "summary": "What you were charged",
+    "description": "Your listings, sales and charges in this service (HyperC's own figures are authoritative). Free.",
+    "tags": [
+     "usage"
+    ],
+    "responses": {
+     "200": {
+      "description": "Your accounting.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Usage"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     }
+    }
+   }
+  },
+  "/admin/tenants": {
+   "get": {
+    "operationId": "adminTenants",
+    "summary": "Colleagues (owner)",
+    "description": "Per colleague: listings created/live/sold, gross sales, fees charged, pending and unpaid.",
+    "tags": [
+     "owner"
+    ],
+    "responses": {
+     "200": {
+      "description": "The colleagues table.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Tenants"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/admin/settings": {
+   "get": {
+    "operationId": "adminSettingsGet",
+    "summary": "Seller settings (owner)",
+    "description": "What every offer inherits.",
+    "tags": [
+     "owner"
+    ],
+    "responses": {
+     "200": {
+      "description": "The settings form.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Settings"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   },
+   "put": {
+    "operationId": "adminSettingsPut",
+    "summary": "Change the seller settings (owner)",
+    "description": "Partial update; an empty string clears a value.",
+    "tags": [
+     "owner"
+    ],
+    "responses": {
+     "200": {
+      "description": "The new settings form.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Settings"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SettingsInput"
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "adminSettingsPost",
+    "summary": "Change the seller settings (owner, form post)",
+    "description": "Same as PUT.",
+    "tags": [
+     "owner"
+    ],
+    "responses": {
+     "200": {
+      "description": "The new settings form.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Settings"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "413": {
+      "$ref": "#/components/responses/TooLarge"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SettingsInput"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/admin/listings": {
+   "get": {
+    "operationId": "adminListings",
+    "summary": "Every colleague's listings (owner)",
+    "description": "Filter by tenant (account id) and status.",
+    "tags": [
+     "owner"
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of listings.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminListings"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    },
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "ACTIVE",
+        "ENDED"
+       ]
+      }
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     }
+    ]
+   }
+  },
+  "/admin/outbox": {
+   "get": {
+    "operationId": "adminOutbox",
+    "summary": "Usage events to HyperC (owner)",
+    "description": "The durable outbox of listing.sold events and their answers.",
+    "tags": [
+     "owner"
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of events.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminOutbox"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    },
+    "parameters": [
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "queued",
+        "unpaid",
+        "done"
+       ]
+      }
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     }
+    ]
+   }
+  },
+  "/admin/simulate-sale/{listingId}": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/listingId"
+    }
+   ],
+   "post": {
+    "operationId": "adminSimulateSale",
+    "summary": "Make a test sale (owner, test mode only)",
+    "description": "Sells units of a live listing in the test (mock) mode. Bills nothing unless MARKETPLACE_BILL_MOCK=1.",
+    "tags": [
+     "owner"
+    ],
+    "responses": {
+     "201": {
+      "description": "The test order.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SimulatedSale"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SimulateSaleInput"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/admin/sync-orders": {
+   "post": {
+    "operationId": "adminSyncOrders",
+    "summary": "Read new orders from eBay now (owner, ebay mode)",
+    "description": "Runs the getOrders poll at once.",
+    "tags": [
+     "owner"
+    ],
+    "responses": {
+     "200": {
+      "description": "What was read.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SyncResult"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/Upstream"
+     },
+     "503": {
+      "$ref": "#/components/responses/Unavailable"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "ErrorDetail": {
+    "type": "object",
+    "required": [
+     "errorId",
+     "domain",
+     "category",
+     "message"
+    ],
+    "properties": {
+     "errorId": {
+      "type": "integer"
+     },
+     "domain": {
+      "type": "string"
+     },
+     "category": {
+      "type": "string",
+      "enum": [
+       "REQUEST",
+       "APPLICATION",
+       "BUSINESS",
+       "WARNING"
+      ]
+     },
+     "message": {
+      "type": "string"
+     },
+     "parameters": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "value": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   },
+   "Errors": {
+    "type": "object",
+    "required": [
+     "errors"
+    ],
+    "description": "eBay's error shape.",
+    "properties": {
+     "errors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "$ref": "#/components/schemas/ErrorDetail"
+      }
+     }
+    }
+   },
+   "Amount": {
+    "type": "object",
+    "required": [
+     "value",
+     "currency"
+    ],
+    "properties": {
+     "value": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]{1,2})?$",
+      "examples": [
+       "12.50"
+      ]
+     },
+     "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "examples": [
+       "USD"
+      ]
+     }
+    }
+   },
+   "Health": {
+    "type": "object",
+    "required": [
+     "ok"
+    ],
+    "additionalProperties": false,
+    "description": "Whether the service can serve now — nothing about its version, mode or settings (the owner reads those on GET /admin/settings).",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "why": {
+      "type": "string",
+      "description": "When it cannot serve: a short reason."
+     }
+    }
+   },
+   "Product": {
+    "type": "object",
+    "required": [
+     "title"
+    ],
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 4000
+     },
+     "subtitle": {
+      "type": "string",
+      "maxLength": 55
+     },
+     "brand": {
+      "type": "string",
+      "maxLength": 65
+     },
+     "mpn": {
+      "type": "string",
+      "maxLength": 65
+     },
+     "aspects": {
+      "type": "object",
+      "maxProperties": 60,
+      "additionalProperties": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 30,
+       "items": {
+        "type": "string",
+        "maxLength": 65
+       }
+      }
+     },
+     "imageUrls": {
+      "type": "array",
+      "maxItems": 24,
+      "items": {
+       "type": "string",
+       "pattern": "^https://"
+      }
+     },
+     "upc": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+       "type": "string"
+      }
+     },
+     "ean": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+       "type": "string"
+      }
+     },
+     "isbn": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "InventoryItemInput": {
+    "type": "object",
+    "required": [
+     "product"
+    ],
+    "description": "eBay createOrReplaceInventoryItem's body (the fields this service keeps).",
+    "properties": {
+     "availability": {
+      "type": "object",
+      "properties": {
+       "shipToLocationAvailability": {
+        "type": "object",
+        "properties": {
+         "quantity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+         }
+        }
+       }
+      }
+     },
+     "condition": {
+      "type": "string",
+      "default": "NEW",
+      "examples": [
+       "NEW",
+       "USED_GOOD"
+      ]
+     },
+     "conditionDescription": {
+      "type": "string",
+      "maxLength": 1000
+     },
+     "product": {
+      "$ref": "#/components/schemas/Product"
+     }
+    }
+   },
+   "InventoryItem": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/InventoryItemInput"
+     },
+     {
+      "type": "object",
+      "required": [
+       "sku"
+      ],
+      "properties": {
+       "sku": {
+        "type": "string"
+       }
+      }
+     }
+    ]
+   },
+   "InventoryItemSaved": {
+    "type": "object",
+    "properties": {
+     "sku": {
+      "type": "string"
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ErrorDetail"
+      }
+     }
+    }
+   },
+   "InventoryItems": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Page"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "inventoryItems": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/InventoryItem"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "Page": {
+    "type": "object",
+    "required": [
+     "href",
+     "total",
+     "limit",
+     "offset"
+    ],
+    "properties": {
+     "href": {
+      "type": "string"
+     },
+     "total": {
+      "type": "integer"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "size": {
+      "type": "integer"
+     },
+     "next": {
+      "type": "string"
+     },
+     "prev": {
+      "type": "string"
+     }
+    }
+   },
+   "OfferInput": {
+    "type": "object",
+    "required": [
+     "sku"
+    ],
+    "description": "eBay createOffer/updateOffer's body. marketplaceId, merchantLocationKey and listingPolicies are set by the seller account's owner (GET/PUT /admin/settings): values sent here are ignored with a warning.",
+    "properties": {
+     "sku": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$"
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "FIXED_PRICE"
+      ],
+      "default": "FIXED_PRICE"
+     },
+     "availableQuantity": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "categoryId": {
+      "type": "string",
+      "pattern": "^[0-9]{1,10}$"
+     },
+     "listingDescription": {
+      "type": "string",
+      "maxLength": 50000
+     },
+     "quantityLimitPerBuyer": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "pricingSummary": {
+      "type": "object",
+      "properties": {
+       "price": {
+        "$ref": "#/components/schemas/Amount"
+       }
+      }
+     }
+    }
+   },
+   "Offer": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/OfferInput"
+     },
+     {
+      "type": "object",
+      "required": [
+       "offerId",
+       "status",
+       "marketplaceId"
+      ],
+      "properties": {
+       "offerId": {
+        "type": "string"
+       },
+       "status": {
+        "type": "string",
+        "enum": [
+         "UNPUBLISHED",
+         "PUBLISHED"
+        ]
+       },
+       "marketplaceId": {
+        "type": "string"
+       },
+       "merchantLocationKey": {
+        "type": "string"
+       },
+       "listingPolicies": {
+        "type": "object",
+        "properties": {
+         "fulfillmentPolicyId": {
+          "type": "string"
+         },
+         "paymentPolicyId": {
+          "type": "string"
+         },
+         "returnPolicyId": {
+          "type": "string"
+         }
+        }
+       },
+       "listing": {
+        "type": "object",
+        "properties": {
+         "listingId": {
+          "type": "string"
+         },
+         "listingStatus": {
+          "type": "string",
+          "enum": [
+           "ACTIVE",
+           "ENDED"
+          ]
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "Offers": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Page"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "offers": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/Offer"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "OfferCreated": {
+    "type": "object",
+    "required": [
+     "offerId"
+    ],
+    "properties": {
+     "offerId": {
+      "type": "string"
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ErrorDetail"
+      }
+     }
+    }
+   },
+   "ListingResult": {
+    "type": "object",
+    "required": [
+     "listingId"
+    ],
+    "properties": {
+     "listingId": {
+      "type": "string"
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ErrorDetail"
+      }
+     }
+    }
+   },
+   "LineItem": {
+    "type": "object",
+    "properties": {
+     "lineItemId": {
+      "type": "string"
+     },
+     "legacyItemId": {
+      "type": "string",
+      "description": "The listingId."
+     },
+     "sku": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "integer"
+     },
+     "lineItemCost": {
+      "$ref": "#/components/schemas/Amount"
+     },
+     "total": {
+      "$ref": "#/components/schemas/Amount"
+     },
+     "lineItemFulfillmentStatus": {
+      "type": "string"
+     }
+    }
+   },
+   "Order": {
+    "type": "object",
+    "required": [
+     "orderId",
+     "lineItems"
+    ],
+    "description": "An eBay order as one colleague sees it: only their own line items and their total.",
+    "properties": {
+     "orderId": {
+      "type": "string"
+     },
+     "creationDate": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "lastModifiedDate": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "orderFulfillmentStatus": {
+      "type": "string"
+     },
+     "orderPaymentStatus": {
+      "type": "string"
+     },
+     "buyer": {
+      "type": "object",
+      "properties": {
+       "username": {
+        "type": "string"
+       }
+      }
+     },
+     "fulfillmentStartInstructions": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "pricingSummary": {
+      "type": "object",
+      "properties": {
+       "total": {
+        "$ref": "#/components/schemas/Amount"
+       }
+      }
+     },
+     "lineItems": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/LineItem"
+      }
+     },
+     "testMode": {
+      "type": "boolean",
+      "description": "Present on orders the test (mock) mode made up."
+     }
+    }
+   },
+   "Orders": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Page"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "orders": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/Order"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "Billing": {
+    "type": "object",
+    "properties": {
+     "on": {
+      "type": "boolean"
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "mock",
+       "ebay"
+      ]
+     },
+     "why": {
+      "type": "string"
+     },
+     "prices": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "Credits per meter unit, e.g. {\"listing.created\": \"0.05\"}."
+     }
+    }
+   },
+   "Summary": {
+    "type": "object",
+    "properties": {
+     "listings": {
+      "type": "object",
+      "properties": {
+       "created": {
+        "type": "integer"
+       },
+       "live": {
+        "type": "integer"
+       },
+       "sold": {
+        "type": "integer"
+       },
+       "units_sold": {
+        "type": "integer"
+       }
+      }
+     },
+     "sales": {
+      "type": "object",
+      "properties": {
+       "orders": {
+        "type": "integer"
+       },
+       "gross": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "charges": {
+      "type": "object",
+      "properties": {
+       "charged_credits": {
+        "type": "string"
+       },
+       "pending_credits": {
+        "type": "string"
+       },
+       "unpaid_credits": {
+        "type": "string"
+       },
+       "charged_units": {
+        "type": "integer"
+       },
+       "pending_units": {
+        "type": "integer"
+       },
+       "unpaid_units": {
+        "type": "integer"
+       },
+       "listing_created": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "integer"
+        },
+        "description": "Count of listing.created charges: reported, free (yours as the owner, or a local test call), not_billed (the test mode)."
+       },
+       "listing_sold": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "integer"
+        },
+        "description": "Count of listing.sold charges per state (queued, charged, unpaid, refused, free, duplicate, unbound, expired, off)."
+       }
+      }
+     }
+    }
+   },
+   "Usage": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Summary"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "account_id": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Your HyperC account id (0: a local test call from the owner's Business Builder)."
+       },
+       "username": {
+        "type": "string"
+       },
+       "owner": {
+        "type": "boolean"
+       },
+       "service_id": {
+        "type": "string"
+       },
+       "billing": {
+        "$ref": "#/components/schemas/Billing"
+       },
+       "note": {
+        "type": "string"
+       },
+       "recent": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "meter": {
+           "type": "string"
+          },
+          "listingId": {
+           "type": "string"
+          },
+          "orderId": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "state": {
+           "type": "string",
+           "enum": [
+            "reported",
+            "free",
+            "off",
+            "queued",
+            "charged",
+            "unpaid",
+            "refused",
+            "duplicate",
+            "unbound",
+            "expired"
+           ],
+           "description": "reported: listing.created reported to HyperC on the publish answer; free: the owner's own (or a local test call); off: the test mode bills nothing; queued: listing.sold waiting in the outbox; charged / unpaid / refused / duplicate: HyperC's answer to the event (unpaid is sent again later); unbound: published without HyperC's request id, never billable; expired: not delivered before the listing's window for later charges closed, never charged."
+          },
+          "credits": {
+           "type": "string"
+          },
+          "reason": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "eventId": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "at": {
+           "type": "string",
+           "format": "date-time"
+          }
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "Tenants": {
+    "type": "object",
+    "description": "The owner panel \"Colleagues\" (kind table).",
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "columns": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "key": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "rows": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "account_id": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "username": {
+         "type": "string"
+        },
+        "email": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "owner": {
+         "type": "boolean"
+        },
+        "listings_created": {
+         "type": "integer"
+        },
+        "listings_live": {
+         "type": "integer"
+        },
+        "listings_sold": {
+         "type": "integer"
+        },
+        "units_sold": {
+         "type": "integer"
+        },
+        "orders": {
+         "type": "integer"
+        },
+        "gross_sales": {
+         "type": "string"
+        },
+        "fees_charged": {
+         "type": "string"
+        },
+        "fees_pending": {
+         "type": "string"
+        },
+        "unpaid": {
+         "type": "string"
+        },
+        "unpaid_events": {
+         "type": "integer"
+        },
+        "calls": {
+         "type": "integer"
+        },
+        "first_seen": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "last_seen": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "gross": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         },
+         "description": "Gross sales per currency."
+        },
+        "groups": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "The listings that admitted the colleague's last call."
+        }
+       }
+      },
+      "description": "One row per colleague; the keys named in `columns` come first, in that order."
+     },
+     "totals": {
+      "type": "object"
+     },
+     "billing": {
+      "$ref": "#/components/schemas/Billing"
+     },
+     "note": {
+      "type": "string"
+     }
+    }
+   },
+   "SettingsValues": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "marketplace_id": {
+      "type": "string",
+      "examples": [
+       "EBAY_US"
+      ]
+     },
+     "merchant_location_key": {
+      "type": "string"
+     },
+     "fulfillment_policy_id": {
+      "type": "string"
+     },
+     "payment_policy_id": {
+      "type": "string"
+     },
+     "return_policy_id": {
+      "type": "string"
+     },
+     "category_default": {
+      "type": "string"
+     }
+    }
+   },
+   "Settings": {
+    "type": "object",
+    "description": "The owner panel \"Seller settings\" (kind form).",
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "fields": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "key": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string"
+        },
+        "value": {
+         "type": "string"
+        },
+        "help": {
+         "type": "string"
+        },
+        "pattern": {
+         "type": "string"
+        },
+        "needed_for_ebay": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     "values": {
+      "$ref": "#/components/schemas/SettingsValues"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "complete": {
+      "type": "boolean"
+     },
+     "missing": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "note": {
+      "type": "string",
+      "description": "Saving: PUT (or POST) /admin/settings with `values` (or the setting keys at the top)."
+     },
+     "service": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "billing": {
+      "type": "boolean"
+     },
+     "configured": {
+      "type": "boolean"
+     }
+    }
+   },
+   "SettingsInput": {
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/SettingsValues"
+     },
+     {
+      "type": "object",
+      "required": [
+       "values"
+      ],
+      "properties": {
+       "values": {
+        "$ref": "#/components/schemas/SettingsValues"
+       }
+      }
+     }
+    ]
+   },
+   "AdminListings": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Page"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "listings": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "listingId": {
+           "type": "string"
+          },
+          "offerId": {
+           "type": "string"
+          },
+          "account_id": {
+           "type": "integer"
+          },
+          "username": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "sku": {
+           "type": "string"
+          },
+          "upstreamSku": {
+           "type": "string"
+          },
+          "title": {
+           "type": "string"
+          },
+          "price": {
+           "$ref": "#/components/schemas/Amount"
+          },
+          "quantity": {
+           "type": "integer"
+          },
+          "sold": {
+           "type": "integer"
+          },
+          "status": {
+           "type": "string"
+          },
+          "endReason": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "serviceId": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "mode": {
+           "type": "string"
+          },
+          "createdAt": {
+           "type": "string"
+          },
+          "endedAt": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "AdminOutbox": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Page"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "counts": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "integer"
+        }
+       },
+       "gateway": {
+        "type": "boolean"
+       },
+       "events": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "eventId": {
+           "type": "string"
+          },
+          "serviceId": {
+           "type": "string"
+          },
+          "account_id": {
+           "type": "integer"
+          },
+          "username": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "meter": {
+           "type": "string"
+          },
+          "quantity": {
+           "type": "integer"
+          },
+          "requestId": {
+           "type": "string"
+          },
+          "state": {
+           "type": "string",
+           "enum": [
+            "queued",
+            "unpaid",
+            "done"
+           ]
+          },
+          "result": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "HyperC's answer: charged, free, refused, duplicate, unpaid — or expired (never sent)."
+          },
+          "credits": {
+           "type": "string"
+          },
+          "reason": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "attempts": {
+           "type": "integer"
+          },
+          "lastError": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "nextAt": {
+           "type": "string"
+          },
+          "createdAt": {
+           "type": "string"
+          },
+          "answeredAt": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "SimulateSaleInput": {
+    "type": "object",
+    "properties": {
+     "quantity": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+     },
+     "buyer": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+     }
+    }
+   },
+   "SimulatedSale": {
+    "type": "object",
+    "properties": {
+     "orderId": {
+      "type": "string"
+     },
+     "lineItemId": {
+      "type": "string"
+     },
+     "listingId": {
+      "type": "string"
+     },
+     "sku": {
+      "type": "string"
+     },
+     "account_id": {
+      "type": "integer"
+     },
+     "quantity": {
+      "type": "integer"
+     },
+     "total": {
+      "$ref": "#/components/schemas/Amount"
+     },
+     "charge": {
+      "type": "object",
+      "properties": {
+       "state": {
+        "type": "string"
+       },
+       "eventId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "reason": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "SyncResult": {
+    "type": "object",
+    "properties": {
+     "orders_seen": {
+      "type": "integer"
+     },
+     "sales_recorded": {
+      "type": "integer"
+     },
+     "since": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "responses": {
+   "BadRequest": {
+    "description": "Invalid request: a field, the JSON body, the query, or the path (bad_path: dot segments, encoded slashes, control characters).",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Errors"
+      }
+     }
+    }
+   },
+   "Unauthorized": {
+    "description": "No valid HyperC signature (errorId 1001; parameters.reason: missing, stale, bad_signature, stale_key, wrong_service, not_configured, bad_account, bad_request_id).",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Errors"
+      }
+     }
+    }
+   },
+   "Forbidden": {
+    "description": "Owner-only route (errorId 1100).",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Errors"
+      }
+     }
+    }
+   },
+   "NotFound": {
+    "description": "No such item, offer, listing or order for YOU (another colleague's ids answer the same).",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Errors"
+      }
+     }
+    }
+   },
+   "Conflict": {
+    "description": "Not possible in the current state (already published, not published, the other mode, seller settings incomplete, a replayed request id).",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Errors"
+      }
+     }
+    }
+   },
+   "TooLarge": {
+    "description": "The request body is larger than 256 KiB.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Errors"
+      }
+     }
+    }
+   },
+   "Upstream": {
+    "description": "eBay failed or refused the seller account's credentials (ebay mode).",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Errors"
+      }
+     }
+    }
+   },
+   "Unavailable": {
+    "description": "The ebay mode lacks its Vault credentials, or too many requests at once.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Errors"
+      }
+     }
+    }
+   }
+  },
+  "parameters": {
+   "sku": {
+    "name": "sku",
+    "in": "path",
+    "required": true,
+    "description": "Your SKU (your own namespace: colleagues' identical SKUs never collide).",
+    "schema": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$"
+    }
+   },
+   "offerId": {
+    "name": "offerId",
+    "in": "path",
+    "required": true,
+    "schema": {
+     "type": "string"
+    }
+   },
+   "orderId": {
+    "name": "orderId",
+    "in": "path",
+    "required": true,
+    "schema": {
+     "type": "string"
+    }
+   },
+   "listingId": {
+    "name": "listingId",
+    "in": "path",
+    "required": true,
+    "schema": {
+     "type": "string"
+    }
+   },
+   "limit": {
+    "name": "limit",
+    "in": "query",
+    "required": false,
+    "schema": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 200
+    }
+   },
+   "offset": {
+    "name": "offset",
+    "in": "query",
+    "required": false,
+    "schema": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "securitySchemes": {
+   "hypercSignature": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-HyperC-Signature",
+    "description": "Set by HyperC's UGS gateway (HMAC-SHA256 over the X-HyperC-* identity headers, method, raw path, content type and body; hyperc_ugs_sig.py). Callers never sign: call through the gateway."
+   }
+  }
+ }
+}

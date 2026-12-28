@@ -1,0 +1,15 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "My API", "version": "0.1.0",
+           "description": "A small HTTP API behind HyperC's group proxy. Every call is signed by the proxy; the caller is X-HyperC-Account. Any call may answer 429 {error: limit, limit, allowed} with Retry-After when the owner's limit for the day is used up, or 503 {error: paused} while the owner paused the service."},
+  "paths": {
+    "/hello": {"get": {"summary": "Say hello to the caller", "responses": {"200": {"description": "{hello, account}"}}}},
+    "/note": {
+      "get": {"summary": "The caller's own note", "responses": {"200": {"description": "{note, updated}"}}},
+      "put": {"summary": "Set the caller's own note",
+              "requestBody": {"content": {"application/json": {"schema": {"type": "object",
+                              "properties": {"note": {"type": "string", "maxLength": 2000}}, "required": ["note"]}}}},
+              "responses": {"200": {"description": "{note, updated}"}}}
+    }
+  }
+}

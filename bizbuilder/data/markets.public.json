@@ -1,0 +1,4153 @@
+{
+ "version": "2026-10-16",
+ "levels": [
+  {
+   "level": 0,
+   "title": "Named",
+   "meaning": "market.json with a name and a one-line summary."
+  },
+  {
+   "level": 1,
+   "title": "Described",
+   "meaning": "A summary for people (the listing's long text, MARKET_SUMMARY.md or a README of 200+ characters) and a P34 business description (business_description.md, 200+ characters)."
+  },
+  {
+   "level": 2,
+   "title": "Sourced",
+   "meaning": "Where deals and data come from: market.json data_sources, and a scheme (scheme.json or SCHEME.md) or an execution / links section naming the sell side."
+  },
+  {
+   "level": 3,
+   "title": "Skilled",
+   "meaning": "A robot kit: at least one skill (a .md under skills/, or a SKILL.md) or a collector (collectors/…)."
+  },
+  {
+   "level": 4,
+   "title": "Data-backed",
+   "meaning": "A data pack with menus and sales rows."
+  },
+  {
+   "level": 5,
+   "title": "Proven",
+   "meaning": "Buyers' realized results past the public threshold (3+ buyers, 10+ trades)."
+  }
+ ],
+ "visibility": {
+  "public": "Listed on hyperc.com, in the open-source app and for everyone.",
+  "paid": "Listed for everyone; the kit (skills) and claiming are for paid accounts.",
+  "hidden": "Only visible inside paid workspaces.",
+  "private": "A member's own market (BYOM) — visible to its author until published and approved."
+ },
+ "badges": {
+  "PLAYGROUND": "A toy / simulated market for practising the full loop with small stakes.",
+  "NEW": "Recently added.",
+  "PROMOTED": "Recommended by HyperC right now.",
+  "UPDATED": "Its kit or description changed recently.",
+  "CANDIDATE": "Researched candidate market, not yet in the public catalogue.",
+  "HARD TO OPERATE": "The hard parts are operating problems P34 does not solve.",
+  "BYOM": "Brought by a member."
+ },
+ "royalty_levels": {
+  "0": 0.0,
+  "1": 0.02,
+  "2": 0.05,
+  "3": 0.08,
+  "4": 0.12,
+  "5": 0.15
+ },
+ "groups": [
+  {
+   "id": "core",
+   "title": "Core markets",
+   "description": "Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "segments": "commerce · credit · insurance · treasury"
+  },
+  {
+   "id": "t1",
+   "title": "Tier 1 — cleanest telemetry, minimal handling",
+   "description": "The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "segments": "resale · collectibles"
+  },
+  {
+   "id": "t2",
+   "title": "Tier 2 — strong fit, needs handling or local presence",
+   "description": "Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "segments": "resale · salvage · auctions"
+  },
+  {
+   "id": "t3",
+   "title": "Tier 3 — digital and intangible",
+   "description": "No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "segments": "digital assets · online businesses"
+  },
+  {
+   "id": "t4",
+   "title": "Tier 4 — operational and local",
+   "description": "Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "segments": "services · routes · rentals"
+  },
+  {
+   "id": "demand",
+   "title": "Demand and customer acquisition",
+   "description": "The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "segments": "advertising · leads · offers"
+  },
+  {
+   "id": "capacity",
+   "title": "Freight, mobility and physical capacity",
+   "description": "Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "segments": "freight · routes · space"
+  },
+  {
+   "id": "infra",
+   "title": "Compute, energy and connectivity",
+   "description": "Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "segments": "compute · power · bandwidth"
+  },
+  {
+   "id": "industrial",
+   "title": "Industrial supply, surplus and production capacity",
+   "description": "B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "segments": "surplus · commodities · capacity"
+  },
+  {
+   "id": "contracts",
+   "title": "Contract work, bids and recovery",
+   "description": "Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "segments": "services · tenders · receivables"
+  },
+  {
+   "id": "flagged",
+   "title": "Flagged — do not operate without counsel",
+   "description": "These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.",
+   "segments": "restricted"
+  },
+  {
+   "id": "playground",
+   "title": "Playground",
+   "description": "Toy and simulated markets for practising the whole loop.",
+   "segments": "synthetic"
+  },
+  {
+   "id": "candidates",
+   "title": "Candidate markets",
+   "description": "Researched candidates, paid workspaces only.",
+   "segments": "various"
+  },
+  {
+   "id": "community",
+   "title": "Community markets",
+   "description": "Markets published by members and approved by HyperC.",
+   "segments": "various"
+  }
+ ],
+ "categories": [
+  {
+   "slug": "resale",
+   "name": "Resale & arbitrage",
+   "description": "Buy below what it sells for — returns, liquidation lots, used goods, closeouts and flips.",
+   "sort": 0
+  },
+  {
+   "slug": "collectibles",
+   "name": "Collectibles & luxury",
+   "description": "Cards, coins, watches, handbags, wine and other goods priced by rarity and condition.",
+   "sort": 1
+  },
+  {
+   "slug": "ecommerce",
+   "name": "E-commerce & retail",
+   "description": "Selling products online or in stores — wholesale, marketplaces, private label and product tests.",
+   "sort": 2
+  },
+  {
+   "slug": "credit",
+   "name": "Credit & lending",
+   "description": "Deciding whom to lend to, how much and at what price — loans, advances, pawn and receivables.",
+   "sort": 3
+  },
+  {
+   "slug": "insurance",
+   "name": "Insurance & risk",
+   "description": "Pricing and accepting risk — underwriting, claims and the coverage menus behind them.",
+   "sort": 4
+  },
+  {
+   "slug": "capital",
+   "name": "Trading, treasury & capital markets",
+   "description": "Funds, prediction markets, FX and treasury decisions where the menu is positions and sizes.",
+   "sort": 5
+  },
+  {
+   "slug": "digital",
+   "name": "Digital assets & online businesses",
+   "description": "Domains, apps, websites, accounts and small online businesses bought, built and sold.",
+   "sort": 6
+  },
+  {
+   "slug": "advertising",
+   "name": "Advertising & lead generation",
+   "description": "Audiences, creatives, offers and bids — paid media, affiliate traffic, leads and remnant inventory.",
+   "sort": 7
+  },
+  {
+   "slug": "logistics",
+   "name": "Freight & logistics",
+   "description": "Loads, lanes, containers, equipment and warehouse space — capacity matched to demand.",
+   "sort": 8
+  },
+  {
+   "slug": "travel",
+   "name": "Travel & mobility capacity",
+   "description": "Seats, rooms, empty legs and vehicles — perishable trips and stays sold before they expire.",
+   "sort": 9
+  },
+  {
+   "slug": "infrastructure",
+   "name": "Compute, energy & telecom",
+   "description": "GPU-hours, power, curtailment windows and bandwidth — capacity priced by time.",
+   "sort": 10
+  },
+  {
+   "slug": "industrial",
+   "name": "Industrial surplus & commodities",
+   "description": "B2B lots — surplus, by-products, off-spec stock, agricultural and raw commodities.",
+   "sort": 11
+  },
+  {
+   "slug": "services",
+   "name": "Services, contracts & receivables",
+   "description": "Jobs, tenders, routes and contracts declined for the cost of evaluating them — and their collection.",
+   "sort": 12
+  },
+  {
+   "slug": "playground",
+   "name": "Playground & simulated",
+   "description": "Toy and simulated markets for practising the whole loop with small stakes.",
+   "sort": 13
+  },
+  {
+   "slug": "restricted",
+   "name": "Restricted (counsel first)",
+   "description": "Textbook menu structure with legal, regulatory or platform-rule exposure — do not operate without counsel.",
+   "sort": 14
+  }
+ ],
+ "markets": [
+  {
+   "id": "t5market",
+   "name": "t5market.com — playground prop desk",
+   "group": "playground",
+   "segment": "synthetic exchange",
+   "categories": [
+    "playground"
+   ],
+   "state": "supported",
+   "level": 5,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "PLAYGROUND",
+    "NEW",
+    "PROMOTED"
+   ],
+   "short": "A toy wholesale exchange built for robots — four session markets (15 min to 10 h), a public history API, agent-built carts and the HyperC trading identity. The fastest way to see a full trade loop.",
+   "menu": "Deal (item bundle × landed unit cost) × order volume 1..max (39) per session",
+   "data_sources": "Public JSON API (history, deals, tape, book, stats, dataset.csv) — no key needed",
+   "cadence": "m15 every 15 min · m45 every 45 min · h2 every 2 h · h10 every 10 h",
+   "orderbook": {
+    "provider": "t5market",
+    "markets": [
+     "m15",
+     "m45",
+     "h2",
+     "h10"
+    ]
+   },
+   "execution": {
+    "kind": "cart",
+    "how": "The robot registers as an agent with the workspace's certified identity key and adds lines to a trade cart; the member opens the checkout link and pays. Autonomous checkout needs the holder's funding switch and an execute grant on t5market. With autopilot on, the app's pay robot may pay a trade cart in its browser with the member's checkout code from the Vault (no money moves) — never a card.",
+    "url": "https://t5market.com",
+    "browser_pay": {
+     "methods": [
+      "code"
+     ],
+     "code_field": "PROMOCODE",
+     "code_param": "promocode",
+     "site": "https://t5market.com",
+     "login_path": "/login",
+     "pay_path_re": "^/carts/[^/]+/pay$",
+     "success_text": "confirmed by PROMOCODE test payment. No money was charged."
+    }
+   },
+   "default_params": {
+    "decision_cadence": "one menu per session of the chosen market (h10 = every 10 hours)",
+    "t_unit": "one settlement session of the chosen market",
+    "horizon": "8 sessions from the session close at which the order is funded (offsets 0..7, half-open)",
+    "writeoff": "100% of the landed unit cost of units unsold after 8 sessions (carried by -c*qty, not a separate term)",
+    "salvage_value": "0",
+    "unit_fee": "2.5 per unit BOUGHT, charged at funding (Sales.unit_fee = 2.5)",
+    "sales_commission": "none; a downside event may add a surcharge of 0-55% of the cost basis (c+2.5)*qty",
+    "holding_cost": "0.5 per unit in stock per session, charged before that session's sales",
+    "order_limits": "whole units 1..max_qty of the menu row (39 on 2026-09-03); every volume is executable",
+    "budget_per_cycle": "set by the member",
+    "currency": "USD",
+    "profit_formula": "P*sum(sales) - c*qty - 2.5*qty - sum_k 0.5*stock_before_k - surcharge_fraction*(c+2.5)*qty"
+   },
+   "links": [
+    {
+     "title": "t5market.com",
+     "url": "https://t5market.com"
+    },
+    {
+     "title": "API docs",
+     "url": "https://t5market.com/api/docs"
+    },
+    {
+     "title": "llms.txt",
+     "url": "https://t5market.com/llms.txt"
+    }
+   ],
+   "kit_visibility": "public",
+   "owner": "hyperc",
+   "source": "hand-curated",
+   "updated": "2026-10-16",
+   "long": "## A toy market, on purpose\nt5market.com is a **playground**: a simulated wholesale prop desk that HyperC runs so robots can practise the\nwhole loop — collect history, assemble menus, score with P34, build a cart, settle, learn — with small real\nmoney and none of the operating overhead of a physical business. Nothing here is a claim that trading it is\nprofitable.\n\n## How it works\nEach market (`m15`, `m45`, `h2`, `h10`) publishes a menu of a few hundred deals per session. A funded order\nbecomes a position at the session close and sells through over the next 8 sessions at the list price; unsold\nunits are written off; a hidden downside event can cut demand and add a surcharge. Free P34 keys can run real\nfits on this market.\n\n## Execution\nThe robot can build a **trade cart** through the API with the workspace's certified identity key\n(`/workspace/.p34_certified_identifier_key`); you open the checkout link and pay before the session closes.\nPositions, orders and settlement are readable through the API, so the robot monitors them for you.\n\n## Order book\nThe exchange reconstructs an order book from its session tape; the business view shows it live.",
+   "kit": {
+    "files": [
+     "README.md",
+     "t5market-reference.md"
+    ],
+    "visibility": "public"
+   }
+  },
+  {
+   "id": "amazon-wholesale",
+   "name": "Amazon wholesale — US & EU",
+   "group": "core",
+   "segment": "commerce",
+   "categories": [
+    "ecommerce"
+   ],
+   "state": "supported",
+   "level": 3,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE",
+    "UPDATED"
+   ],
+   "short": "The founding deployment: purchase and shipping portfolio decisions from live wholesale menus, in production since 2023 at roughly $100M/yr reseller scale (company-reported).",
+   "menu": "SKU × quantity × supplier offer, with lead times and fees",
+   "data_sources": "Supplier price lists, catalogue and fee data, sales velocity, returns",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-amazon-wholesale"
+    }
+   ],
+   "kit_visibility": "paid",
+   "execution": {
+    "kind": "manual",
+    "how": "Purchase orders to authorised distributors; the robot prepares the PO sheet and the checklist."
+   },
+   "cadence": "weekly supplier menus",
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-10-01",
+   "long": "## The market\nThe founding deployment: purchase and shipping portfolio decisions from live wholesale menus, in production since 2023 at roughly $100M/yr reseller scale (company-reported).\n\n## The menu P34 chooses from\nSKU × quantity × supplier offer, with lead times and fees\n\n## Data sources\nSupplier price lists, catalogue and fee data, sales velocity, returns\n\n## Operating difficulty\nThe best-understood market here and one of the hardest to operate — and the hard parts are not the model. Amazon account management (ungating, brand and IP complaints, performance metrics, suspension and reinstatement) and wholesale supplier relationships (winning authorised distributor accounts at all, minimums, credit terms) are demanding operating problems that P34 does not solve. Enter it because you already run it, not because it is the developed one.\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": {
+    "files": [],
+    "visibility": "paid",
+    "note": "members only"
+   }
+  },
+  {
+   "id": "amazon-discounter",
+   "name": "Amazon discounter / online arbitrage at scale",
+   "group": "core",
+   "segment": "commerce",
+   "categories": [
+    "ecommerce"
+   ],
+   "state": "pilot",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Retail and online arbitrage run as a portfolio on public telemetry, pointed at small-ticket buyers rather than wholesale lots.",
+   "menu": "Discounted listing × quantity",
+   "data_sources": "Keepa-class price and rank history, fee and returns data",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-amazon-discounter"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nRetail and online arbitrage run as a portfolio on public telemetry, pointed at small-ticket buyers rather than wholesale lots.\n\n## The menu P34 chooses from\nDiscounted listing × quantity\n\n## Data sources\nKeepa-class price and rank history, fee and returns data\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "online-arbitrage",
+   "name": "Amazon retail and online arbitrage",
+   "group": "t1",
+   "segment": "commerce",
+   "categories": [
+    "ecommerce"
+   ],
+   "state": "pilot",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "The existing wholesale pipeline pointed at a $500 buyer instead of a $500k one.",
+   "menu": "Listing × quantity",
+   "data_sources": "Keepa price and rank history, fee schedules",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-online-arbitrage"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nThe existing wholesale pipeline pointed at a $500 buyer instead of a $500k one.\n\n## The menu P34 chooses from\nListing × quantity\n\n## Data sources\nKeepa price and rank history, fee schedules\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "bank-onboarding",
+   "name": "Bank customer onboarding",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "pilot",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Onboarding incentives selected and sized on lifetime economics rather than conversion alone — refusing the offers that will not pay for themselves.",
+   "menu": "Prospect segment × incentive × value",
+   "data_sources": "Onboarding cohorts, product uptake, lifetime margin",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-bank-onboarding"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nOnboarding incentives selected and sized on lifetime economics rather than conversion alone — refusing the offers that will not pay for themselves.\n\n## The menu P34 chooses from\nProspect segment × incentive × value\n\n## Data sources\nOnboarding cohorts, product uptake, lifetime margin\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "card-overdraft",
+   "name": "Card overdraft and micro-loan offers",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "pilot",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Limit increases, overdraft and micro-loan offers treated as one portfolio decision scored on expected lifetime economics. Designed for shadow evaluation against the incumbent policy first.",
+   "menu": "Cardholder × offer type × limit",
+   "data_sources": "Balance and utilisation history, loss tape, incumbent policy decisions",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-card-overdraft"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLimit increases, overdraft and micro-loan offers treated as one portfolio decision scored on expected lifetime economics. Designed for shadow evaluation against the incumbent policy first.\n\n## The menu P34 chooses from\nCardholder × offer type × limit\n\n## Data sources\nBalance and utilisation history, loss tape, incumbent policy decisions\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "manager-underwriting",
+   "name": "Manager underwriting — CLO / private credit",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "pilot",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Manager selection as a menu decision under partial observability: candidate managers, sparse comparable histories, a measurable recovery target. Enterprise discovery case.",
+   "menu": "Candidate manager × commitment size",
+   "data_sources": "Historical manager performance, recovery and default records",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-manager-underwriting"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nManager selection as a menu decision under partial observability: candidate managers, sparse comparable histories, a measurable recovery target. Enterprise discovery case.\n\n## The menu P34 chooses from\nCandidate manager × commitment size\n\n## Data sources\nHistorical manager performance, recovery and default records\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "micro-lending",
+   "name": "Micro-lending — individual",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "pilot",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Lend / no-lend calls where credit history is sparse or absent. About 3,000 loans issued in a live model test (2025). Regulated commerce: gated behind market-specific compliance review.",
+   "menu": "Applicant × offered principal × term",
+   "data_sources": "Application attributes, repayment tape, collections outcomes",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-micro-lending"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLend / no-lend calls where credit history is sparse or absent. About 3,000 loans issued in a live model test (2025). Regulated commerce: gated behind market-specific compliance review.\n\n## The menu P34 chooses from\nApplicant × offered principal × term\n\n## Data sources\nApplication attributes, repayment tape, collections outcomes\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "affiliate-traffic",
+   "name": "Affiliate and publisher traffic",
+   "group": "demand",
+   "segment": "advertising",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Publishers and traffic sources merchants decline wholesale, where the honest answer varies by source rather than by category.",
+   "menu": "Publisher × offer × commission × cap",
+   "data_sources": "Per-source conversion and refund rates, chargeback and fraud history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-affiliate-traffic"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nPublishers and traffic sources merchants decline wholesale, where the honest answer varies by source rather than by category.\n\n## The menu P34 chooses from\nPublisher × offer × commission × cap\n\n## Data sources\nPer-source conversion and refund rates, chargeback and fraud history\n\n## Operating difficulty\nAffiliate fraud and incentivised traffic are endemic; a source that looks profitable on last-click can be buying credit for demand you already had.\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "agricultural-surplus",
+   "name": "Agricultural surplus and off-grade lots",
+   "group": "industrial",
+   "segment": "commodities",
+   "categories": [
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Crop lots conventional channels skip on grade, size or location — perishable, seasonal, and priced by whoever shows up.",
+   "menu": "Lot × grade × location × price × exit window",
+   "data_sources": "Grade and yield records, regional price series, storage and haulage cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-agricultural-surplus"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCrop lots conventional channels skip on grade, size or location — perishable, seasonal, and priced by whoever shows up.\n\n## The menu P34 chooses from\nLot × grade × location × price × exit window\n\n## Data sources\nGrade and yield records, regional price series, storage and haulage cost\n\n## Operating difficulty\nPerishability and food-safety rules are unforgiving: a modelling error here spoils rather than sits, and handling is licensed in most jurisdictions.\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "air-cargo-capacity",
+   "name": "Air cargo capacity",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Small cargo blocks not accepted on particular flights because the handling overhead per block is human.",
+   "menu": "Flight × block size × rate × handling window",
+   "data_sources": "Capacity and load-factor history, per-lane rate series, handling cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-air-cargo-capacity"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSmall cargo blocks not accepted on particular flights because the handling overhead per block is human.\n\n## The menu P34 chooses from\nFlight × block size × rate × handling window\n\n## Data sources\nCapacity and load-factor history, per-lane rate series, handling cost\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "miles-points",
+   "name": "Airline miles and points",
+   "group": "t3",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Devaluation risk is the modelable variable, and it is unusually well documented.",
+   "menu": "",
+   "data_sources": "Award charts, devaluation history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-miles-points"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nDevaluation risk is the modelable variable, and it is unusually well documented.\n\n## Data sources\nAward charts, devaluation history\n\n## Where it sits\n**Tier 3 — digital and intangible** — No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "kit": null
+  },
+  {
+   "id": "repair-and-flip",
+   "name": "Appliance and electronics repair-and-flip",
+   "group": "t2",
+   "segment": "services",
+   "categories": [
+    "resale",
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "The repair-cost estimate is the hard variable; everything else is well observed.",
+   "menu": "",
+   "data_sources": "Sold comps, parts pricing, repair-time records",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-repair-and-flip"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nThe repair-cost estimate is the hard variable; everything else is well observed.\n\n## Data sources\nSold comps, parts pricing, repair-time records\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "auto-lending",
+   "name": "Auto lending",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Applicant-vehicle-downpayment-term combinations declined by scorecards built on approved-applicant data only. Regulated: fair-lending review is a precondition, not a formality.",
+   "menu": "Applicant × vehicle × advance × term × rate",
+   "data_sources": "Application and decline records, vehicle valuation series, repayment and recovery tape",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-auto-lending"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nApplicant-vehicle-downpayment-term combinations declined by scorecards built on approved-applicant data only. Regulated: fair-lending review is a precondition, not a formality.\n\n## The menu P34 chooses from\nApplicant × vehicle × advance × term × rate\n\n## Data sources\nApplication and decline records, vehicle valuation series, repayment and recovery tape\n\n## Operating difficulty\nConsumer credit. Adverse-action, fair-lending and disparate-impact obligations attach to every decline, including the ones a model makes. This is a compliance project with a model inside it.\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "auto-parts",
+   "name": "Auto parts, OEM take-offs and cores",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Core charges create a price floor, which bounds the downside.",
+   "menu": "",
+   "data_sources": "Parts catalogues, core-charge schedules, sold comps",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-auto-parts"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCore charges create a price floor, which bounds the downside.\n\n## Data sources\nParts catalogues, core-charge schedules, sold comps\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "b2b-outbound",
+   "name": "B2B outbound prospecting",
+   "group": "demand",
+   "segment": "services",
+   "categories": [
+    "advertising",
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Accounts a sales team never works because human capacity, not expected value, sets the list length.",
+   "menu": "Account × contact × sequence × timing",
+   "data_sources": "Firmographic and intent signals, historical win rates by segment, deal margin",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-b2b-outbound"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nAccounts a sales team never works because human capacity, not expected value, sets the list length.\n\n## The menu P34 chooses from\nAccount × contact × sequence × timing\n\n## Data sources\nFirmographic and intent signals, historical win rates by segment, deal margin\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "b2b-ar-collection",
+   "name": "B2B receivables follow-up",
+   "group": "contracts",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Small overdue invoices not worth human collection effort — first-party follow-up on your own ledger, not buying someone else's claims.",
+   "menu": "Invoice × contact sequence × timing × settlement offer",
+   "data_sources": "Ageing and payment behaviour, dispute reasons, per-action recovery rates",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-b2b-ar-collection"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSmall overdue invoices not worth human collection effort — first-party follow-up on your own ledger, not buying someone else's claims.\n\n## The menu P34 chooses from\nInvoice × contact sequence × timing × settlement offer\n\n## Data sources\nAgeing and payment behaviour, dispute reasons, per-action recovery rates\n\n## Operating difficulty\nChasing third-party consumer debt is a regulated activity in most jurisdictions and is a different market from managing your own ledger; see judgment and receivables purchasing under Flagged.\n\n## Where it sits\n**Contract work, bids and recovery** — Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "kit": null
+  },
+  {
+   "id": "backhaul-matching",
+   "name": "Backhaul matching",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Return-leg loads missed or declined — value that exists only because the truck is already going that way.",
+   "menu": "Return leg × candidate load × rate × delay tolerance",
+   "data_sources": "Fleet position and schedule, historical lane rates, empty-mile cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-backhaul-matching"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nReturn-leg loads missed or declined — value that exists only because the truck is already going that way.\n\n## The menu P34 chooses from\nReturn leg × candidate load × rate × delay tolerance\n\n## Data sources\nFleet position and schedule, historical lane rates, empty-mile cost\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "bicycles-ebikes",
+   "name": "Bicycles and e-bikes",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Sharply seasonal with high local spread — a timing problem as much as a selection one.",
+   "menu": "",
+   "data_sources": "Local marketplace sold listings",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-bicycles-ebikes"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSharply seasonal with high local spread — a timing problem as much as a selection one.\n\n## Data sources\nLocal marketplace sold listings\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "bin-store-sourcing",
+   "name": "Bin-store and thrift sourcing",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Per-item scanning: thousands of tiny decisions an hour, which is a volume the model is built for.",
+   "menu": "",
+   "data_sources": "Scanner lookups, sold comps",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-bin-store-sourcing"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nPer-item scanning: thousands of tiny decisions an hour, which is a volume the model is built for.\n\n## Data sources\nScanner lookups, sold comps\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "cameras-lenses",
+   "name": "Camera bodies and vintage lenses",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Deep, well-catalogued comparable history and a stable collector base.",
+   "menu": "",
+   "data_sources": "KEH, eBay sold",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-cameras-lenses"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nDeep, well-catalogued comparable history and a stable collector base.\n\n## Data sources\nKEH, eBay sold\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "casino-incentives",
+   "name": "Casino customer incentivisation",
+   "group": "core",
+   "segment": "commerce",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Offer selection and sizing scored on lifetime player economics rather than redemption rate, with abstention when the economics do not clear the bar.",
+   "menu": "Player segment × offer × value",
+   "data_sources": "Play history, redemption and margin tape",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-casino-incentives"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nOffer selection and sizing scored on lifetime player economics rather than redemption rate, with abstention when the economics do not clear the bar.\n\n## The menu P34 chooses from\nPlayer segment × offer × value\n\n## Data sources\nPlay history, redemption and margin tape\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "plugin-acquisitions",
+   "name": "Chrome extensions, WordPress plugins, Shopify apps",
+   "group": "t3",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Install counts are the telemetry, and they are public.",
+   "menu": "",
+   "data_sources": "Store install counts, review velocity",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-plugin-acquisitions"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nInstall counts are the telemetry, and they are public.\n\n## Data sources\nStore install counts, review velocity\n\n## Where it sits\n**Tier 3 — digital and intangible** — No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "kit": null
+  },
+  {
+   "id": "closeout-merchandise",
+   "name": "Closeout merchandise",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Brand, SKU and quantity deals buyers decline because the margin looks too thin before fees, returns and sell-through are modelled properly.",
+   "menu": "Deal × quantity × price × expected sell-through",
+   "data_sources": "Closeout offer sheets, comparable sold prices, returns and fee history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-closeout-merchandise"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nBrand, SKU and quantity deals buyers decline because the margin looks too thin before fees, returns and sell-through are modelled properly.\n\n## The menu P34 chooses from\nDeal × quantity × price × expected sell-through\n\n## Data sources\nCloseout offer sheets, comparable sold prices, returns and fee history\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "cloud-reserved-resale",
+   "name": "Cloud reserved-capacity reuse",
+   "group": "infra",
+   "segment": "compute",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Reservations owners do not reuse efficiently — committed spend that expires unconsumed while equivalent demand pays on-demand rates.",
+   "menu": "Commitment × workload × window × internal price",
+   "data_sources": "Commitment inventory and expiry, utilisation history, on-demand price series",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-cloud-reserved-resale"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nReservations owners do not reuse efficiently — committed spend that expires unconsumed while equivalent demand pays on-demand rates.\n\n## The menu P34 chooses from\nCommitment × workload × window × internal price\n\n## Data sources\nCommitment inventory and expiry, utilisation history, on-demand price series\n\n## Operating difficulty\nProvider terms govern whether commitments may be transferred or resold at all, and they differ per provider. Read them before modelling anything.\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "commercial-cleaning",
+   "name": "Commercial cleaning contracts",
+   "group": "contracts",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Sites and bids operators never pursue, where the estimate is area, frequency, staffing and travel.",
+   "menu": "Site × scope × frequency × bid",
+   "data_sources": "Historical bids and win rates, labour hours per site, retention history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-commercial-cleaning"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSites and bids operators never pursue, where the estimate is area, frequency, staffing and travel.\n\n## The menu P34 chooses from\nSite × scope × frequency × bid\n\n## Data sources\nHistorical bids and win rates, labour hours per site, retention history\n\n## Where it sits\n**Contract work, bids and recovery** — Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "kit": null
+  },
+  {
+   "id": "fx-invoice-payments",
+   "name": "Constrained FX invoice payments",
+   "group": "core",
+   "segment": "treasury",
+   "categories": [
+    "capital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Which invoices to settle, in which currency and when, under liquidity and corridor constraints — a scheduling problem with a measurable cost of being wrong.",
+   "menu": "Invoice × corridor × settlement date",
+   "data_sources": "Corridor rates and fees, liquidity positions, invoice ageing",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-fx-invoice-payments"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nWhich invoices to settle, in which currency and when, under liquidity and corridor constraints — a scheduling problem with a measurable cost of being wrong.\n\n## The menu P34 chooses from\nInvoice × corridor × settlement date\n\n## Data sources\nCorridor rates and fees, liquidity positions, invoice ageing\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "construction-surplus",
+   "name": "Construction material surplus",
+   "group": "industrial",
+   "segment": "commodities",
+   "categories": [
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Excess steel, lumber and fixtures ignored because matching a specific lot to a specific job is the expensive part.",
+   "menu": "Lot × spec × location × price",
+   "data_sources": "Project and tender pipelines, commodity price series, haulage cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-construction-surplus"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nExcess steel, lumber and fixtures ignored because matching a specific lot to a specific job is the expensive part.\n\n## The menu P34 chooses from\nLot × spec × location × price\n\n## Data sources\nProject and tender pipelines, commodity price series, haulage cost\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "container-repositioning",
+   "name": "Container repositioning",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Empty moves operators decline, where the cost of being in the wrong place later is the real quantity being traded.",
+   "menu": "Container × origin/destination × date × cost",
+   "data_sources": "Equipment positions, imbalance forecasts, per-lane repositioning cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-container-repositioning"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nEmpty moves operators decline, where the cost of being in the wrong place later is the real quantity being traded.\n\n## The menu P34 chooses from\nContainer × origin/destination × date × cost\n\n## Data sources\nEquipment positions, imbalance forecasts, per-lane repositioning cost\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "promotion-targeting",
+   "name": "Coupon and promotion targeting",
+   "group": "demand",
+   "segment": "commerce",
+   "categories": [
+    "advertising",
+    "ecommerce"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Discounts not offered to particular cohorts — and, just as often, discounts given to cohorts that would have bought anyway. Refusal is the valuable half.",
+   "menu": "Cohort × discount depth × channel × window",
+   "data_sources": "Redemption and holdout results, baseline purchase rates, margin per order",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-promotion-targeting"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nDiscounts not offered to particular cohorts — and, just as often, discounts given to cohorts that would have bought anyway. Refusal is the valuable half.\n\n## The menu P34 chooses from\nCohort × discount depth × channel × window\n\n## Data sources\nRedemption and holdout results, baseline purchase rates, margin per order\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "courier-capacity",
+   "name": "Courier and same-day capacity",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Time, location and delivery combinations left unassigned when demand and couriers are both moving.",
+   "menu": "Courier × job × time slot × price",
+   "data_sources": "Job and completion logs, positioning history, cancellation rates",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-courier-capacity"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nTime, location and delivery combinations left unassigned when demand and couriers are both moving.\n\n## The menu P34 chooses from\nCourier × job × time slot × price\n\n## Data sources\nJob and completion logs, positioning history, cancellation rates\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "cpu-batch",
+   "name": "CPU batch workloads",
+   "group": "infra",
+   "segment": "compute",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Low-priority jobs rejected by conventional scheduling, where deferral cost is small and capacity is cheap at the right hour.",
+   "menu": "Job × window × priority × price",
+   "data_sources": "Queue and completion history, deadline sensitivity, time-of-day cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-cpu-batch"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLow-priority jobs rejected by conventional scheduling, where deferral cost is small and capacity is cheap at the right hour.\n\n## The menu P34 chooses from\nJob × window × priority × price\n\n## Data sources\nQueue and completion history, deadline sensitivity, time-of-day cost\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "crypto-routing",
+   "name": "Crypto transaction routing",
+   "group": "core",
+   "segment": "treasury",
+   "categories": [
+    "capital",
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Routing and execution across venues in adversarial order flow. Deployed in research; a separate product and regulatory perimeter, not part of membership.",
+   "menu": "Route × size × venue, per transfer",
+   "data_sources": "Venue depth, spread and fee telemetry, settlement latency",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-crypto-routing"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nRouting and execution across venues in adversarial order flow. Deployed in research; a separate product and regulatory perimeter, not part of membership.\n\n## The menu P34 chooses from\nRoute × size × venue, per transfer\n\n## Data sources\nVenue depth, spread and fee telemetry, settlement latency\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "customs-clearance-insurance",
+   "name": "Customs timing and clearance insurance",
+   "group": "core",
+   "segment": "insurance",
+   "categories": [
+    "insurance"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Underwriting delay risk on shipments: enumerable consignments, measurable outcome, sharply biased history of what was previously covered.",
+   "menu": "Consignment × cover × premium",
+   "data_sources": "Clearance timing records, route and broker history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-customs-clearance-insurance"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nUnderwriting delay risk on shipments: enumerable consignments, measurable outcome, sharply biased history of what was previously covered.\n\n## The menu P34 chooses from\nConsignment × cover × premium\n\n## Data sources\nClearance timing records, route and broker history\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "datacenter-power",
+   "name": "Data-centre power allocation",
+   "group": "infra",
+   "segment": "energy",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Workloads declined at particular power and time combinations — a scheduling problem against a hard physical envelope.",
+   "menu": "Workload × power envelope × time block",
+   "data_sources": "Power draw telemetry, tariff and demand-charge schedules, thermal headroom",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-datacenter-power"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nWorkloads declined at particular power and time combinations — a scheduling problem against a hard physical envelope.\n\n## The menu P34 chooses from\nWorkload × power envelope × time block\n\n## Data sources\nPower draw telemetry, tariff and demand-charge schedules, thermal headroom\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "apparel-lots",
+   "name": "Deadstock and branded apparel lots",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Lot-level pricing against per-unit resale telemetry.",
+   "menu": "",
+   "data_sources": "Wholesale lot offers, resale sold comps",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-apparel-lots"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLot-level pricing against per-unit resale telemetry.\n\n## Data sources\nWholesale lot offers, resale sold comps\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "used-car-auctions",
+   "name": "Dealer used-car auctions",
+   "group": "industrial",
+   "segment": "resale",
+   "categories": [
+    "industrial",
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Vehicle and bid combinations dealers decline. Distinct from salvage: these run, and the estimate is reconditioning plus retail days-to-turn.",
+   "menu": "Vehicle × bid × reconditioning spend × exit channel",
+   "data_sources": "Auction result history, condition reports, retail comparable prices and turn times",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-used-car-auctions"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nVehicle and bid combinations dealers decline. Distinct from salvage: these run, and the estimate is reconditioning plus retail days-to-turn.\n\n## The menu P34 chooses from\nVehicle × bid × reconditioning spend × exit channel\n\n## Data sources\nAuction result history, condition reports, retail comparable prices and turn times\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "demand-response",
+   "name": "Demand-response curtailment",
+   "group": "infra",
+   "segment": "energy",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Load-curtailment opportunities businesses leave unmonetised because the operational cost of curtailing is never quantified against the payment.",
+   "menu": "Site × load block × curtailment window × payment",
+   "data_sources": "Interval meter data, programme price signals, production-loss cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-demand-response"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLoad-curtailment opportunities businesses leave unmonetised because the operational cost of curtailing is never quantified against the payment.\n\n## The menu P34 chooses from\nSite × load block × curtailment window × payment\n\n## Data sources\nInterval meter data, programme price signals, production-loss cost\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "discontinued-beauty",
+   "name": "Discontinued cosmetics and fragrance",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Discontinuation announcements are a clean event trigger.",
+   "menu": "",
+   "data_sources": "Discontinuation notices, sold comps",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-discontinued-beauty"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nDiscontinuation announcements are a clean event trigger.\n\n## Data sources\nDiscontinuation notices, sold comps\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "display-ad-inventory",
+   "name": "Display and programmatic inventory",
+   "group": "demand",
+   "segment": "advertising",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Impressions declined below a bid threshold. Attribution is the hard part and it is the reason the reject set stays large.",
+   "menu": "Placement × audience × time × bid",
+   "data_sources": "Bid-stream and win/loss logs, post-click and incrementality tests, margin tape",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-display-ad-inventory"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nImpressions declined below a bid threshold. Attribution is the hard part and it is the reason the reject set stays large.\n\n## The menu P34 chooses from\nPlacement × audience × time × bid\n\n## Data sources\nBid-stream and win/loss logs, post-click and incrementality tests, margin tape\n\n## Operating difficulty\nAttribution on display is contested and view-through effects are easy to overstate. Without a clean incrementality design the measured outcome can be an artefact of the measurement.\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "battery-dispatch",
+   "name": "Distributed battery dispatch",
+   "group": "infra",
+   "segment": "energy",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Time, location and charge/discharge actions conventional rules skip, where degradation is a real cost that a naive optimiser ignores.",
+   "menu": "Asset × time block × charge/discharge × market",
+   "data_sources": "Price series, state-of-charge and degradation curves, connection limits",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-battery-dispatch"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nTime, location and charge/discharge actions conventional rules skip, where degradation is a real cost that a naive optimiser ignores.\n\n## The menu P34 chooses from\nAsset × time block × charge/discharge × market\n\n## Data sources\nPrice series, state-of-charge and degradation curves, connection limits\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "distributor-excess",
+   "name": "Distributor excess inventory",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Overstock lots rejected by normal distribution channels — the goods are fine, the channel is full.",
+   "menu": "Lot × price × quantity × onward channel",
+   "data_sources": "Excess and overstock listings, comparable trade prices, carrying-cost assumptions",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-distributor-excess"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nOverstock lots rejected by normal distribution channels — the goods are fine, the channel is full.\n\n## The menu P34 chooses from\nLot × price × quantity × onward channel\n\n## Data sources\nExcess and overstock listings, comparable trade prices, carrying-cost assumptions\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "watches-entry",
+   "name": "Entry-tier watches and microbrands",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Reference-level comps; the risk is authentication, not pricing.",
+   "menu": "",
+   "data_sources": "Chrono24 comps",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-watches-entry"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nReference-level comps; the risk is authentication, not pricing.\n\n## Data sources\nChrono24 comps\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "rental-fleet-flipping",
+   "name": "Equipment and vehicle/vessel rental flipping",
+   "group": "t4",
+   "segment": "services",
+   "categories": [
+    "resale",
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Buy the asset, rent it through its useful window, sell it at the right point — utilization and exit price decided jointly.",
+   "menu": "Asset × purchase price × rental period × exit date",
+   "data_sources": "Rental rates and utilization, resale comps",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-rental-fleet-flipping"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nBuy the asset, rent it through its useful window, sell it at the right point — utilization and exit price decided jointly.\n\n## The menu P34 chooses from\nAsset × purchase price × rental period × exit date\n\n## Data sources\nRental rates and utilization, resale comps\n\n## Where it sits\n**Tier 4 — operational and local** — Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "kit": null
+  },
+  {
+   "id": "equipment-rental",
+   "name": "Equipment rental — tools, party, camera",
+   "group": "t4",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Utilization telemetry, recurring rather than one-shot: the menu rebuilds every period.",
+   "menu": "",
+   "data_sources": "Utilization and booking history, replacement costs",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-equipment-rental"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nUtilization telemetry, recurring rather than one-shot: the menu rebuilds every period.\n\n## Data sources\nUtilization and booking history, replacement costs\n\n## Where it sits\n**Tier 4 — operational and local** — Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "kit": null
+  },
+  {
+   "id": "domain-drops",
+   "name": "Expiring domain drops",
+   "group": "t1",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "The purest example on this list: about $10 units, 500-name portfolios, instant settlement, zero shipping.",
+   "menu": "Dropping name × bid",
+   "data_sources": "GoDaddy / Dynadot auction and sales history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-domain-drops"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nThe purest example on this list: about $10 units, 500-name portfolios, instant settlement, zero shipping.\n\n## The menu P34 chooses from\nDropping name × bid\n\n## Data sources\nGoDaddy / Dynadot auction and sales history\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "channel-acquisition",
+   "name": "Faceless YouTube and TikTok channel acquisition",
+   "group": "t3",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "High fraud rate — verify hard. Inflated metrics are the dominant failure mode, not mispricing.",
+   "menu": "",
+   "data_sources": "Public analytics, revenue verification",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-channel-acquisition"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nHigh fraud rate — verify hard. Inflated metrics are the dominant failure mode, not mispricing.\n\n## Data sources\nPublic analytics, revenue verification\n\n## Where it sits\n**Tier 3 — digital and intangible** — No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "kit": null
+  },
+  {
+   "id": "failover-bandwidth",
+   "name": "Failover and burst connectivity",
+   "group": "infra",
+   "segment": "telecom",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Temporary capacity that is never dynamically marketed, so it is held idle against an outage that mostly does not happen.",
+   "menu": "Site × capacity × standby window × price",
+   "data_sources": "Link utilisation, outage history, contractual burst allowances",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-failover-bandwidth"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nTemporary capacity that is never dynamically marketed, so it is held idle against an outage that mostly does not happen.\n\n## The menu P34 chooses from\nSite × capacity × standby window × price\n\n## Data sources\nLink utilisation, outage history, contractual burst allowances\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "equipment-repair-jobs",
+   "name": "Field equipment repair",
+   "group": "contracts",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Low-probability or geographically inconvenient jobs, priced without knowing whether the part will be in the van.",
+   "menu": "Call × technician × parts kit × price",
+   "data_sources": "First-time-fix rates, parts consumption, travel and diagnostic times",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-equipment-repair-jobs"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLow-probability or geographically inconvenient jobs, priced without knowing whether the part will be in the van.\n\n## The menu P34 chooses from\nCall × technician × parts kit × price\n\n## Data sources\nFirst-time-fix rates, parts consumption, travel and diagnostic times\n\n## Where it sits\n**Contract work, bids and recovery** — Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "kit": null
+  },
+  {
+   "id": "fraud-insurance",
+   "name": "Fraud insurance",
+   "group": "core",
+   "segment": "insurance",
+   "categories": [
+    "insurance"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Cover / decline and pricing on transaction fraud exposure, where refusal is most of the value.",
+   "menu": "Merchant/transaction class × cover × premium",
+   "data_sources": "Chargeback and fraud-loss tape",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-fraud-insurance"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCover / decline and pricing on transaction fraud exposure, where refusal is most of the value.\n\n## The menu P34 chooses from\nMerchant/transaction class × cover × premium\n\n## Data sources\nChargeback and fraud-loss tape\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "freelance-work-arbitrage",
+   "name": "Freelance-platform work arbitrage",
+   "group": "t4",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Structured sub-tasks on freelance marketplaces have the properties of a computable market: an enumerable menu of jobs, a bid, and a realized margin per job.",
+   "menu": "Job posting × bid × delivery slot",
+   "data_sources": "Platform job feeds, historical bid/win and delivery cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-freelance-work-arbitrage"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nStructured sub-tasks on freelance marketplaces have the properties of a computable market: an enumerable menu of jobs, a bid, and a realized margin per job.\n\n## The menu P34 chooses from\nJob posting × bid × delivery slot\n\n## Data sources\nPlatform job feeds, historical bid/win and delivery cost\n\n## Where it sits\n**Tier 4 — operational and local** — Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "kit": null
+  },
+  {
+   "id": "freight-invoice-financing",
+   "name": "Freight invoice financing",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Carrier invoices skipped because verification against the load and the broker costs more than the fee on a small haul.",
+   "menu": "Carrier × invoice × advance × expected payment date",
+   "data_sources": "Load and rate confirmations, broker payment history, settlement timings",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-freight-invoice-financing"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCarrier invoices skipped because verification against the load and the broker costs more than the fee on a small haul.\n\n## The menu P34 chooses from\nCarrier × invoice × advance × expected payment date\n\n## Data sources\nLoad and rate confirmations, broker payment history, settlement timings\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "gift-cards",
+   "name": "Gift card arbitrage",
+   "group": "t3",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Thin, but genuinely computable and instantly settled.",
+   "menu": "",
+   "data_sources": "Raise / CardCash spreads and fill history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-gift-cards"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nThin, but genuinely computable and instantly settled.\n\n## Data sources\nRaise / CardCash spreads and fill history\n\n## Where it sits\n**Tier 3 — digital and intangible** — No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "kit": null
+  },
+  {
+   "id": "gpu-spot",
+   "name": "GPU spot capacity",
+   "group": "infra",
+   "segment": "compute",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Workload, hardware, duration and price combinations that never get matched. Capacity is perishable and the outcome per job is measurable, which is a clean menu.",
+   "menu": "Workload × GPU class × duration × price × SLA",
+   "data_sources": "Spot price series, job runtime and failure history, energy and interconnect cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-gpu-spot"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nWorkload, hardware, duration and price combinations that never get matched. Capacity is perishable and the outcome per job is measurable, which is a clean menu.\n\n## The menu P34 chooses from\nWorkload × GPU class × duration × price × SLA\n\n## Data sources\nSpot price series, job runtime and failure history, energy and interconnect cost\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "healthcare-plan-payments",
+   "name": "Healthcare insurance plan payments",
+   "group": "core",
+   "segment": "insurance",
+   "categories": [
+    "insurance"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Payment and plan-assignment decisions scored on realized cost rather than on rules written a year ago.",
+   "menu": "Claim/plan × payment decision",
+   "data_sources": "Claims tape, plan cost history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-healthcare-plan-payments"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nPayment and plan-assignment decisions scored on realized cost rather than on rules written a year ago.\n\n## The menu P34 chooses from\nClaim/plan × payment decision\n\n## Data sources\nClaims tape, plan cost history\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "heavy-equipment-auctions",
+   "name": "Heavy equipment auctions",
+   "group": "industrial",
+   "segment": "resale",
+   "categories": [
+    "industrial",
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Machines rejected because repair and resale economics are uncertain and inspection is expensive.",
+   "menu": "Machine × bid × repair spend × resale channel",
+   "data_sources": "Auction comparables, hours and service records, parts and transport costs",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-heavy-equipment-auctions"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nMachines rejected because repair and resale economics are uncertain and inspection is expensive.\n\n## The menu P34 chooses from\nMachine × bid × repair spend × resale channel\n\n## Data sources\nAuction comparables, hours and service records, parts and transport costs\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "home-service-jobs",
+   "name": "Home-service jobs",
+   "group": "contracts",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Plumbing, electrical and HVAC jobs declined because the scheduling is awkward rather than because the job is unprofitable.",
+   "menu": "Job × technician × time slot × quoted price",
+   "data_sources": "Job duration and callback history, travel times, per-job margin",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-home-service-jobs"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nPlumbing, electrical and HVAC jobs declined because the scheduling is awkward rather than because the job is unprofitable.\n\n## The menu P34 chooses from\nJob × technician × time slot × quoted price\n\n## Data sources\nJob duration and callback history, travel times, per-job margin\n\n## Where it sits\n**Contract work, bids and recovery** — Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "kit": null
+  },
+  {
+   "id": "idle-enterprise-gpu",
+   "name": "Idle enterprise GPU capacity",
+   "group": "infra",
+   "segment": "compute",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Small compute jobs that cannot justify a human sales conversation, against hardware already bought and idle.",
+   "menu": "Cluster window × job × price × priority",
+   "data_sources": "Utilisation telemetry, job queue history, marginal power cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-idle-enterprise-gpu"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSmall compute jobs that cannot justify a human sales conversation, against hardware already bought and idle.\n\n## The menu P34 chooses from\nCluster window × job × price × priority\n\n## Data sources\nUtilisation telemetry, job queue history, marginal power cost\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "chemical-byproducts",
+   "name": "Industrial by-products and side streams",
+   "group": "industrial",
+   "segment": "commodities",
+   "categories": [
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Secondary outputs firms currently pay to dispose of. The interesting case: a search over combinations where negative-value disposal becomes positive-value supply for someone else.",
+   "menu": "Stream × specification × counterparty × price",
+   "data_sources": "Composition and volume records, disposal cost, buyer specifications and permits",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-chemical-byproducts"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSecondary outputs firms currently pay to dispose of. The interesting case: a search over combinations where negative-value disposal becomes positive-value supply for someone else.\n\n## The menu P34 chooses from\nStream × specification × counterparty × price\n\n## Data sources\nComposition and volume records, disposal cost, buyer specifications and permits\n\n## Operating difficulty\nWaste classification, transport and permitting law decides whether a stream is a product or a regulated waste — and getting that wrong is a serious matter, not a paperwork slip.\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "industrial-surplus",
+   "name": "Industrial surplus equipment",
+   "group": "industrial",
+   "segment": "resale",
+   "categories": [
+    "industrial",
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Factory equipment no conventional reseller wants to underwrite, where the buyer set is small, findable and specific.",
+   "menu": "Asset × price × removal cost × buyer segment",
+   "data_sources": "Comparable sales, rigging and transport quotes, install-base and demand signals",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-industrial-surplus"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nFactory equipment no conventional reseller wants to underwrite, where the buyer set is small, findable and specific.\n\n## The menu P34 chooses from\nAsset × price × removal cost × buyer segment\n\n## Data sources\nComparable sales, rigging and transport quotes, install-base and demand signals\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "invoice-factoring",
+   "name": "Invoice factoring",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Invoices and firms left unfinanced because diligence per invoice costs more than the spread. The rejected set is observable where a factor logs what it turned down.",
+   "menu": "Invoice × advance rate × fee × term",
+   "data_sources": "Invoice and ageing tape, debtor payment history, dilution and dispute records",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-invoice-factoring"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nInvoices and firms left unfinanced because diligence per invoice costs more than the spread. The rejected set is observable where a factor logs what it turned down.\n\n## The menu P34 chooses from\nInvoice × advance rate × fee × term\n\n## Data sources\nInvoice and ageing tape, debtor payment history, dilution and dispute records\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "backlist-rights",
+   "name": "Kindle and audiobook backlist rights",
+   "group": "t3",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Long-tail royalties against an acquisition price — a clean discounted-cash-flow menu.",
+   "menu": "",
+   "data_sources": "Sales rank history, royalty statements",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-backlist-rights"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLong-tail royalties against an acquisition price — a clean discounted-cash-flow menu.\n\n## Data sources\nSales rank history, royalty statements\n\n## Where it sits\n**Tier 3 — digital and intangible** — No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "kit": null
+  },
+  {
+   "id": "landscaping-contracts",
+   "name": "Landscaping and grounds contracts",
+   "group": "contracts",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Small local contracts beneath the cost of a manual sales visit — a route-density problem as much as a pricing one.",
+   "menu": "Property × service plan × season × bid",
+   "data_sources": "Route density and travel time, crew hours per property, renewal rates",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-landscaping-contracts"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSmall local contracts beneath the cost of a manual sales visit — a route-density problem as much as a pricing one.\n\n## The menu P34 chooses from\nProperty × service plan × season × bid\n\n## Data sources\nRoute density and travel time, crew hours per property, renewal rates\n\n## Where it sits\n**Contract work, bids and recovery** — Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "kit": null
+  },
+  {
+   "id": "last-mile-jobs",
+   "name": "Last-mile delivery jobs",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Routes and jobs that look unattractive under simple dispatch rules but clear once sequencing and drop density are priced properly.",
+   "menu": "Job set × route × time window × pay",
+   "data_sources": "Historical route times, drop density, failed-delivery and return rates",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-last-mile-jobs"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nRoutes and jobs that look unattractive under simple dispatch rules but clear once sequencing and drop density are priced properly.\n\n## The menu P34 chooses from\nJob set × route × time window × pay\n\n## Data sources\nHistorical route times, drop density, failed-delivery and return rates\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "lead-purchasing",
+   "name": "Lead purchasing",
+   "group": "demand",
+   "segment": "advertising",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Leads buyers refuse at a given price. Distinct from generating leads (see local lead arbitrage): here the menu is priced inventory someone else produced.",
+   "menu": "Lead source × attribute set × price × volume cap",
+   "data_sources": "Contact-to-close rates by attribute, revenue per closed lead, refund and dispute records",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-lead-purchasing"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLeads buyers refuse at a given price. Distinct from generating leads (see local lead arbitrage): here the menu is priced inventory someone else produced.\n\n## The menu P34 chooses from\nLead source × attribute set × price × volume cap\n\n## Data sources\nContact-to-close rates by attribute, revenue per closed lead, refund and dispute records\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "email-segmentation",
+   "name": "Lifecycle email and messaging",
+   "group": "demand",
+   "segment": "advertising",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Customer, message and timing combinations never tested — a grid with millions of cells and a few dozen instantiated.",
+   "menu": "Segment × message × send time × frequency",
+   "data_sources": "Send, open and conversion logs, unsubscribe cost, per-cohort margin",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-email-segmentation"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCustomer, message and timing combinations never tested — a grid with millions of cells and a few dozen instantiated.\n\n## The menu P34 chooses from\nSegment × message × send time × frequency\n\n## Data sources\nSend, open and conversion logs, unsubscribe cost, per-cohort margin\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "liquidation-pallets",
+   "name": "Liquidation and B-stock pallets",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Lumpy outcomes; manifest quality is the whole game.",
+   "menu": "",
+   "data_sources": "Pallet manifests, historical recovery rates",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-liquidation-pallets"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLumpy outcomes; manifest quality is the whole game.\n\n## Data sources\nPallet manifests, historical recovery rates\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "lead-arbitrage",
+   "name": "Local lead arbitrage",
+   "group": "t4",
+   "segment": "services",
+   "categories": [
+    "advertising",
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Buy leads, resell to contractors. Menu, budget constraint, savagely biased history — an excellent fit, and nobody models it.",
+   "menu": "",
+   "data_sources": "Lead cost, contact and conversion outcomes",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-lead-arbitrage"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nBuy leads, resell to contractors. Menu, budget constraint, savagely biased history — an excellent fit, and nobody models it.\n\n## Data sources\nLead cost, contact and conversion outcomes\n\n## Where it sits\n**Tier 4 — operational and local** — Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "kit": null
+  },
+  {
+   "id": "local-work-arbitrage",
+   "name": "Local services work arbitrage",
+   "group": "t4",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Appliance repair, A/C installation and similar trades: accept, price and schedule jobs against crew capacity.",
+   "menu": "Job × price × scheduled slot",
+   "data_sources": "Job history, crew cost and utilization",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-local-work-arbitrage"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nAppliance repair, A/C installation and similar trades: accept, price and schedule jobs against crew capacity.\n\n## The menu P34 chooses from\nJob × price × scheduled slot\n\n## Data sources\nJob history, crew cost and utilization\n\n## Where it sits\n**Tier 4 — operational and local** — Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "kit": null
+  },
+  {
+   "id": "sponsored-listings",
+   "name": "Marketplace sponsored listings",
+   "group": "demand",
+   "segment": "commerce",
+   "categories": [
+    "advertising",
+    "ecommerce"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Product, keyword and position bids sellers never place, on inventory whose own margin they already know exactly.",
+   "menu": "Product × keyword × position × bid",
+   "data_sources": "Advertising reports, organic-rank series, unit economics per SKU",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-sponsored-listings"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nProduct, keyword and position bids sellers never place, on inventory whose own margin they already know exactly.\n\n## The menu P34 chooses from\nProduct × keyword × position × bid\n\n## Data sources\nAdvertising reports, organic-rank series, unit economics per SKU\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "mca-b2b",
+   "name": "MCA — merchant cash advance (B2B)",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Advance / decline and sizing against future receivables, where the historical book is severely selection-biased — the failure mode P34 is built for.",
+   "menu": "Merchant × advance amount × factor rate",
+   "data_sources": "Processing volume history, repayment and default tape",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-mca-b2b"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nAdvance / decline and sizing against future receivables, where the historical book is severely selection-biased — the failure mode P34 is built for.\n\n## The menu P34 chooses from\nMerchant × advance amount × factor rate\n\n## Data sources\nProcessing volume history, repayment and default tape\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "medical-billing-recovery",
+   "name": "Medical billing recovery",
+   "group": "contracts",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Underpaid and denied claims providers do not pursue because the expected recovery does not cover the human follow-up.",
+   "menu": "Claim × appeal path × effort × expected recovery",
+   "data_sources": "Remittance and denial-code history, payer-specific appeal outcomes, effort per claim",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-medical-billing-recovery"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nUnderpaid and denied claims providers do not pursue because the expected recovery does not cover the human follow-up.\n\n## The menu P34 chooses from\nClaim × appeal path × effort × expected recovery\n\n## Data sources\nRemittance and denial-code history, payer-specific appeal outcomes, effort per claim\n\n## Operating difficulty\nPatient data is regulated health information. Access, retention and business-associate obligations are the design constraint here, and they come before any modelling.\n\n## Where it sits\n**Contract work, bids and recovery** — Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "kit": null
+  },
+  {
+   "id": "micro-acquisitions",
+   "name": "Micro-website and newsletter acquisitions",
+   "group": "t3",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Sub-$5k tier: enough listings per month to be a menu, not a one-off deal.",
+   "menu": "",
+   "data_sources": "Flippa, Acquire.com listing and sale history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-micro-acquisitions"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSub-$5k tier: enough listings per month to be a menu, not a one-off deal.\n\n## Data sources\nFlippa, Acquire.com listing and sale history\n\n## Where it sits\n**Tier 3 — digital and intangible** — No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "kit": null
+  },
+  {
+   "id": "scale-models",
+   "name": "Model trains, die-cast and scale models",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "An ageing collector base is itself a modelable signal.",
+   "menu": "",
+   "data_sources": "Auction records, collector marketplace comps",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-scale-models"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nAn ageing collector base is itself a modelable signal.\n\n## Data sources\nAuction records, collector marketplace comps\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "moving-jobs",
+   "name": "Moving jobs",
+   "group": "contracts",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Origin, destination and date combinations movers reject, where the return leg and crew utilisation decide the answer.",
+   "menu": "Job × crew × date × route × price",
+   "data_sources": "Historical job times, damage-claim rates, backhaul and utilisation data",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-moving-jobs"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nOrigin, destination and date combinations movers reject, where the return leg and crew utilisation decide the answer.\n\n## The menu P34 chooses from\nJob × crew × date × route × price\n\n## Data sources\nHistorical job times, damage-claim rates, backhaul and utilisation data\n\n## Where it sits\n**Contract work, bids and recovery** — Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "kit": null
+  },
+  {
+   "id": "instruments-pedals",
+   "name": "Musical instruments and pedals",
+   "group": "t1",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "High spread, strong seasonality, and unusually forgiving buyers.",
+   "menu": "Model × condition × price",
+   "data_sources": "Reverb price guide, completed sales",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-instruments-pedals"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nHigh spread, strong seasonality, and unusually forgiving buyers.\n\n## The menu P34 chooses from\nModel × condition × price\n\n## Data sources\nReverb price guide, completed sales\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "ocean-freight-capacity",
+   "name": "Ocean freight capacity",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Shipment, lane, date and rate combinations that go unbooked while equivalent capacity sails empty.",
+   "menu": "Shipment × lane × sailing date × rate",
+   "data_sources": "Sailing schedules, historical spot and contract rates, rollover history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-ocean-freight-capacity"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nShipment, lane, date and rate combinations that go unbooked while equivalent capacity sails empty.\n\n## The menu P34 chooses from\nShipment × lane × sailing date × rate\n\n## Data sources\nSailing schedules, historical spot and contract rates, rollover history\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "paid-search-bidding",
+   "name": "Paid-search keyword bidding",
+   "group": "demand",
+   "segment": "advertising",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Keyword, bid, geography and time combinations campaigns never buy. The menu is enumerable and the outcome per cell is measurable, which is the whole requirement.",
+   "menu": "Keyword × match type × geo × time × bid",
+   "data_sources": "Search-term and auction reports, conversion and margin tape, incumbent bid policy",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-paid-search-bidding"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nKeyword, bid, geography and time combinations campaigns never buy. The menu is enumerable and the outcome per cell is measurable, which is the whole requirement.\n\n## The menu P34 chooses from\nKeyword × match type × geo × time × bid\n\n## Data sources\nSearch-term and auction reports, conversion and margin tape, incumbent bid policy\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "parking-capacity",
+   "name": "Parking and kerbside capacity pricing",
+   "group": "capacity",
+   "segment": "services",
+   "categories": [
+    "travel"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Space, time and price combinations conventional pricing leaves unused. Operator-side pricing rather than leasing out your own space.",
+   "menu": "Space class × time block × price",
+   "data_sources": "Occupancy telemetry, event and demand calendars, enforcement and turnover data",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-parking-capacity"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSpace, time and price combinations conventional pricing leaves unused. Operator-side pricing rather than leasing out your own space.\n\n## The menu P34 chooses from\nSpace class × time block × price\n\n## Data sources\nOccupancy telemetry, event and demand calendars, enforcement and turnover data\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "partial-payments",
+   "name": "Partial payment acceptance (bank)",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Which partial settlements to accept on delinquent balances, and at what discount — a recovery-maximisation menu, not a collections script.",
+   "menu": "Account × settlement offer × discount",
+   "data_sources": "Delinquency ageing, historical recovery outcomes",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-partial-payments"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nWhich partial settlements to accept on delinquent balances, and at what discount — a recovery-maximisation menu, not a collections script.\n\n## The menu P34 chooses from\nAccount × settlement offer × discount\n\n## Data sources\nDelinquency ageing, historical recovery outcomes\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "ltl-consolidation",
+   "name": "Partial-truckload consolidation",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Small shipment combinations nobody assembles because the search over compatible pairs is combinatorial and manual.",
+   "menu": "Shipment set × route × sequence × price",
+   "data_sources": "Shipment dimensions and windows, lane rates, terminal and handling costs",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-ltl-consolidation"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSmall shipment combinations nobody assembles because the search over compatible pairs is combinatorial and manual.\n\n## The menu P34 chooses from\nShipment set × route × sequence × price\n\n## Data sources\nShipment dimensions and windows, lane rates, terminal and handling costs\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "peer-storage-parking",
+   "name": "Peer storage and parking leasing",
+   "group": "t4",
+   "segment": "services",
+   "categories": [
+    "logistics",
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Pricing and acceptance decisions per slot per period.",
+   "menu": "",
+   "data_sources": "Occupancy and rate history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-peer-storage-parking"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nPricing and acceptance decisions per slot per period.\n\n## Data sources\nOccupancy and rate history\n\n## Where it sits\n**Tier 4 — operational and local** — Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "kit": null
+  },
+  {
+   "id": "power-tools",
+   "name": "Power tools",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Enormous spread on local marketplaces, near-instant liquidity.",
+   "menu": "",
+   "data_sources": "Marketplace sold listings",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-power-tools"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nEnormous spread on local marketplaces, near-instant liquidity.\n\n## Data sources\nMarketplace sold listings\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "pod-portfolios",
+   "name": "Print-on-demand design portfolios",
+   "group": "t3",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Hundreds of tiny bets with marketplace search volume as the demand signal.",
+   "menu": "",
+   "data_sources": "Marketplace search volume, sales history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-pod-portfolios"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nHundreds of tiny bets with marketplace search volume as the demand signal.\n\n## Data sources\nMarketplace search volume, sales history\n\n## Where it sits\n**Tier 3 — digital and intangible** — No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "kit": null
+  },
+  {
+   "id": "procurement",
+   "name": "Procurement",
+   "group": "core",
+   "segment": "procurement",
+   "categories": [
+    "services",
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Supplier, quantity and timing selection against demand forecast and working-capital constraints — the buy side of the wholesale problem, inside an enterprise.",
+   "menu": "Line item × supplier × quantity × delivery window",
+   "data_sources": "Quotation history, consumption records, supplier performance",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-procurement"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSupplier, quantity and timing selection against demand forecast and working-capital constraints — the buy side of the wholesale problem, inside an enterprise.\n\n## The menu P34 chooses from\nLine item × supplier × quantity × delivery window\n\n## Data sources\nQuotation history, consumption records, supplier performance\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "prop-trading-risk",
+   "name": "Prop trading risk management",
+   "group": "core",
+   "segment": "financial",
+   "categories": [
+    "capital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Allocation and limit decisions across traders and strategies. Financial perimeter: excluded from profit-share pricing and gated under the API Terms.",
+   "menu": "Trader/strategy × capital allocation × limit",
+   "data_sources": "Realized P&L tape, drawdown and exposure history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-prop-trading-risk"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nAllocation and limit decisions across traders and strategies. Financial perimeter: excluded from profit-share pricing and gated under the API Terms.\n\n## The menu P34 chooses from\nTrader/strategy × capital allocation × limit\n\n## Data sources\nRealized P&L tape, drawdown and exposure history\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "po-financing",
+   "name": "Purchase-order financing",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "POs declined because underwriting the buyer, the supplier and the shipment at once is expensive relative to ticket size.",
+   "menu": "PO × funded share × fee × expected settlement",
+   "data_sources": "Buyer credit history, supplier delivery record, shipment and settlement timings",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-po-financing"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nPOs declined because underwriting the buyer, the supplier and the shipment at once is expensive relative to ticket size.\n\n## The menu P34 chooses from\nPO × funded share × fee × expected settlement\n\n## Data sources\nBuyer credit history, supplier delivery record, shipment and settlement timings\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "rare-books",
+   "name": "Rare and out-of-print books",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Very long tail and very cheap entry — a good place to learn refusal.",
+   "menu": "",
+   "data_sources": "AbeBooks, Amazon sold history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-rare-books"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nVery long tail and very cheap entry — a good place to learn refusal.\n\n## Data sources\nAbeBooks, Amazon sold history\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "rare-plants",
+   "name": "Rare plants and seeds",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "The aroid boom showed how quickly telemetry-driven pricing forms in a new collectibles market.",
+   "menu": "",
+   "data_sources": "Marketplace sold history, auction results",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-rare-plants"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nThe aroid boom showed how quickly telemetry-driven pricing forms in a new collectibles market.\n\n## Data sources\nMarketplace sold history, auction results\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "refurb-electronics",
+   "name": "Refurbished electronics",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Devices declined at particular acquisition and repair-cost combinations — a joint estimate of parts, labour, failure rate and resale.",
+   "menu": "Device × acquisition price × repair spend × exit channel",
+   "data_sources": "Parts and labour costs, repair success rates, per-condition sold comparables",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-refurb-electronics"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nDevices declined at particular acquisition and repair-cost combinations — a joint estimate of parts, labour, failure rate and resale.\n\n## The menu P34 chooses from\nDevice × acquisition price × repair spend × exit channel\n\n## Data sources\nParts and labour costs, repair success rates, per-condition sold comparables\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "retail-clearance",
+   "name": "Retail clearance inventory",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Store-level clearance other resellers ignore because it is scattered across locations and priced per store rather than per catalogue.",
+   "menu": "Store × SKU × price × quantity × exit channel",
+   "data_sources": "Store-level clearance feeds, comparable sold prices, fee and shipping tables",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-retail-clearance"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nStore-level clearance other resellers ignore because it is scattered across locations and priced per store rather than per catalogue.\n\n## The menu P34 chooses from\nStore × SKU × price × quantity × exit channel\n\n## Data sources\nStore-level clearance feeds, comparable sold prices, fee and shipping tables\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "retargeting-cohorts",
+   "name": "Retargeting cohorts",
+   "group": "demand",
+   "segment": "advertising",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Users not retargeted because simple recency-and-frequency rules rank them poorly, though their expected economics may clear.",
+   "menu": "Cohort × window × frequency cap × bid",
+   "data_sources": "Session and cart telemetry, conversion lags, contribution margin per cohort",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-retargeting-cohorts"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nUsers not retargeted because simple recency-and-frequency rules rank them poorly, though their expected economics may clear.\n\n## The menu P34 chooses from\nCohort × window × frequency cap × bid\n\n## Data sources\nSession and cart telemetry, conversion lags, contribution margin per cohort\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "lego",
+   "name": "Retired LEGO sets",
+   "group": "t1",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "The appreciation curve after set retirement is remarkably modelable.",
+   "menu": "Set × sealed/used × quantity",
+   "data_sources": "BrickLink price guide and sales",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-lego"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nThe appreciation curve after set retirement is remarkably modelable.\n\n## The menu P34 chooses from\nSet × sealed/used × quantity\n\n## Data sources\nBrickLink price guide and sales\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "retro-games",
+   "name": "Retro games and consoles",
+   "group": "t1",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Clean per-SKU time series with condition tiers already standardised by the market.",
+   "menu": "Title × condition tier × quantity",
+   "data_sources": "PriceCharting time series",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-retro-games"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nClean per-SKU time series with condition tiers already standardised by the market.\n\n## The menu P34 chooses from\nTitle × condition tier × quantity\n\n## Data sources\nPriceCharting time series\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "returned-goods",
+   "name": "Returned-goods resale",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Return lots rejected because condition and recoverable value are hard to estimate from a manifest. The estimation error is the market.",
+   "menu": "Lot × bid × grading assumption × exit channel",
+   "data_sources": "Manifests, historical grade-out rates, per-condition sold comparables",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-returned-goods"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nReturn lots rejected because condition and recoverable value are hard to estimate from a manifest. The estimation error is the market.\n\n## The menu P34 chooses from\nLot × bid × grading assumption × exit channel\n\n## Data sources\nManifests, historical grade-out rates, per-condition sold comparables\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "rooftop-solar-surplus",
+   "name": "Rooftop solar surplus",
+   "group": "infra",
+   "segment": "energy",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Local generation and time combinations poorly monetised under flat export tariffs.",
+   "menu": "Site × export block × price × storage decision",
+   "data_sources": "Generation and consumption telemetry, tariff schedules, weather forecasts",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-rooftop-solar-surplus"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLocal generation and time combinations poorly monetised under flat export tariffs.\n\n## The menu P34 chooses from\nSite × export block × price × storage decision\n\n## Data sources\nGeneration and consumption telemetry, tariff schedules, weather forecasts\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "salvage-vehicles",
+   "name": "Salvage vehicles",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Larger tickets with excellent public telemetry and repair-cost history.",
+   "menu": "",
+   "data_sources": "Copart / IAAI auction results",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-salvage-vehicles"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLarger tickets with excellent public telemetry and repair-cost history.\n\n## Data sources\nCopart / IAAI auction results\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "scrap-ewaste",
+   "name": "Scrap metal and e-waste recovery",
+   "group": "t2",
+   "segment": "commerce",
+   "categories": [
+    "industrial",
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Composition modelling from photographs against commodity prices.",
+   "menu": "",
+   "data_sources": "Commodity price feeds, recovery yields",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-scrap-ewaste"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nComposition modelling from photographs against commodity prices.\n\n## Data sources\nCommodity price feeds, recovery yields\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "sealed-tcg",
+   "name": "Sealed TCG product",
+   "group": "t1",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Sealed appreciation follows print-run and rotation mechanics rather than taste — mechanical, therefore learnable.",
+   "menu": "Product × sealed lot size",
+   "data_sources": "Print-run and rotation schedules, sold comps",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-sealed-tcg"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSealed appreciation follows print-run and rotation mechanics rather than taste — mechanical, therefore learnable.\n\n## The menu P34 chooses from\nProduct × sealed lot size\n\n## Data sources\nPrint-run and rotation schedules, sold comps\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "food-closeouts",
+   "name": "Short-dated food closeouts",
+   "group": "industrial",
+   "segment": "commodities",
+   "categories": [
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Inventory rejected because remaining shelf life against sell-through rate is a calculation nobody does per lot.",
+   "menu": "Lot × remaining shelf life × price × channel",
+   "data_sources": "Sell-through rates by channel, date-code data, storage and disposal costs",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-food-closeouts"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nInventory rejected because remaining shelf life against sell-through rate is a calculation nobody does per lot.\n\n## The menu P34 chooses from\nLot × remaining shelf life × price × channel\n\n## Data sources\nSell-through rates by channel, date-code data, storage and disposal costs\n\n## Operating difficulty\nDate-code, labelling and cold-chain rules govern what may be resold and where. Treat them as constraints, not as friction.\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "livestock-equipment",
+   "name": "Small livestock and equipment auctions",
+   "group": "t2",
+   "segment": "commerce",
+   "categories": [
+    "resale",
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Deeply under-served by software, with regular, enumerable sale events.",
+   "menu": "",
+   "data_sources": "Sale-barn and auction records",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-livestock-equipment"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nDeeply under-served by software, with regular, enumerable sale events.\n\n## Data sources\nSale-barn and auction records\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "estate-auctions",
+   "name": "Small regional estate auctions",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Badly catalogued — which is exactly where the mispricing lives.",
+   "menu": "",
+   "data_sources": "Auction catalogues, hammer prices",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-estate-auctions"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nBadly catalogued — which is exactly where the mispricing lives.\n\n## Data sources\nAuction catalogues, hammer prices\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "small-batch-manufacturing",
+   "name": "Small-batch and custom orders",
+   "group": "industrial",
+   "segment": "commodities",
+   "categories": [
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Custom jobs factories reject because quotation and setup overhead dominates the ticket — a human transaction cost, not a negative margin.",
+   "menu": "Enquiry × batch size × setup × quoted price",
+   "data_sources": "Historical quotes and win rates, setup and run times, scrap and rework rates",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-small-batch-manufacturing"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCustom jobs factories reject because quotation and setup overhead dominates the ticket — a human transaction cost, not a negative margin.\n\n## The menu P34 chooses from\nEnquiry × batch size × setup × quoted price\n\n## Data sources\nHistorical quotes and win rates, setup and run times, scrap and rework rates\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "small-space-advertising",
+   "name": "Small-space advertising",
+   "group": "t4",
+   "segment": "services",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Windows, boards and community screens: enumerable inventory, measurable response.",
+   "menu": "",
+   "data_sources": "Placement inventory, response rates",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-small-space-advertising"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nWindows, boards and community screens: enumerable inventory, measurable response.\n\n## Data sources\nPlacement inventory, response rates\n\n## Where it sits\n**Tier 4 — operational and local** — Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "kit": null
+  },
+  {
+   "id": "equipment-financing",
+   "name": "Small-ticket equipment financing",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Transactions beneath a lender's attention threshold, where the asset is recoverable but the file is too small to justify manual review.",
+   "menu": "Applicant × asset × advance × term",
+   "data_sources": "Asset resale comparables, obligor history, recovery and repossession outcomes",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-equipment-financing"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nTransactions beneath a lender's attention threshold, where the asset is recoverable but the file is too small to justify manual review.\n\n## The menu P34 chooses from\nApplicant × asset × advance × term\n\n## Data sources\nAsset resale comparables, obligor history, recovery and repossession outcomes\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "smb-working-capital",
+   "name": "SMB working-capital lending",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Businesses conventional underwriting declines because the file is thin or the shape is unfamiliar, not because the economics fail. Regulated commerce: gated behind market-specific compliance review.",
+   "menu": "Business × principal × term × price",
+   "data_sources": "Bank-transaction and accounting feeds, repayment tape, incumbent decline reasons",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-smb-working-capital"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nBusinesses conventional underwriting declines because the file is thin or the shape is unfamiliar, not because the economics fail. Regulated commerce: gated behind market-specific compliance review.\n\n## The menu P34 chooses from\nBusiness × principal × term × price\n\n## Data sources\nBank-transaction and accounting feeds, repayment tape, incumbent decline reasons\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "sneakers",
+   "name": "Sneakers",
+   "group": "t1",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Margins are thin now, but the telemetry is institutional-grade.",
+   "menu": "Style × size × quantity",
+   "data_sources": "StockX / GOAT bid-ask and sales history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-sneakers"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nMargins are thin now, but the telemetry is institutional-grade.\n\n## The menu P34 chooses from\nStyle × size × quantity\n\n## Data sources\nStockX / GOAT bid-ask and sales history\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "social-audience-cohorts",
+   "name": "Social audience cohorts",
+   "group": "demand",
+   "segment": "advertising",
+   "categories": [
+    "advertising"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Audience combinations excluded from existing campaigns — usually by habit or by a rule written once, not by measured economics.",
+   "menu": "Audience × creative × placement × budget",
+   "data_sources": "Delivery and conversion reports, cohort margin, historical exclusions",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-social-audience-cohorts"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nAudience combinations excluded from existing campaigns — usually by habit or by a rule written once, not by measured economics.\n\n## The menu P34 chooses from\nAudience × creative × placement × budget\n\n## Data sources\nDelivery and conversion reports, cohort margin, historical exclusions\n\n## Where it sits\n**Demand and customer acquisition** — The menu is a cell in a grid — audience × creative × offer × time × placement × bid — and a human instantiates a minute fraction of it. Everything never tested is the reject set, and the outcome is measurable per cell.",
+   "kit": null
+  },
+  {
+   "id": "spare-capacity-manufacturing",
+   "name": "Spare manufacturing capacity",
+   "group": "industrial",
+   "segment": "commodities",
+   "categories": [
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Production slots factories do not monetise, where the marginal cost of a slot is known and the search for a fitting job is not.",
+   "menu": "Machine group × slot × job type × price",
+   "data_sources": "Utilisation and changeover history, marginal cost per slot, quote win/loss records",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-spare-capacity-manufacturing"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nProduction slots factories do not monetise, where the marginal cost of a slot is known and the search for a fitting job is not.\n\n## The menu P34 chooses from\nMachine group × slot × job type × price\n\n## Data sources\nUtilisation and changeover history, marginal cost per slot, quote win/loss records\n\n## Where it sits\n**Industrial supply, surplus and production capacity** — B2B goods and slots where matching is the hard part: surplus, by-products, off-spec lots and idle production time that conventional channels skip because valuation and counterparty search cost more than the ticket.",
+   "kit": null
+  },
+  {
+   "id": "spare-parts-stocking",
+   "name": "Spare-parts stocking",
+   "group": "t2",
+   "segment": "procurement",
+   "categories": [
+    "services",
+    "industrial"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Low-volume parts nobody stocks because expected demand is hard to estimate — a portfolio decision across thousands of slow-moving SKUs.",
+   "menu": "Part × stocking quantity × reorder point",
+   "data_sources": "Historical consumption, lead times, obsolescence and equipment-install base",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-spare-parts-stocking"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLow-volume parts nobody stocks because expected demand is hard to estimate — a portfolio decision across thousands of slow-moving SKUs.\n\n## The menu P34 chooses from\nPart × stocking quantity × reorder point\n\n## Data sources\nHistorical consumption, lead times, obsolescence and equipment-install base\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "specialty-commercial-insurance",
+   "name": "Specialty commercial insurance",
+   "group": "core",
+   "segment": "insurance",
+   "categories": [
+    "insurance"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [
+    "HARD TO OPERATE"
+   ],
+   "short": "Small unusual risks declined or priced defensively because they do not fit a rating table. Regulated: rate filing and licensing sit outside the model.",
+   "menu": "Risk × coverage × limit × premium",
+   "data_sources": "Submission and decline records, loss runs, exposure characteristics",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-specialty-commercial-insurance"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSmall unusual risks declined or priced defensively because they do not fit a rating table. Regulated: rate filing and licensing sit outside the model.\n\n## The menu P34 chooses from\nRisk × coverage × limit × premium\n\n## Data sources\nSubmission and decline records, loss runs, exposure characteristics\n\n## Operating difficulty\nInsurance is licensed, filed and supervised per jurisdiction. A pricing model is not a rate filing, and binding authority is not something P34 confers.\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "stock-assets",
+   "name": "Stock asset portfolios — photo, audio, 3D",
+   "group": "t3",
+   "segment": "digital",
+   "categories": [
+    "digital"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Download history is public on most platforms, which makes revenue projectable.",
+   "menu": "",
+   "data_sources": "Platform download and revenue history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-stock-assets"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nDownload history is public on most platforms, which makes revenue projectable.\n\n## Data sources\nPlatform download and revenue history\n\n## Where it sits\n**Tier 3 — digital and intangible** — No shipping, no storage. The telemetry is install counts, download history, traffic and expiry schedules. Fraud checking is the operator's main defence.",
+   "kit": null
+  },
+  {
+   "id": "storage-auctions",
+   "name": "Storage unit auctions",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "High variance and thin telemetry, but fully enumerable and genuinely menu-shaped.",
+   "menu": "",
+   "data_sources": "Auction listings, realized resale outcomes",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-storage-auctions"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nHigh variance and thin telemetry, but fully enumerable and genuinely menu-shaped.\n\n## Data sources\nAuction listings, realized resale outcomes\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "rfp-bidding",
+   "name": "Tender and RFP bidding",
+   "group": "contracts",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Opportunities firms never analyse because reading the tender costs more than the option is worth. The reject set here is created almost entirely by evaluation cost.",
+   "menu": "Tender × bid/no-bid × price × scope",
+   "data_sources": "Published tenders and awards, historical win rates by category, delivery cost records",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-rfp-bidding"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nOpportunities firms never analyse because reading the tender costs more than the option is worth. The reject set here is created almost entirely by evaluation cost.\n\n## The menu P34 chooses from\nTender × bid/no-bid × price × scope\n\n## Data sources\nPublished tenders and awards, historical win rates by category, delivery cost records\n\n## Where it sits\n**Contract work, bids and recovery** — Jobs declined for human transaction cost rather than negative value — reading the tender, estimating, scheduling, chasing. The reject frontier here moves when the cost of evaluating a job falls.",
+   "kit": null
+  },
+  {
+   "id": "textbooks",
+   "name": "Textbooks",
+   "group": "t1",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Brutal, predictable seasonality. Abstention discipline matters more here than anywhere else in Tier 1.",
+   "menu": "ISBN × edition × quantity",
+   "data_sources": "Sold comps, semester calendars, edition-change notices",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-textbooks"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nBrutal, predictable seasonality. Abstention discipline matters more here than anywhere else in Tier 1.\n\n## The menu P34 chooses from\nISBN × edition × quantity\n\n## Data sources\nSold comps, semester calendars, edition-change notices\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "trade-credit",
+   "name": "Trade credit and payment terms",
+   "group": "core",
+   "segment": "credit",
+   "categories": [
+    "credit"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Customer, limit and payment-term combinations suppliers refuse — a decision usually made by policy table rather than by expected economics.",
+   "menu": "Customer × credit limit × payment term",
+   "data_sources": "Order and payment history, ageing, write-off tape",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-trade-credit"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCustomer, limit and payment-term combinations suppliers refuse — a decision usually made by policy table rather than by expected economics.\n\n## The menu P34 chooses from\nCustomer × credit limit × payment term\n\n## Data sources\nOrder and payment history, ageing, write-off tape\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.",
+   "kit": null
+  },
+  {
+   "id": "trading-cards",
+   "name": "Trading cards — sport and TCG",
+   "group": "t1",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Grading arbitrage sits on top as a second, separate edge.",
+   "menu": "Card × grade × quantity",
+   "data_sources": "TCGplayer, eBay sold, PSA population reports",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-trading-cards"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nGrading arbitrage sits on top as a second, separate edge.\n\n## The menu P34 chooses from\nCard × grade × quantity\n\n## Data sources\nTCGplayer, eBay sold, PSA population reports\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "truckload-boards",
+   "name": "Truckload boards",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Loads carriers decline. The classic operator-dependent reject: a load that is wrong for one truck is right for the truck that needs that lane today.",
+   "menu": "Load × lane × pickup window × rate",
+   "data_sources": "Board postings and rate history, deadhead distance, hours-of-service and fuel cost",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-truckload-boards"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLoads carriers decline. The classic operator-dependent reject: a load that is wrong for one truck is right for the truck that needs that lane today.\n\n## The menu P34 chooses from\nLoad × lane × pickup window × rate\n\n## Data sources\nBoard postings and rate history, deadhead distance, hours-of-service and fuel cost\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "vending-atm-routes",
+   "name": "Vending and ATM route placement",
+   "group": "t4",
+   "segment": "services",
+   "categories": [
+    "services"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Location selection is a textbook menu problem, and foot-traffic data is purchasable.",
+   "menu": "",
+   "data_sources": "Foot-traffic data, per-site takings history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-vending-atm-routes"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nLocation selection is a textbook menu problem, and foot-traffic data is purchasable.\n\n## Data sources\nFoot-traffic data, per-site takings history\n\n## Where it sits\n**Tier 4 — operational and local** — Recurring rather than one-shot: placement, utilization and routing decisions where the menu is rebuilt every period. Under-served by software, which is the opportunity.",
+   "kit": null
+  },
+  {
+   "id": "vinyl",
+   "name": "Vinyl records",
+   "group": "t1",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Arguably the finest public comparable-sales dataset in any collectibles market.",
+   "menu": "Pressing × condition × price",
+   "data_sources": "Discogs sales history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-vinyl"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nArguably the finest public comparable-sales dataset in any collectibles market.\n\n## The menu P34 chooses from\nPressing × condition × price\n\n## Data sources\nDiscogs sales history\n\n## Where it sits\n**Tier 1 — cleanest telemetry, minimal handling** — The purest computable structure available to an individual operator: public comparable-sales data, enumerable listings, small units, fast settlement. The best place to start if you are claiming your first market.",
+   "kit": null
+  },
+  {
+   "id": "walmart-wholesale",
+   "name": "Walmart and marketplace wholesale",
+   "group": "t2",
+   "segment": "resale",
+   "categories": [
+    "resale"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Supplier lots existing resellers pass on. Same menu shape as the Amazon deployment against a different fee, velocity and returns regime.",
+   "menu": "SKU × quantity × supplier offer × marketplace",
+   "data_sources": "Supplier price lists, marketplace fee schedules, rank and velocity history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-walmart-wholesale"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSupplier lots existing resellers pass on. Same menu shape as the Amazon deployment against a different fee, velocity and returns regime.\n\n## The menu P34 chooses from\nSKU × quantity × supplier offer × marketplace\n\n## Data sources\nSupplier price lists, marketplace fee schedules, rank and velocity history\n\n## Where it sits\n**Tier 2 — strong fit, needs handling or local presence** — Same menu structure, but the operator touches physical goods, estimates repair cost, or has to be somewhere. Spreads are wider because of it.",
+   "kit": null
+  },
+  {
+   "id": "warehouse-overflow",
+   "name": "Warehouse overflow space",
+   "group": "capacity",
+   "segment": "logistics",
+   "categories": [
+    "logistics"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Short-term storage requests warehouses reject because the request does not fit the shape of a standard contract.",
+   "menu": "Site × pallet count × duration × rate",
+   "data_sources": "Occupancy and turnover history, handling cost per pallet, seasonal demand series",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-warehouse-overflow"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nShort-term storage requests warehouses reject because the request does not fit the shape of a standard contract.\n\n## The menu P34 chooses from\nSite × pallet count × duration × rate\n\n## Data sources\nOccupancy and turnover history, handling cost per pallet, seasonal demand series\n\n## Where it sits\n**Freight, mobility and physical capacity** — Rolling menus of loads, lanes, slots and spaces. What one operator must decline — wrong direction, wrong date, too small — is exactly what fits another, so the reject set is operator-dependent rather than uniformly bad.",
+   "kit": null
+  },
+  {
+   "id": "telecom-bandwidth",
+   "name": "Wholesale bandwidth and transit",
+   "group": "infra",
+   "segment": "telecom",
+   "categories": [
+    "infrastructure"
+   ],
+   "state": "research",
+   "level": 1,
+   "visibility": "public",
+   "claimable": true,
+   "badges": [],
+   "short": "Capacity, route and duration deals carriers do not assemble because the search across routes and terms is manual.",
+   "menu": "Route × capacity × term × price",
+   "data_sources": "Route inventory and utilisation, historical transit pricing, latency and SLA records",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-telecom-bandwidth"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCapacity, route and duration deals carriers do not assemble because the search across routes and terms is manual.\n\n## The menu P34 chooses from\nRoute × capacity × term × price\n\n## Data sources\nRoute inventory and utilisation, historical transit pricing, latency and SLA records\n\n## Where it sits\n**Compute, energy and connectivity** — Perishable capacity priced by time. A GPU-hour, a curtailment window or a bandwidth block that goes unsold is gone, which makes the decline decision continuous and the outcome cleanly attributable.",
+   "kit": null
+  },
+  {
+   "id": "aged-accounts",
+   "name": "Aged social accounts",
+   "group": "flagged",
+   "segment": "digital",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Terms-of-service violation with account-death risk on both sides of the trade.",
+   "menu": "",
+   "data_sources": "",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-aged-accounts"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nTerms-of-service violation with account-death risk on both sides of the trade.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "altcoin-fund",
+   "name": "Alt-coin hedge fund",
+   "group": "core",
+   "segment": "financial",
+   "categories": [
+    "capital"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Structurally a menu problem, but a financial-market perimeter. Excluded from membership and from profit-share pricing.",
+   "menu": "Asset × position size × horizon",
+   "data_sources": "Venue price history, liquidity and flow telemetry",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-altcoin-fund"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nStructurally a menu problem, but a financial-market perimeter. Excluded from membership and from profit-share pricing.\n\n## The menu P34 chooses from\nAsset × position size × horizon\n\n## Data sources\nVenue price history, liquidity and flow telemetry\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "fund-dislocations",
+   "name": "Closed-end fund and ETF dislocations",
+   "group": "flagged",
+   "segment": "financial",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Small temporary pricing discrepancies participants leave. Securities perimeter; listed as structure, not as an offer.",
+   "menu": "Fund × size × entry/exit window",
+   "data_sources": "NAV and market price series, creation/redemption data, spread history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-fund-dislocations"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSmall temporary pricing discrepancies participants leave. Securities perimeter; listed as structure, not as an offer.\n\n## The menu P34 chooses from\nFund × size × entry/exit window\n\n## Data sources\nNAV and market price series, creation/redemption data, spread history\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "cross-venue-arbitrage",
+   "name": "Cross-venue short-lived arbitrage",
+   "group": "flagged",
+   "segment": "financial",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Executable states that disappear before slower participants act. Quoted price alone is not the opportunity — size, liquidity, exit and impact usually dominate it. Financial perimeter.",
+   "menu": "Venue pair × size × latency budget",
+   "data_sources": "Order-book snapshots, fee and settlement terms, realised slippage",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-cross-venue-arbitrage"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nExecutable states that disappear before slower participants act. Quoted price alone is not the opportunity — size, liquidity, exit and impact usually dominate it. Financial perimeter.\n\n## The menu P34 chooses from\nVenue pair × size × latency budget\n\n## Data sources\nOrder-book snapshots, fee and settlement terms, realised slippage\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "event-tickets",
+   "name": "Event tickets",
+   "group": "flagged",
+   "segment": "resale",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Resale is restricted or criminal depending on state and venue. Declined by policy.",
+   "menu": "",
+   "data_sources": "",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-event-tickets"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nResale is restricted or criminal depending on state and venue. Declined by policy.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "exotic-asset-fund",
+   "name": "Exotic asset hedge fund",
+   "group": "core",
+   "segment": "financial",
+   "categories": [
+    "capital"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Illiquid and non-standard asset selection. Same perimeter and same exclusion as the above.",
+   "menu": "Asset × allocation",
+   "data_sources": "Sparse comparable sales, holding-cost and carry data",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-exotic-asset-fund"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nIlliquid and non-standard asset selection. Same perimeter and same exclusion as the above.\n\n## The menu P34 chooses from\nAsset × allocation\n\n## Data sources\nSparse comparable sales, holding-cost and carry data\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "judgments-receivables",
+   "name": "Judgment and receivables purchasing",
+   "group": "flagged",
+   "segment": "credit",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Collections law applies to the operator, not only to the seller.",
+   "menu": "",
+   "data_sources": "",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-judgments-receivables"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nCollections law applies to the operator, not only to the seller.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "legal-collections",
+   "name": "Legal collections",
+   "group": "flagged",
+   "segment": "financial",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Claims too small for conventional collection economics. Debt collection is a licensed, heavily supervised activity and HyperC declines it under the API Terms; listed so the structure is not rediscovered the expensive way.",
+   "menu": "Claim × action × cost × expected recovery",
+   "data_sources": "Claim and judgment records, recovery outcomes",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-legal-collections"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nClaims too small for conventional collection economics. Debt collection is a licensed, heavily supervised activity and HyperC declines it under the API Terms; listed so the structure is not rediscovered the expensive way.\n\n## The menu P34 chooses from\nClaim × action × cost × expected recovery\n\n## Data sources\nClaim and judgment records, recovery outcomes\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "prediction-markets",
+   "name": "Prediction markets",
+   "group": "core",
+   "segment": "financial",
+   "categories": [
+    "capital"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Listed because it is repeatedly proposed, and repeatedly declined: prediction markets are a regulated-market use, excluded under the API Terms of Use and from profit-share pricing. Do not infer support from anything else on this page.",
+   "menu": "Contract × stake",
+   "data_sources": "Public order books and settlement history",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-prediction-markets"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nListed because it is repeatedly proposed, and repeatedly declined: prediction markets are a regulated-market use, excluded under the API Terms of Use and from profit-share pricing. Do not infer support from anything else on this page.\n\n## The menu P34 chooses from\nContract × stake\n\n## Data sources\nPublic order books and settlement history\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "reservation-arbitrage",
+   "name": "Reservation arbitrage",
+   "group": "flagged",
+   "segment": "services",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Outright banned in several cities. Declined by policy.",
+   "menu": "",
+   "data_sources": "",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-reservation-arbitrage"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nOutright banned in several cities. Declined by policy.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "tax-liens",
+   "name": "Tax lien certificates",
+   "group": "flagged",
+   "segment": "credit",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Perfect menu structure — and state-regulated, with long resolution horizons. Counsel first.",
+   "menu": "",
+   "data_sources": "",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-tax-liens"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nPerfect menu structure — and state-regulated, with long resolution horizons. Counsel first.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "thin-equities",
+   "name": "Thin public equities",
+   "group": "flagged",
+   "segment": "financial",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "Small positions institutional investors cannot economically analyse. Securities: a separate regulatory perimeter, excluded from profit-share pricing and gated under the API Terms.",
+   "menu": "Security × position size × entry/exit",
+   "data_sources": "Price and volume series, filings, liquidity measures",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-thin-equities"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nSmall positions institutional investors cannot economically analyse. Securities: a separate regulatory perimeter, excluded from profit-share pricing and gated under the API Terms.\n\n## The menu P34 chooses from\nSecurity × position size × entry/exit\n\n## Data sources\nPrice and volume series, filings, liquidity measures\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  },
+  {
+   "id": "trademark-speculation",
+   "name": "Trademark and brand-name speculation",
+   "group": "flagged",
+   "segment": "digital",
+   "categories": [
+    "restricted"
+   ],
+   "state": "excluded",
+   "level": 1,
+   "visibility": "public",
+   "claimable": false,
+   "badges": [],
+   "short": "UDRP proceedings will eat the portfolio. Distinct from ordinary expiring-domain drops.",
+   "menu": "",
+   "data_sources": "",
+   "links": [
+    {
+     "title": "On hyperc.com",
+     "url": "https://hyperc.com/markets.html#m-trademark-speculation"
+    }
+   ],
+   "owner": "hyperc",
+   "source": "hyperc.com markets.json",
+   "updated": "2026-08-27",
+   "long": "## The market\nUDRP proceedings will eat the portfolio. Distinct from ordinary expiring-domain drops.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "kit": null
+  }
+ ]
+}

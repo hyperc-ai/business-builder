@@ -1,0 +1,3 @@
+# bash reads bin/hcb, and a carriage return in it ends every command of the robots
+bin/hcb text eol=lf
+*.exe binary

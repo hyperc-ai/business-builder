@@ -1,0 +1,14 @@
+
+.bb-card .bb-line, .bb-status { overflow-wrap: anywhere; }
+.bb-card .bb-pick { display: grid; grid-template-columns: minmax(0, 520px) auto; gap: .2rem .8rem; align-items: start; }
+.bb-card .bb-field { min-width: 0; }
+.bb-card .bb-select { width: 100%; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.bb-card .bb-save { padding-top: 1.45rem; }
+.bb-card .bb-note { margin: .5rem 0 0; }
+.bb-status { margin: 0 0 .5rem; }
+.bb-status[hidden] { display: none; }
+
+@media (max-width: 760px) {
+  .bb-card .bb-pick { grid-template-columns: minmax(0, 1fr); }
+  .bb-card .bb-save { padding-top: 0; }
+}

@@ -1,0 +1,224 @@
+# Builds the installers of a release from this repository, on GitHub's own machines, and puts them into a draft.
+# HyperC looks at the draft and publishes it, first as a preview. The installers are not signed yet.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      build:
+        description: The run that built this tag's installers without a proof. Only the first release needs this
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  PYTHON_VERSION: '3.14'
+  NODE_VERSION: '22'
+
+jobs:
+  version:
+    name: The tag is the version
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          app="$(python3 -c 'import re; print(re.search(r"^VERSION = \"(.+)\"", open("community/hcb_community/__init__.py").read(), re.M)[1])')"
+          desktop="$(python3 -c 'import json; print(json.load(open("community/desktop/package.json"))["version"])')"
+          test "$GITHUB_REF_NAME" = "v$app"
+          test "$GITHUB_REF_NAME" = "v$desktop"
+
+  checks:
+    name: Checks
+    needs: version
+    uses: ./.github/workflows/checks.yml
+
+  package:
+    name: Installer (${{ matrix.platform }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, os: ubuntu-24.04, dist: linux, unpacked: linux-unpacked }
+          - { platform: win-x64, os: windows-2025, dist: win, unpacked: win-unpacked }
+          # GitHub has no macOS 14 runner any more; 15 is the oldest one with an Apple chip
+          - { platform: mac-arm64, os: macos-15, dist: mac, unpacked: mac-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Files are checked out byte for byte
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: The runtime
+        run: |
+          sha="$(python -c "import json; print(json.load(open('SOURCE.json'))['commit'])")"
+          python community/runtime/build.py --platform ${{ matrix.platform }} \
+            --out community/runtime/out/${{ matrix.platform }} --app-sha "$sha" --cache "$RUNNER_TEMP/runtime-downloads"
+
+      - name: A screen, and the right to use user namespaces
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: The runtime starts and every part of it works
+        run: python community/runtime/smoke.py community/runtime/out/${{ matrix.platform }}
+
+      - name: The desktop app's own tests
+        run: |
+          npm ci
+          npm test
+        working-directory: community/desktop
+
+      - name: The installer
+        run: |
+          npm run dist:${{ matrix.dist }}
+          npm run check:fuses
+        working-directory: community/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # Without this, macOS builds of pull requests are left without even the ad-hoc signature an Apple chip asks for
+          CSC_FOR_PULL_REQUEST: 'true'
+
+      - name: The packed app starts, shows its page and stops
+        run: npm run smoke:packaged
+        working-directory: community/desktop
+
+      - name: The Windows layer's tests, on the bundled Python
+        if: runner.os == 'Windows'
+        run: |
+          python="$PWD/community/runtime/out/win-x64/python/python.exe"
+          "$python" -m pip install --quiet --require-hashes --no-deps --target "$RUNNER_TEMP/pytest" \
+            -r community/release/test-requirements.txt
+          PYTHONPATH="$RUNNER_TEMP/pytest" PYTHONDONTWRITEBYTECODE=1 \
+            "$python" -m pytest -q -p no:cacheprovider community/winposix/tests
+
+      - name: No secret, and the app in the installer is the one in this repository
+        run: >
+          python community/release/scan_bundle.py
+          "community/desktop/dist/${{ matrix.unpacked }}" --export . --without-names
+
+      - name: The build left nothing git would see
+        run: test -z "$(git status --porcelain)"
+
+      - name: The source code of the GPL programs in the Windows installer
+        if: runner.os == 'Windows'
+        run: python community/runtime/sources.py --out community/desktop/dist --cache "$RUNNER_TEMP/sources"
+
+      - name: Checksums
+        shell: python
+        run: |
+          import hashlib, pathlib
+          made = sorted(p for p in pathlib.Path().glob("HyperC-Business-Builder-*") if p.suffix != ".blockmap")
+          rows = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in made]
+          pathlib.Path("SHA256SUMS-${{ matrix.platform }}").write_text("".join(rows), newline="\n")
+          assert made, "no installer was made"
+        working-directory: community/desktop/dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ matrix.platform }}
+          path: |
+            community/desktop/dist/HyperC-Business-Builder-*
+            community/desktop/dist/SHA256SUMS-*
+            !community/desktop/dist/*.blockmap
+          if-no-files-found: error
+          retention-days: ${{ github.event.repository.private && 30 || 7 }}
+
+  draft:
+    name: The draft of the release
+    needs: [checks, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write        # the draft
+      id-token: write        # the proof of where the files were built
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: One list of checksums, and every file is as it was built
+        working-directory: files
+        run: |
+          cat SHA256SUMS-* > SHA256SUMS
+          rm SHA256SUMS-*
+          sha256sum --check --strict SHA256SUMS
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}          # GitHub gives no proof to a private repository
+        with:
+          subject-checksums: files/SHA256SUMS
+
+      - name: The draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "${GITHUB_REF_NAME#v}" --notes "Built, not checked yet." files/*
+
+  proof:
+    name: The proof for files built before this repository was public
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read          # the files of the run that built them
+      id-token: write
+      attestations: write
+    steps:
+      - name: That run built this very commit, for this tag, with this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          [[ "$GITHUB_REF" == refs/tags/v* && "$BUILD" =~ ^[0-9]+$ ]]
+          got="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD" --jq '[.head_sha, .head_branch, .event, .conclusion, (.path | split("@")[0])] | join(" ")')"
+          test "$got" = "$GITHUB_SHA $GITHUB_REF_NAME push success .github/workflows/release.yml"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+          run-id: ${{ inputs.build }}
+          github-token: ${{ github.token }}
+
+      - name: Every file is as it was built
+        working-directory: files
+        run: |
+          cat SHA256SUMS-* > SHA256SUMS
+          rm SHA256SUMS-*
+          sha256sum --check --strict SHA256SUMS
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: files/SHA256SUMS

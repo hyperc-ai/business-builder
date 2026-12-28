@@ -1,0 +1,176 @@
+{
+  "about": "HyperC's own section of the instrument: how units are grouped into lines and how bundling is handled (bizbuilder/line_items.py). Not part of the imported grammar: never touched by an import. Every value under `calibration` is a PLACEHOLDER — the risk calibration override file changes one under its key `grouping`.",
+  "version": 1,
+  "questions": {
+    "grouping": "How is line-item volume grouping established?",
+    "bundling": "How is bundling handled?",
+    "identifiable": "Can every venue and you tell which item a line is?"
+  },
+  "methods": [
+    {"id": "single_unit", "label": "Single unit bought and sold (not supported by P34 yet)", "short": "single units",
+     "level": "unsupported", "applied": true,
+     "why": "P34 cannot yet choose among items that can only be bought one at a time"},
+    {"id": "product_id", "label": "Product ID exact match (ticker, UPC, ASIN or another identifier)", "short": "product ID",
+     "level": "production", "applied": true, "why": ""},
+    {"id": "features", "label": "Selected features match + thresholds", "short": "similar features",
+     "level": "production", "applied": true, "why": ""},
+    {"id": "embedding", "label": "Embedding distance + threshold", "short": "similar descriptions",
+     "level": "testing", "applied": true,
+     "why": "Grouping by similar descriptions is still being proven"}
+  ],
+  "bundling": [
+    {"id": "none", "label": "No bundling", "level": "production", "why": ""},
+    {"id": "bundle", "label": "Bundling (not supported yet)", "level": "unsupported",
+     "why": "Bundling and unbundling are not supported yet"},
+    {"id": "unbundle", "label": "Unbundling (not supported yet)", "level": "unsupported",
+     "why": "Bundling and unbundling are not supported yet"}
+  ],
+  "testing_why": "Part of this grouping rule is still being proven",
+  "id_kinds": [
+    {"id": "ticker", "label": "ticker", "match_kind": "same_product_condition"},
+    {"id": "upc", "label": "UPC", "match_kind": "same_product_condition"},
+    {"id": "ean", "label": "EAN", "match_kind": "same_product_condition"},
+    {"id": "asin", "label": "ASIN", "match_kind": "same_product_condition"},
+    {"id": "isbn", "label": "ISBN", "match_kind": "same_product_condition"},
+    {"id": "sku", "label": "SKU", "match_kind": "same_product_condition"},
+    {"id": "cusip", "label": "CUSIP", "match_kind": "same_product_condition"},
+    {"id": "venue_item_id", "label": "the venue's own item id", "match_kind": "same_listing"},
+    {"id": "title", "label": "title", "match_kind": "same_product_variant"},
+    {"id": "other", "label": "another identifier", "match_kind": "same_product_variant"}
+  ],
+  "features_match_kind": "group_features",
+  "embedding_match_kind": "group_embedding",
+  "combine": [
+    {"id": "weighted_mean", "label": "weighted mean"},
+    {"id": "max", "label": "largest difference"}
+  ],
+  "feature_types": ["number", "integer", "category"],
+  "feature_scales": {"number": ["relative", "absolute"], "integer": ["relative", "absolute", "exact"],
+                     "category": ["exact"]},
+  "as_of": ["decision"],
+  "sales_by": [
+    {"id": "member", "label": "the venue item (the sale names a venue item of a line)"},
+    {"id": "features", "label": "the features"},
+    {"id": "embedding", "label": "similar descriptions (the sale's own text near a line's first item)"}
+  ],
+  "aggregate": {
+    "rules": [
+      {"id": "cheapest_first", "label": "the cheapest items first", "level": "production"},
+      {"id": "custom", "label": "the build's own", "level": "testing"}
+    ],
+    "prices": [
+      {"id": "median", "label": "median"},
+      {"id": "min", "label": "lowest"},
+      {"id": "anchor", "label": "the first item's"}
+    ]
+  },
+  "sides": [
+    {"id": "buy", "label": "buys"},
+    {"id": "sell", "label": "sells"},
+    {"id": "both", "label": "buys and sells"}
+  ],
+  "orders": [
+    {"id": "cheapest_first", "label": "an order buys the cheapest items of the line first"},
+    {"id": "member_named", "label": "an order names the items it buys"}
+  ],
+  "identifiable": [
+    {"id": "yes", "label": "Yes"},
+    {"id": "some_venues", "label": "On some venues only"},
+    {"id": "no", "label": "No"}
+  ],
+  "limits": {"text_max": 400, "name_max": 80, "within_max": 6, "id_levels_max": 4, "features_max": 12,
+             "text_columns_max": 6, "venues_max": 12, "why_min": 10, "relaxed_steps_max": 100},
+  "refused_columns": [
+    "profit", "T", "qty", "menu", "key", "label_source", "label_method", "sale_source", "sale_method",
+    "historically_chosen", "historically_available",
+    "sold", "coverage", "lam", "events_n", "clarity", "share", "sellers", "sale_share", "comps_n", "comps_spread",
+    "p", "match_kind", "similarity", "evidence_price", "active_ask", "opening_event_id", "own_listing",
+    "vanished_sale", "strength", "match", "family",
+    "window_start", "window_end", "market_units", "units_ours", "units_cap", "units_dump", "units_equalize",
+    "units_preserve", "profit_dump", "profit_equalize", "profit_preserve", "competitors_t0", "competitors_mean",
+    "window_coverage", "units_per_event"
+  ],
+  "refused_columns_about": "Never a `within`, an id or a feature column (no outcome hindsight — applicability item 7): the outcome and structure columns of a P34 table, and recon.EVIDENCE_COLS / RESERVED_COLS copied here so line_items.py needs no recon import (tests/test_line_items.py holds the two equal). Every name starting `li_` is refused too: those are the kit's own columns.",
+  "price_words": ["price", "prices", "cost", "costs", "ask", "bid", "fee", "fees", "paid", "amount", "lcogs", "cogs"],
+  "realised_price_columns": ["price", "sale_price", "sold_price", "fill_price", "sell_price", "unit_price"],
+  "forms": {
+    "gates": "Same line only when ALL hold: equal values on every `Only within the same` column; equal value on every exact feature; on every other feature |a − b| ≤ tolerance (relative: |a − b| ≤ tolerance × max(|a|, |b|); absolute: |a − b| ≤ tolerance). A missing value fails.",
+    "weighted_mean": "score = Σ weight × (|a − b| ÷ allowed difference) ÷ Σ weight; same line when score ≤ the limit",
+    "max": "score = the largest (|a − b| ÷ allowed difference) over the features; same line when score ≤ the limit"
+  },
+  "calibration": {
+    "notch_grouping": 0.2,
+    "single_share_max": 0.9,
+    "relax_max_steps": 3,
+    "adequate_deals": 1000,
+    "adequate_events": 300,
+    "saturated_max": 0.5,
+    "gain_jump_max": 0.15,
+    "cost_spread_max": 0.5,
+    "intake_menus_min": 3,
+    "new_line_share_max": 0.3,
+    "ungroupable_max": 0.05,
+    "unassigned_max": 0.2,
+    "deep_rows_max": 200000,
+    "unembedded_max": 0.2,
+    "deep_embed_rows_max": 20000,
+    "gap_per_tick": 2,
+    "tick_every_s": 900
+  },
+  "calibration_about": "ALL PLACEHOLDERS. notch_grouping: one widening step of a feature limit (× 1 + notch). single_share_max: the share of one-unit lines above which the quantity shape is single. relax_max_steps: relaxations that may stand at once. adequate_deals / adequate_events: labelled deals / separate sales that make a history adequate. saturated_max: the most lines whose sales reach their largest option. gain_jump_max: the most the share of gaining lines may rise without separate sales rising in proportion. cost_spread_max: the most the dearest item of a line may cost above the cheapest (0.5 = 1.5 times; counted at the 90th percentile of the lines) before the app stops applying a regroup by itself and the Risk tab warns. intake_menus_min: menus with outcomes from which an exact id that gives one unit a line is acted on (no adequate history is needed for that signal). new_line_share_max: the most task-menu lines with no history. ungroupable_max: the most items with no id / outside every line (above it the build fails). unassigned_max: the most sales that matched no line. deep_rows_max: rows above which the deep check samples. unembedded_max: the most task-menu items of an embedding rule with no stored vector (each is its own line; above it the task menu fails — an outage of the embedding gateway degrades one menu without stopping the cycle, unless sales are matched by their text: a new sale in a menu's window without a vector stops the tape until the next embed). deep_embed_rows_max: the members of an embedding rule whose distance to their line's first item the deep check recomputes (a fixed-seed sample above it). gap_per_tick: new back-fill questions per tick per install. tick_every_s: seconds between two relax ticks of one business.",
+  "kit_calibration": ["ungroupable_max", "unassigned_max", "new_line_share_max", "saturated_max", "single_share_max",
+                      "unembedded_max"],
+  "embedding_defaults": {"model": "qwen/qwen3-embedding-0.6b", "dimensions": 256, "store": "grouping",
+                         "threshold": 0.12, "widen_to": 0.18, "bands": [0.05, 0.08, 0.12, 0.16, 0.2, 0.25]},
+  "embedding_defaults_about": "PLACEHOLDERS — an embedding rule's starting values: the model (multilingual, the same price as 8B), the vectors' width, the store's name (a grouping store is its own store, never a features store of another width), the cosine distance threshold and how far it may be widened, and the distance bands G.pairs prints example pairs at (the robot picks the threshold from them: research/GROUPING.md).",
+  "example": {
+    "version": 1,
+    "grouping": {
+      "method": "product_id",
+      "within": [],
+      "id": {"level": 0,
+             "levels": [{"name": "asset id", "kind": "venue_item_id", "menu_column": "asset_id", "sales_column": "asset_id"},
+                        {"name": "market_hash_name", "kind": "title", "menu_column": "title", "sales_column": "title"}]},
+      "aggregate": {"rule": "cheapest_first", "price": "median", "max_options": null},
+      "why": "demand is per title; each offer is a unique asset"
+    },
+    "bundling": {"mode": "none", "units": "", "ratio": null, "note": ""},
+    "venues": [
+      {"venue": "Market A", "side": "buy", "id_column": "asset_id", "item_id": "asset id (itemId)",
+       "maps": "one asset is one unit of the title's line", "order": "cheapest_first"},
+      {"venue": "Market B", "side": "sell", "id_column": "title", "item_id": "item name",
+       "maps": "the line's title, exact"}
+    ],
+    "identifiable": "yes",
+    "identifiable_note": ""
+  },
+  "example_features": {
+    "method": "features",
+    "within": ["author"],
+    "features": [
+      {"menu_column": "ask", "sales_column": "listed_ask", "type": "number", "scale": "relative", "tolerance": 0.05,
+       "weight": 2, "as_of": "decision", "why": "offers within 5% are one price tier"},
+      {"menu_column": "rarity", "sales_column": "rarity", "type": "category", "scale": "exact",
+       "why": "buyers never substitute rarity"},
+      {"menu_column": "level", "sales_column": "level", "type": "integer", "scale": "absolute", "tolerance": 1,
+       "weight": 1, "why": "one level up or down sells alike"}
+    ],
+    "combine": "weighted_mean",
+    "threshold": 0.5,
+    "widen_to": 0.8,
+    "sales_by": "features",
+    "aggregate": {"rule": "cheapest_first", "price": "median", "max_options": null},
+    "why": "one painter's sea views of one rarity sell alike"
+  },
+  "example_embedding": {
+    "method": "embedding",
+    "within": ["condition"],
+    "embedding": {"model": "qwen/qwen3-embedding-0.6b",
+                  "model_version": "<what G.store_pin(cfg) prints after G.embed>",
+                  "dimensions": 256, "store": "grouping", "text": ["title"], "sales_text": ["title"],
+                  "distance": "cosine", "threshold": 0.12, "widen_to": 0.18},
+    "sales_by": "embedding",
+    "aggregate": {"rule": "cheapest_first", "price": "median", "max_options": 10},
+    "why": "used lots have no product id; buyers treat near-identical titles in one condition as the same lot (model_version is the store's pin: G.store_pin())"
+  }
+}

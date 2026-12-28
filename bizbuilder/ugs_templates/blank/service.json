@@ -1,0 +1,31 @@
+{
+  "ids": ["<username>-my-api"],
+  "name": "My API",
+  "summary": "A small HTTP API for my group.",
+  "description": "Says hello to each caller and keeps a note per caller. A starting point: change it with your agent.",
+  "version": "0.1.0",
+  "start": "python3 server.py",
+  "health": "/health",
+  "openapi": "openapi.json",
+  "docs": "README.md",
+  "pricing": {"currency": "credits", "per_call": "0", "meters": {}},
+  "require_verified_email": true,
+  "wants_email": false,
+  "tags": [],
+  "keywords": ["hello", "greeting", "notes", "starter api", "example"],
+  "memory_mb": 128,
+  "env": {},
+  "vault": {},
+  "owner_panel": [{"title": "Callers", "path": "/admin/callers", "kind": "table"}],
+  "settings": [
+    {"key": "per_caller_daily_calls", "title": "Calls per person per day", "type": "integer", "default": 1000,
+     "min": 0, "max": 1000000, "unit": "calls",
+     "help": "The most one caller may call in a day (UTC). 0 = no limit."},
+    {"key": "daily_calls_total", "title": "Calls per day, everyone together", "type": "integer", "default": 0,
+     "min": 0, "max": 10000000, "unit": "calls",
+     "help": "The most all callers together may call in a day (UTC) — for a quota they share. 0 = no limit."},
+    {"key": "paused", "title": "Paused", "type": "boolean", "default": false,
+     "help": "On: callers get 503 until you turn it off. You can still call it."}
+  ],
+  "smoke": [{"method": "GET", "path": "/health"}, {"method": "GET", "path": "/hello"}]
+}

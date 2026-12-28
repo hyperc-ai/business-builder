@@ -1,0 +1,43 @@
+#item-investigations { position: fixed; inset: 0; z-index: 45; pointer-events: none; }
+.ii-window [hidden] { display: none !important; }
+.ii-window { position: absolute; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  pointer-events: auto; background: var(--panel); border: 1px solid var(--line2); border-radius: 12px;
+  box-shadow: 0 18px 64px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.3); }
+.ii-window:focus-within { border-color: var(--gold); }
+.ii-header { display: flex; gap: 8px; align-items: center; padding: 6px 8px 6px 14px;
+  background: var(--panel2); border-bottom: 1px solid var(--line); }
+.ii-move { flex: 1; min-width: 0; padding: 4px 0; cursor: move; touch-action: none; user-select: none; }
+.ii-move:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 3px; }
+.ii-eyebrow { display: block; font-size: .66rem; color: var(--gold); text-transform: uppercase; letter-spacing: .07em; }
+.ii-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .94rem; font-weight: 650; }
+.ii-close { flex: none; font-size: 1.6rem; line-height: 1; }
+.ii-toolbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 9px 14px;
+  border-bottom: 1px solid var(--line); background: var(--bg2); }
+.ii-status { flex: 1; font-size: .82rem; color: var(--blue); }
+.ii-status[data-status="done"] { color: var(--green); }
+.ii-status[data-status="failed"], .ii-status[data-status="stopped"] { color: var(--gold); }
+.ii-body { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; padding: 14px; }
+.ii-context { overflow-wrap: anywhere; margin-bottom: 14px; }
+.ii-warning, .ii-error { padding: 9px 10px; border: 1px solid var(--line2); border-radius: 6px; color: var(--gold2); background: var(--gold-bg); overflow-wrap: anywhere; }
+.ii-report { overflow-wrap: anywhere; font-size: .89rem; line-height: 1.65; }
+.ii-report h1 { font-size: 1.35rem; } .ii-report h2 { font-size: 1.15rem; } .ii-report h3 { font-size: 1rem; }
+.ii-report h1, .ii-report h2, .ii-report h3, .ii-report h4 { margin: 1rem 0 .5rem; }
+.ii-report > :first-child { margin-top: 0; }
+.ii-report pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--bg2); border-radius: 6px; }
+.ii-report table { display: block; overflow-x: auto; max-width: 100%; border-collapse: collapse; font-size: .8rem; margin-bottom: 12px; }
+.ii-report td, .ii-report th { padding: 6px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 75px; }
+.ii-activity { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.ii-activity summary { cursor: pointer; color: var(--ink2); font-size: .82rem; }
+.ii-trace { max-height: 230px; overflow: auto; padding-top: 10px; }
+.ii-event { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink2); font: .74rem/1.55 var(--mono); padding: 6px 0; border-bottom: 1px solid var(--line); }
+.ii-footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 30px; padding-left: 14px; border-top: 1px solid var(--line); color: var(--ink3); font-size: .69rem; }
+.ii-resize { flex: none; align-self: stretch; width: 32px; background: transparent; border: none;
+  color: var(--ink3); cursor: nwse-resize; touch-action: none; font-size: 1.2rem; }
+.ii-resize:focus-visible { outline: 2px solid var(--gold); outline-offset: -3px; }
+.ii-launch { display: inline-flex; gap: 8px; align-items: center; margin: 2px 0 12px; }
+.ii-launch svg { flex: none; }
+@media (max-width: 480px) {
+  .ii-body { padding: 10px; } .ii-header { padding-left: 10px; } .ii-footer { padding-left: 10px; }
+  .ii-footer span { font-size: .63rem; }
+}

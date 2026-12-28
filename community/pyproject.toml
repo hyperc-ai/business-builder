@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hcb-community"
+description = "HyperC Business Builder, community edition: the app run on a member's own computer"
+requires-python = ">=3.12"
+dynamic = ["version"]
+# the app itself (bizbuilder) and its dependencies come from the repository's root; the runtime build installs both
+dependencies = ["hyperc-business-builder"]
+
+[project.scripts]
+hcb-community = "hcb_community.host:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "hcb_community.VERSION" }
+
+[tool.setuptools.packages.find]
+include = ["hcb_community*"]
+
+[tool.setuptools.package-data]
+hcb_community = ["web/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,10 @@
+#!/bin/sh
+'''exec' "$(dirname -- "$(realpath -- "$0")")/python3" "$0" "$@"
+' '''
+# The first lines are shell: they start the Python beside this file, wherever the bundle was put. The rest is Python.
+import sys
+
+from bizbuilder.hcb import main
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,3 @@
+# The bytes of every file matter here: the app knows its own files by their hash, and shell scripts must keep their line
+# ends on Windows. Git changes nothing at check-out.
+* -text

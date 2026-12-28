@@ -1,0 +1,16 @@
+{
+  "name": "HyperC Bot",
+  "short_name": "HyperC Bot",
+  "description": "Your business assistant: e-mail outreach, research, lead lists, follow-ups and Business Builder.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {"src": "../static/bot/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "../static/bot/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"}
+  ]
+}

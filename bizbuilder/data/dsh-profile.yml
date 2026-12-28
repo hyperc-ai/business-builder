@@ -1,0 +1,36 @@
+# Application-owned overlay for the pinned headless profile. Parse JSON data only.
+# The credential comes from the provider's apiKeyEnv at request time.
+- id: agent-default-model
+  config: !!js JSON.parse(process.env.DSH_HCB_MODEL)
+- id: llm-pi-ai
+  config:
+    providers:
+      hyperc: !!js JSON.parse(process.env.DSH_HCB_PROVIDER)
+- id: compaction-basic
+  config:
+    thresholdRatio: !!js Number(process.env.DSH_HCB_COMPACT_RATIO)
+- id: agent-instructions
+  config:
+    maxBytes: !!js Number(process.env.DSH_HCB_MANUAL_BYTES)
+    instructionFileCandidates: [AGENTS.md]
+    localInstructionFileCandidates: []
+- id: system-prompt
+  config:
+    personaPrefix: !!js process.env.DSH_HCB_INSTRUCTIONS
+# Builder supplies web access via hcb. Keep all work in the supervised run.
+- id: session-title-llm
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-workflow
+  disabled: true

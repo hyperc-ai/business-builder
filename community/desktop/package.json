@@ -1,0 +1,35 @@
+{
+  "name": "hyperc-business-builder",
+  "productName": "HyperC Business Builder",
+  "desktopName": "hyperc-business-builder.desktop",
+  "version": "2026.1228.1",
+  "description": "HyperC Business Builder, community edition: the app and its robots on your own computer.",
+  "main": "src/main.js",
+  "license": "Apache-2.0",
+  "private": true,
+  "author": {
+    "name": "HyperC",
+    "email": "support@hyperc.com"
+  },
+  "homepage": "https://github.com/hyperc-ai/business-builder",
+  "releasesPage": "https://github.com/hyperc-ai/business-builder/releases",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "smoke": "node scripts/smoke.js",
+    "smoke:packaged": "node scripts/smoke-packaged.js",
+    "check:fuses": "node scripts/check-fuses.js",
+    "check:deps": "node scripts/check-lock-age.js",
+    "icons": "node scripts/make-icons.js",
+    "dist:linux": "XZ_DEFAULTS=-T0 electron-builder --config electron-builder.config.js --linux --publish never",
+    "dist:win": "electron-builder --config electron-builder.config.js --win --publish never",
+    "dist:mac": "electron-builder --config electron-builder.config.js --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "44.9.0",
+    "electron-builder": "26.17.0"
+  }
+}

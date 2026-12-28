@@ -1,0 +1,23 @@
+.sbitem.archived { gap: .35rem; padding: .22rem .45rem .22rem .55rem; opacity: .55; filter: grayscale(1); cursor: default; }
+.sbitem:not(.archived) + .sbitem.archived { margin-top: 12px; border-top-color: var(--line); }
+.sbitem.archived:hover, .sbitem.archived.on, .sbitem.archived:focus-within { opacity: .9; }
+.sbitem.archived > a { display: flex; flex-direction: column; min-width: 0; color: inherit; text-decoration: none; }
+.sbitem.archived .nm { font-size: .78rem; font-weight: 550; }
+.sbitem.archived .st { font-size: .64rem; }
+.sbitem.archived .unarch, .archbadge .unarch { flex: none; padding: .12rem .45rem; font-size: .72rem; }
+.archrow { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 22px; }
+.archbadge { display: flex; align-items: center; gap: .6rem; padding: .35rem .5rem .35rem .7rem; border: 1px dashed var(--line2);
+  border-radius: 9px; background: var(--bg2); opacity: .6; filter: grayscale(1); max-width: 100%; font-size: .82rem; }
+.archbadge:hover, .archbadge:focus-within { opacity: .95; }
+.archbadge > a { display: flex; flex-direction: column; min-width: 0; color: var(--ink2); text-decoration: none; }
+.archbadge > a b { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archbanner { margin-top: 10px; }
+.bizres { margin-top: -.25rem; }
+.rescard h4 { margin-top: .4rem; }
+.rescard .t td:first-child { width: 58%; }
+.rescard .t td.num { text-align: right; overflow-wrap: anywhere; }
+.t.footprint td.num, .t.footprint th.num { text-align: right; white-space: nowrap; }
+.t.footprint tr.archived td { opacity: .55; }
+.t.footprint tr.archived td:last-child { opacity: 1; }
+.t.footprint td:nth-child(2) { white-space: nowrap; }
+.t.footprint td:first-child { min-width: 9rem; }

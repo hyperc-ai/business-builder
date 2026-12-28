@@ -1,0 +1,194 @@
+/* The app's own colours (bizbuilder/static/css/app.css), so that the page gives way to it without a flash. */
+:root {
+  color-scheme: dark;
+  --bg: #0b1019;
+  --panel: #151c29;
+  --panel2: #1b2433;
+  --line: #2a3345;
+  --line2: #344057;
+  --ink: #eef0f4;
+  --ink2: #b9bfcc;
+  --gold: #e9af45;
+  --gold2: #f3c96e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.55 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+
+main {
+  min-height: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 32px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.mark {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 20px;
+}
+
+.mark rect {
+  fill: var(--panel);
+}
+
+.mark path {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 3.8;
+  stroke-linecap: round;
+}
+
+.mark circle {
+  fill: var(--gold);
+}
+
+.busy .mark path,
+.busy .mark circle {
+  animation: breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy .mark path,
+  .busy .mark circle {
+    animation: none;
+  }
+}
+
+h1 {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: 0 0 8px;
+}
+
+p {
+  margin: 0;
+  color: var(--ink2);
+  overflow-wrap: anywhere;
+}
+
+/* for screen readers only (status.js) */
+#said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+progress {
+  width: 280px;
+  height: 6px;
+  margin-top: 20px;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+progress::-webkit-progress-bar {
+  background: var(--panel2);
+}
+
+progress::-webkit-progress-value {
+  background: var(--gold);
+  transition: width 0.2s;
+}
+
+#actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+#actions:empty {
+  display: none;
+}
+
+button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
+  background: var(--panel2);
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  padding: 8px 15px;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: #828b9c;
+}
+
+button.primary {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #1d1503;
+}
+
+button.primary:hover {
+  background: var(--gold2);
+}
+
+button:focus-visible,
+summary:focus-visible,
+pre:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+button[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+details {
+  width: 100%;
+  margin-top: 26px;
+  text-align: left;
+}
+
+summary {
+  color: var(--ink2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+pre {
+  margin: 8px 0 0;
+  padding: 12px 14px;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink2);
+  font: 12px/1.5 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

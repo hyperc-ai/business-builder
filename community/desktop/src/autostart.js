@@ -1,0 +1,60 @@
+'use strict';
+// "Start at login" on the three systems. Windows and macOS have a call for it; Linux reads ~/.config/autostart.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const HIDDEN = '--hidden'; // started by the computer, not by the member: no window, only the tray
+const LINUX_FILE = 'hyperc-business-builder.desktop';
+
+/** An argument inside a desktop entry's Exec line. */
+function quote(arg) {
+  return `"${String(arg).replace(/(["`$\\])/g, '\\$1').replace(/%/g, '%%')}"`;
+}
+
+function linuxEntry(command) {
+  return [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=HyperC Business Builder',
+    'Comment=Keeps your robots running after you log in',
+    `Exec=${[...command, HIDDEN].map(quote).join(' ')}`,
+    'Icon=hyperc-business-builder',
+    'Terminal=false',
+    'X-GNOME-Autostart-enabled=true',
+    '',
+  ].join('\n');
+}
+
+function linuxFile(env = process.env) {
+  return path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart', LINUX_FILE);
+}
+
+/**
+ * What starts this app again. An AppImage is the file the member keeps, not its mounted copy; an installed Linux app is
+ * the launcher beside the program, which checks Chromium's sandbox first (scripts/linux-launcher.js).
+ */
+function linuxCommand({ env = process.env, execPath = process.execPath, packaged, launcher, appPath }) {
+  if (!packaged) return [execPath, appPath];
+  if (env.APPIMAGE && env.APPDIR && execPath.startsWith(`${env.APPDIR}/`)) return [env.APPIMAGE];
+  const beside = path.join(path.dirname(execPath), launcher);
+  return [fs.existsSync(beside) ? beside : execPath];
+}
+
+/** Turn it on or off. Throws when the system refuses. */
+function setAutostart(on, { app, platform = process.platform, env = process.env, launcher = '' }) {
+  if (platform === 'linux') {
+    const file = linuxFile(env);
+    if (!on) {
+      fs.rmSync(file, { force: true });
+      return;
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, linuxEntry(linuxCommand({ env, packaged: app.isPackaged, launcher, appPath: app.getAppPath() })));
+    return;
+  }
+  app.setLoginItemSettings({ openAtLogin: on, args: platform === 'win32' ? [HIDDEN] : [] });
+}
+
+module.exports = { setAutostart, linuxCommand, linuxEntry, linuxFile, HIDDEN };

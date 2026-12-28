@@ -1,0 +1,8 @@
+{
+  "name": "blank",
+  "title": "Blank HTTP API",
+  "summary": "A small HTTP service to start from: signed calls verified, one row per caller, an owner page. Your agent turns it into whatever your group needs.",
+  "local_name_default": "my-api",
+  "setup_prompt": "Set up a small HTTP API as a service of mine from the Blank HTTP API template: ask me what it should do for my group, then build it in its folder (server.py, service.json, openapi.json, README.md), keep every call signed and every caller apart, test it and tell me when it is ready for me to publish.",
+  "needs_vault": []
+}

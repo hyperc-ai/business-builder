@@ -1,0 +1,4 @@
+#!/usr/bin/bash
+# bash finds this file before hcb.exe. On its way to an ordinary Windows program bash turns an argument like /v1/markets
+# into C:\...\git\v1\markets. hcb gets what the robot wrote: it understands /tmp itself.
+MSYS2_ARG_CONV_EXCL='*' exec "${0%/*}/hcb.exe" "$@"

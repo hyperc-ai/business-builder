@@ -1,0 +1,60 @@
+# What a change has to pass here, and a release too. It uses no secret and publishes nothing.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: No secret and no private address
+        run: python community/release/leaks.py
+
+      - name: The packages of the app, by their hashes
+        run: |
+          python -m pip install --quiet --require-hashes --no-deps -r community/runtime/locks/linux-x64.txt
+          python -m pip install --quiet --require-hashes --no-deps -r community/release/test-requirements.txt
+          python -m pip install --quiet --no-deps --no-build-isolation -e . -e community
+
+      - name: Programs the tests use
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          python -m playwright install --with-deps --only-shell chromium
+
+      - name: The community edition's tests
+        run: |
+          python -m pytest -q -p no:cacheprovider community/tests
+          python -m pytest -q -p no:cacheprovider community/winposix/tests
+
+      - name: The desktop app's tests
+        run: |
+          npm ci
+          npm run check:deps
+          npm test
+        working-directory: community/desktop

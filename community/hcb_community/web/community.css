@@ -1,0 +1,137 @@
+/* The community edition's page parts. The app's own variables and classes (static/css/app.css) do most of the work;
+   every class of ours starts with hcbc-. */
+
+.hcbc-page [hidden], .hcbc-dialog [hidden] { display: none !important; }      /* (.banner is a flex box) */
+
+/* the sign-in and the first-run page stand alone: nothing of the app's works before them */
+html.hcbc-front .sidebar, html.hcbc-front .mainnav, html.hcbc-front .topright, html.hcbc-front .console,
+html.hcbc-front #hcb-fx-ui, html.hcbc-front #hyperc-feedback, html.hcbc-front #bizchat { display: none !important; }
+html.hcbc-front .shell { grid-template-columns: minmax(0, 1fr); }
+html.hcbc-front #app { grid-template-rows: 54px minmax(0, 1fr); }
+html.hcbc-front #toasts { bottom: 16px; }
+html.hcbc-front .brand > span { display: inline; }
+.hcbc-front-box { max-width: 860px; margin: 3vh auto 0; }
+.hcbc-front-box > .card { margin: 14px 0; }
+.hcbc-front-box > .grid { margin-top: 18px; align-items: start; }
+.hcbc-front-box ul { padding-left: 1.1rem; margin: 0 0 1rem; }
+.hcbc-front-box li + li { margin-top: .35rem; }
+.hcbc-big { padding: .62rem 1.2rem; font-size: 1rem; }
+.hcbc-login .card > .btn { margin-top: .35rem; }
+.hcbc-login .card > .hint { margin: .4rem 0 1rem; }
+
+.hcbc-quiet > summary { cursor: pointer; font-size: .86rem; color: var(--ink2); width: max-content; border-radius: 4px; }
+.hcbc-quiet > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.hcbc-quiet[open] > summary { margin-bottom: .6rem; }
+.hcbc-keyform .field { margin-bottom: 0; }
+.hcbc-keyform .neg { margin-top: .3rem; }
+.hcbc-foot { margin: 1rem 0 0; }
+.hcbc-note { margin-bottom: .8rem; }
+.hcbc-noopen { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; margin-top: .6rem; }
+
+.hcbc-wait { display: flex; gap: .7rem; align-items: center; margin: .3rem 0 .9rem; }
+.hcbc-spin { display: inline-block; flex: none; width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 2px solid var(--gold); border-right-color: transparent; animation: btnSpin .8s linear infinite; }
+html.calm .hcbc-spin { animation-duration: 3s; }
+
+/* one line about this computer */
+.hcbc-fact { display: flex; gap: .7rem; align-items: flex-start; padding: .55rem 0; }
+.hcbc-fact + .hcbc-fact, .hcbc-fact + .hcbc-browser, .hcbc-browser + .hcbc-fact, .hcbc-choice + .hcbc-choice { border-top: 1px solid var(--line); }
+.hcbc-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-top: .42rem; background: var(--ink3); }
+.hcbc-fact.good .hcbc-dot { background: var(--green); }
+.hcbc-fact.warn .hcbc-dot { background: var(--gold); }
+.hcbc-fact.bad .hcbc-dot { background: var(--red); }
+.hcbc-fact.wait .hcbc-dot { background: var(--blue); }
+.hcbc-fact b { font-size: .92rem; font-weight: 600; }
+.hcbc-fact .row { margin-top: .45rem; }
+.hcbc-progress { display: flex; align-items: center; gap: .6rem; margin-top: .45rem; max-width: 420px; }
+.hcbc-progress .bar { flex: 1; }
+.hcbc-choice { padding: .7rem 0; }
+.hcbc-choice .small { margin: 0 0 0 calc(38px + .55rem); }
+.hcbc-choice .switch { color: var(--ink); font-size: .92rem; }
+.hcbc-welcome .spread { margin-top: 16px; }
+
+/* on the app's pages */
+.hcbc-gone { display: none !important; }
+.hcbc-folder { flex: none; font-family: var(--sans); }
+.console .cbody > .chline { position: sticky; top: -8px; z-index: 1; padding: 8px 0 4px; margin-top: -8px; background: #090d15; }
+.chline .hcbc-folder { padding: .1rem .45rem; }                                /* (in sight wherever the robot names a file) */
+.hcbc-own-cost { margin-top: .35rem; } dd.hcbc-own-cost { margin-top: 0; }
+.meter.hcbc-today { font-size: .74rem; font-weight: 600; color: var(--ink2); text-decoration: none; white-space: nowrap; }
+.hcbc-today b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.hcbc-nocloud .grid, .hcbc-nocloud .bb-captchas, .hcbc-nocloud .bb-pick, .hcbc-nocloud .bb-status, .hcbc-nocloud .bb-line,
+.hcbc-nocloud > p:not(.hcbc-local) { display: none !important; }
+.hcbc-nobrowser { margin-bottom: 12px; } .hcbc-nobrowser + .livebrowser { display: none; }
+.console .cutc::after { content: " UTC"; }                                     /* the lines beside it are local time */
+html:not(.hcbc-data) #datatot { display: none !important; }                    /* (community.js data) */
+
+/* a dialog's buttons are at its bottom right, where the app's messages appear: they move to the top while one is open */
+#overlay:not(:empty) ~ #toasts { top: 12px; bottom: auto; }
+
+/* Mute and Send feedback float over the page and the console: they get a place of their own under the sidebar's list.
+   Both read the two offsets the Business chat sets for them (bizchat.js). Where the sidebar is not shown they stay. */
+@media (min-width: 761px) {
+  html { --hcbc-under: var(--console-h); }
+  html:has(.console.min) { --hcbc-under: 36px; }
+  html:not(.hcbc-front):not(:has(.bch-dock:not(.bch-closed))):not(:has(.bch-chatview)) {
+    .sidebar { border-bottom: 122px solid var(--bg2); }                        /* (a border: the list scrolls above it) */
+    #hyperc-feedback { --hcb-dock-right: calc(100vw - 232px); --hcb-dock-bottom: var(--hcbc-under); }
+    #hcb-fx-ui { zoom: .8; --hcb-dock-right: calc((100vw - 232px) / .8); --hcb-dock-bottom: calc(var(--hcbc-under) / .8 + 10px); }
+  }
+}
+.hcbc-settings { margin-bottom: 14px; }
+.hcbc-settings .card > .btn { margin-top: .3rem; }
+.hcbc-missing { margin-bottom: 14px; }
+.hcbc-services > h1 { font-size: 1.3rem; }
+
+/* what this edition leaves out (shared.js mark) */
+html.hcbc-no-achievements #set-achievements,
+html.hcbc-no-hub_commands div:has(> .hubcmds),
+html.hcbc-no-share_app #sharebtn,
+html.hcbc-no-business_chat #chatbtn, html.hcbc-no-business_chat #bizchat-switch,
+html.hcbc-no-publish_service.hcbc-no-use_service :is(#set-advanced, .cetabs, .ugs-page),
+html.hcbc-no-claude :is(.agcard:has(.agicon.claude), option[value="claude"], option[value="own:claude"]),
+html.hcbc-signed-out :is(.srsol, .acctrow [data-acct="console"]) { display: none !important; }
+
+/* the models page */
+.hcbc-models h2 { font-size: 1.12rem; }
+.hcbc-last { margin: .7rem 0 0; }
+.hcbc-models .hcbc-stats { max-width: 460px; }
+.hcbc-own { margin-top: 26px; }
+.hcbc-hub { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .45rem; font-size: .88rem; }
+.hcbc-hub li { display: inline-flex; align-items: center; gap: .4rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+.chip.hcbc-use { cursor: default; font-size: .68rem; padding: .05rem .45rem; color: var(--gold); border-color: rgba(233,175,69,.45); background: var(--gold-bg); }
+.hcbc-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.hcbc-kind { display: flex; flex-direction: column; gap: .2rem; text-align: left; padding: .7rem .85rem; border: 1px solid var(--line2); border-radius: var(--r); background: var(--panel2); cursor: pointer; }
+.hcbc-kind:hover { border-color: var(--gold); } .hcbc-kind:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.hcbc-kind .tiny { color: var(--ink2); }
+.hcbc-head { display: flex; gap: .8rem; align-items: flex-start; flex-wrap: wrap; }
+.hcbc-head h3 { margin-bottom: .1rem; } .hcbc-head .grow { flex-basis: 200px; }
+.hcbc-url { overflow-wrap: anywhere; font-family: var(--mono); }
+.hcbc-facts { display: flex; flex-wrap: wrap; gap: .15rem 1rem; }
+.hcbc-provider > .hcbc-facts { margin: .5rem 0 .7rem; }
+ul.hcbc-rows { list-style: none; margin: 0; padding: 0; }
+ul.hcbc-rows > li { display: flex; flex-wrap: wrap; gap: .5rem .8rem; align-items: center; padding: .6rem 0; border-top: 1px solid var(--line); }
+ul.hcbc-rows > li > .grow { flex-basis: 260px; }
+.hcbc-name { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; } .hcbc-name b { font-weight: 600; overflow-wrap: anywhere; }
+ul.hcbc-rows .hcbc-facts { margin-top: .15rem; }
+.hcbc-link { background: none; border: 0; padding: 0; cursor: pointer; font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.hcbc-link:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 3px; }
+
+.hcbc-list { max-height: 38vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg2); }
+.hcbc-pick { display: flex; gap: .6rem; align-items: center; margin: 0; padding: .45rem .7rem; font-size: .88rem; color: var(--ink); cursor: pointer; }
+.hcbc-pick + .hcbc-pick { border-top: 1px solid var(--line); } .hcbc-pick:hover { background: var(--panel2); }
+.hcbc-pick .grow { overflow-wrap: anywhere; } .hcbc-pick.had { color: var(--ink3); cursor: default; }
+.hcbc-pick input { flex: none; accent-color: var(--gold); }
+.hcbc-dialog .hcbc-quiet { margin: .8rem 0; }
+.hcbc-dialog .banner { margin-top: .8rem; margin-bottom: 0; }
+.hcbc-dialog .mfoot .grow { flex: 1; }
+.hcbc-prices { border: 0; padding: 0; margin: 0; min-width: 0; } .hcbc-prices legend { font-size: .86rem; padding: 0; margin-bottom: .4rem; }
+.hcbc-steps { list-style: none; margin: .8rem 0; padding: 0; }
+.hcbc-steps > li { display: flex; gap: .7rem; align-items: flex-start; padding: .55rem 0; } .hcbc-steps > li + li { border-top: 1px solid var(--line); }
+.hcbc-steps b { font-weight: 600; }
+.hcbc-mark { flex: none; width: 1.3rem; text-align: center; font-weight: 700; } .hcbc-steps .ok .hcbc-mark { color: var(--green); } .hcbc-steps .bad .hcbc-mark { color: var(--red); }
+.hcbc-howto { margin-top: .5rem; } .hcbc-howto > div + div { margin-top: .5rem; }
+.hcbc-cmd { display: flex; gap: .5rem; align-items: flex-start; margin-top: .25rem; }
+.hcbc-cmd pre { flex: 1; min-width: 0; margin: 0; padding: .4rem .6rem; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); font-size: .8rem; }
+.hcbc-ended { position: fixed; top: 64px; right: 16px; left: 16px; max-width: 560px; margin: 0 0 0 auto; z-index: 120; background: var(--panel); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.hcbc-verdict { font-weight: 600; margin: .4rem 0 .7rem; }
+@media (max-width: 600px) { .hcbc-pair { grid-template-columns: 1fr !important; } }

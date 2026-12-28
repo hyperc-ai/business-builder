@@ -1,0 +1,47 @@
+
+:root { --maintenance-css: 1; }
+.mt-page { display: grid; gap: 14px; max-width: 72rem; min-width: 0; }
+.mt-page .card { min-width: 0; }
+.mt-headrow { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.mt-headtext { flex: 1 1 18rem; min-width: 0; }
+.mt-headtext h1 { margin: 0 0 .3rem; }
+.mt-kv { margin-top: .6rem; }
+.mt-wrap { overflow-wrap: anywhere; min-width: 0; }
+
+.mt-diskrow { display: grid; gap: .3rem; margin: .5rem 0; }
+.mt-data { margin: .5rem 0 .8rem; }
+.mt-data .mtr-sub { white-space: normal; overflow-wrap: anywhere; }
+.mt-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--panel3); }
+.mt-bar i { display: block; height: 100%; }
+.mt-bar i.app { background: var(--gold); }
+.mt-bar i.other { background: var(--ink3); opacity: .55; }
+
+.mt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mt-prop, .mt-tr, .mt-pass { border: 1px solid var(--line); border-radius: var(--r); padding: .6rem .7rem; min-width: 0;
+  display: grid; gap: .25rem; }
+.mt-prop.applied, .mt-prop.dismissed, .mt-prop.expired { opacity: .8; }
+.mt-prop.failed { border-color: var(--red); }
+.mt-prop.waiting, .mt-prop.running { border-color: var(--gold); }
+.mt-proptop { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.mt-proptitle { font-weight: 600; overflow-wrap: anywhere; }
+.mt-acts { margin-top: .3rem; flex-wrap: wrap; }
+.mt-trname { overflow-wrap: anywhere; }
+.mt-tr .btn { justify-self: start; }
+.mt-history .btn { max-width: 100%; white-space: normal; text-align: left; }
+.mt-history .mt-acts { min-width: 0; }
+.mt-decided { margin-top: .8rem; }
+.mt-decided summary { cursor: pointer; }
+
+.mt-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+.mt-field { min-width: 0; }
+.mt-field.wide { grid-column: 1 / -1; }
+.mt-field select, .mt-field input[type=number], .mt-field textarea { width: 100%; max-width: 100%; box-sizing: border-box; }
+label.switch.mt-field { margin-bottom: .8rem; }
+
+.mt-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: .76rem; max-height: 420px;
+  overflow: auto; background: var(--panel2); padding: .6rem; border-radius: var(--r); }
+
+@media (max-width: 760px) {
+  .mt-fields { grid-template-columns: minmax(0, 1fr); }
+  .mt-headrow .btn { width: 100%; }
+}

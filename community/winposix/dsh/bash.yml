@@ -1,0 +1,10 @@
+# DeepSeek Harness on Windows offers its robots PowerShell only. The app's guides, `hcb` and dsh_events.py are written for
+# bash, and DSH has its bash tool here too, switched off. hooks.py adds this file after the app's own profile.
+- id: bash-sandbox
+  disabled: false
+- id: tool-bash
+  disabled: false
+- id: pwsh-sandbox
+  disabled: true
+- id: tool-pwsh
+  disabled: true

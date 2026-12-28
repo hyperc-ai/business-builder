@@ -1,0 +1,45 @@
+.cetabs { display: flex; gap: .25rem; margin: 0 0 .8rem; border-bottom: 1px solid var(--line, #2a2f3a); }
+.cetab { padding: .45rem .9rem; border-radius: 6px 6px 0 0; color: var(--dim, #9aa3b2); text-decoration: none; }
+.cetab.on { color: var(--fg, #e8ebf0); border: 1px solid var(--line, #2a2f3a); border-bottom-color: transparent;
+  background: var(--card, #161a22); margin-bottom: -1px; }
+.ugs-page .ugs-sec { margin: 1.2rem 0; }
+.ugs-page .ugs-sec > h2 { font-size: 1.05rem; margin: 0 0 .6rem; }
+.ugs-card { margin-bottom: .8rem; }
+.ugs-card .ugs-actions { flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+.ugs-card .ugs-id { margin: .25rem 0; font-size: .85rem; }
+.ugs-card .ugs-listing { margin-left: .3rem; }
+.ugs-state.running { color: var(--pos, #3ecf8e); }
+.ugs-state.crashed, .ugs-state.refused { color: var(--neg, #ff6b6b); }
+.ugs-state.starting { color: var(--gold, #e6b450); }
+.ugs-builder { margin-top: .6rem; }
+.ugs-builder .ugs-says { margin: .3rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ugs-builder .ugs-asks > div, .ugs-builder .ugs-needs > div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ugs-settings { margin-top: .5rem; }
+.ugs-settings > summary { cursor: pointer; }
+.ugs-settings .ugs-setting { margin: .5rem 0; max-width: 34rem; }
+.ugs-settings .ugs-setting.bool label { display: flex; align-items: center; gap: .4rem; }
+.ugs-settings .ugs-setting input[type=number], .ugs-settings .ugs-setting input[type=text],
+.ugs-settings .ugs-setting select, .ugs-settings .ugs-setting textarea { max-width: 22rem; }
+.ugs-settings .ugs-setting-group { margin-top: .7rem; font-weight: 600; font-size: .85rem; }
+.ugs-builder textarea { width: 100%; }
+.ugs-diff, .ugs-log, .ugs-prompt { max-height: 50vh; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  font-size: .8rem; background: var(--bg2, #0f1218); padding: .6rem; border-radius: 6px; }
+.ugs-template textarea, .ugs-sec .card textarea { width: 100%; }
+.ugs-cat { margin-bottom: .6rem; }
+.ugs-card .ugs-health, .ugs-card .ugs-trust { margin: .25rem 0; }
+.ugs-hstate.healthy { color: var(--green, #6FCB82); }
+.ugs-hstate.failing { color: var(--gold, #e6b450); }
+.ugs-hstate.down { color: var(--red, #EE765F); }
+.ugs-health .ugs-calm { margin-top: .15rem; }
+.ugs-checks { margin: .5rem 0; padding: .5rem .6rem; border: 1px solid var(--line, #2a2f3a); border-radius: 8px; }
+.ugs-checks.todo { border-color: rgba(233,175,69,.5); }
+.ugs-checklist { margin: .3rem 0; padding-left: 1.1rem; list-style: none; }
+.ugs-checklist li { margin: .15rem 0; text-indent: -1.1rem; overflow-wrap: anywhere; }
+.ugs-checklist li.ok .ugs-mark { color: var(--green, #6FCB82); }
+.ugs-checklist li.no .ugs-mark { color: var(--red, #EE765F); }
+.ugs-profile { margin-bottom: .8rem; }
+.ugs-profile.missing { border-color: rgba(233,175,69,.55); }
+.ugs-profile .row { flex-wrap: wrap; gap: .35rem; }
+.ugs-catfacts { margin: .1rem 0 .3rem; }
+.set-advanced p { margin: .3rem 0 .6rem; }
+@media (max-width: 640px) { .ugs-card .ugs-actions .btn { flex: 1 1 auto; } }

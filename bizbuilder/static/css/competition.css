@@ -1,0 +1,10 @@
+:root { --competition-css: 2; }
+.comp-whatif .comp-detends { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.comp-wins { color: var(--ink); font-weight: 500; }
+.comp-missing, .comp-warn { color: var(--gold); }
+.comp-whatif-table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+.comp-whatif-table th, .comp-whatif-table td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line2); vertical-align: top; }
+.comp-whatif-table thead th { color: var(--ink2); font-weight: 600; }
+.comp-whatif-table .current { background: var(--panel2); }
+.comp-detend { display: flex; gap: 6px; align-items: center; margin: 4px 0; cursor: pointer; }
+.comp-measured { color: var(--blue); }

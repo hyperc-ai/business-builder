@@ -1,0 +1,512 @@
+{
+ "about": "HyperC's overlay on the imported instrument grammar (instrument.py): what HyperC's models support and what HyperC never runs. tools/instrument_import.py never touches this file; its --check names any family, arrangement or value it no longer matches.",
+ "levels": "production = the models P34 uses by default evaluate it; testing = only HyperC models in testing handle it, or its encoding is plausible but unproven — every short.cover family, since short contract v1 runs on testing models only and the app does not send short menus yet; unsupported = no HyperC model in production or testing handles it yet (gray: read and assessed, never committed).",
+ "made": "Each family was judged against the P34 contract.",
+ "families": {
+  "timed_sale": {
+   "level": "production",
+   "note": "The default production chain (naive, p34-minimal 0.3.2, rc019) evaluates it as a plain long purchase. P34 sets only q; the hold to H, the exit venue (or venue order) and the residual on unfilled units must be fixed in the line item, with past outcomes replayed from the recorded bids at H."
+  },
+  "fixed_ask_resale": {
+   "level": "production",
+   "note": "The default production chain evaluates it as plain long resale once the ask, outlet, commission and fees and the residual at H are fixed in the line item; P34 sets only q. Listing one stock on several venues at once (retail_marketplace-posted_fixed-multiple) is in testing."
+  },
+  "profit_target": {
+   "level": "production",
+   "note": "The default production chain evaluates it once the target formula, order expiry and the sale of the balance at H are fixed in the line item. Past fills must come from real trades at or above the target, not price touches."
+  },
+  "bracket_sale": {
+   "level": "production",
+   "note": "The default production chain evaluates it once the target, the stop, the tie rule and H are fixed in the line item. Past outcomes must use actual fill prices on the recorded price path, including gaps through the stop."
+  },
+  "trailing_exit": {
+   "level": "production",
+   "note": "The default production chain evaluates it once the trailing distance, the bid feed it tracks, the execution delay and H are fixed in the line item, with outcomes replayed on recorded bid paths in time order."
+  },
+  "calendar_release": {
+   "level": "production",
+   "note": "The default production chain evaluates it as a long purchase with the selling window, the cancellation rule and the residual fixed in the line item. Each past event or season usually adds only one menu, so evidence builds slowly."
+  },
+  "staged_sale": {
+   "level": "production",
+   "note": "The default production chain evaluates it once the tranche fractions, sale dates and the final sale at H are fixed in the line item, each tranche replayed from recorded bids. P34 does not model how your own sales move the next bid."
+  },
+  "block_sale": {
+   "level": "production",
+   "note": "The default production chain evaluates it with the block size, quote expiry, H and the whole-block fallback fixed in the line item. With one size per lot, rc019 may decline (no quantity choice to learn from) and p34-minimal's answer is used."
+  },
+  "patient_block": {
+   "level": "production",
+   "note": "The default production chain evaluates it once the review schedule, the reserve set at entry, H and the closeout are fixed in the line item. Rare whole-block bids make evidence thin; with one size per lot rc019 may decline and p34-minimal's answer is used."
+  },
+  "dealer_tranches": {
+   "level": "production",
+   "note": "The default production chain replays each dealer fill up to H, with the tranche size, cadence, minimum bid and quote refresh fixed in the line item. P34 does not model how one sale moves the next dealer bid."
+  },
+  "benchmark_reprice": {
+   "level": "testing",
+   "note": "P34 sizes the buy while the repricer runs outside P34, with its band, review cadence and minimum hold fixed in the line item. Sales recorded under a rule that reacts to rivals are plausible on the long contract but unproven on any HyperC model, and cannot show how rivals react to your moves."
+  },
+  "lowest_competing_ask": {
+   "level": "testing",
+   "note": "P34 sizes the buy while the repricer runs outside P34, with its floor, cap and review cadence fixed in the line item. Sales recorded under a rule that reacts to rivals are plausible on the long contract but unproven on any HyperC model, and cannot show how rivals react to your moves."
+  },
+  "markdown": {
+   "level": "production",
+   "note": "The default production chain sizes each buy from sales recorded under the same age-based markdown schedule fixed in the line item; compare schedules as separate variants. Steps keyed to units left would tie the ask to q and cannot be replayed."
+  },
+  "carry_clearance": {
+   "level": "production",
+   "note": "The default production chain evaluates it as long resale with the clearance ask, the published per-unit storage charges and the residual at H fixed in the line item. The switch must follow that charge schedule; P34 does not make the clear-or-keep call at each review."
+  },
+  "fee_date_clearance": {
+   "level": "production",
+   "note": "The default production chain evaluates it with the markdown date before the surcharge, the clearance ask and the residual at H fixed in the line item; the surcharge is charged on units still held when due. P34 does not choose between clearance routes."
+  },
+  "two_channel_fallback": {
+   "level": "production",
+   "note": "The default production chain evaluates a retail window followed by the dealer fallback, with the switch day, dealer price, size limit and freight fixed in the line item. Only units left after the retail window enter the second channel."
+  },
+  "reserve_auction": {
+   "level": "production",
+   "note": "The default production chain evaluates it once the reserve, auction length, relist count and the fallback at H are fixed in the line item. Only independent paid awards count as sales; with single-lot keys rc019 may decline and p34-minimal's answer is used."
+  },
+  "feedback_ask": {
+   "level": "unsupported",
+   "note": "Missing: a model of how sales change with the ask. Each cut here depends on fills, so asks never posted in your history would have to be predicted; P34 sizes q only from sales at asks actually posted. The markdown family with an age-based schedule is the supported route."
+  },
+  "cohort_price_test": {
+   "level": "unsupported",
+   "note": "Missing: a way to choose an ask by experiment and to value asks never posted; P34 sizes q only from sales at asks actually posted. A price found by an outside test can later be fixed in a fixed_ask_resale line item."
+  },
+  "incoming_offers": {
+   "level": "production",
+   "note": "Acceptance here is a fixed rule: the first offer at or above the reserve set at entry, with its dated step, and no counteroffers. The default production chain evaluates it as long resale if declined, expired and unpaid offers stay in the record."
+  },
+  "campaign_fixed_fee": {
+   "level": "production",
+   "note": "The promotion is a fixed term, not a choice per lot, so the default production chain sizes q as long resale with the activation fee charged even with no orders. Past sales must come from lots run under the same fee, campaign length and ask; how promotion changes sales is not modelled."
+  },
+  "campaign_daily_spend": {
+   "level": "production",
+   "note": "One fixed spend plan per route (daily cap, campaign days, fixed ask), so the default production chain sizes q as long resale with the spend charged to the lot. Past sales must come from lots run under that plan; choosing spend from sales response is not modelled."
+  },
+  "sales_labor": {
+   "level": "production",
+   "note": "Fixed seller-hours per period, paid at the bound rate, so the default production chain sizes q as long resale with labor as a cost. Past sales must come from lots worked under the same hours; sharing a limited pool of hours across lots or choosing hours by response is not modelled."
+  },
+  "price_and_spend": {
+   "level": "unsupported",
+   "note": "Missing: a model of how sales respond to both the ask and promotion. The lower ask and higher spend follow fills, so outcomes at asks and spend never used in your history would have to be predicted. A single fixed plan (campaign_daily_spend) can be sized."
+  },
+  "catalog_identification": {
+   "level": "production",
+   "note": "The default production chain evaluates it as plain long resale once the identification protocol, outlet, ask rule and the residual for unresolved units are fixed in the line item. The identity guessed at purchase and every past misidentification must stay in the history."
+  },
+  "break_lot": {
+   "level": "testing",
+   "note": "P34 sizes whole parent lots, but every component sale must be summed back to its parent as one settlement. That conversion is plausible on the long contract, but no HyperC model has been checked on it yet."
+  },
+  "repack": {
+   "level": "testing",
+   "note": "P34 sizes source cases; pack sales must be converted back to cases through the fixed yield rule, a mapping plausible on the long contract but unproven on any HyperC model. A fixed, reliable yield brings it close to plain resale."
+  },
+  "assemble_kit": {
+   "level": "testing",
+   "note": "P34 sizes complete input baskets; kit sales must be mapped back to one basket, a conversion plausible on the long contract but not yet checked on any HyperC model. Completing baskets from several suppliers stays outside P34."
+  },
+  "seasonal_service_kit": {
+   "level": "testing",
+   "note": "In testing: each kit's receipts and leftover parts must be folded back to its input basket, a conversion that is plausible on the long contract but not yet checked on any HyperC model. The line item must fix the repair, test, assembly and move steps, the release window, H and the residual."
+  },
+  "third_party_grade": {
+   "level": "production",
+   "note": "The default production models (naive, p34-minimal, rc019) evaluate it as a long resale, with the grading fee in the unit cost and the grader's turnaround inside H. The history must keep every submitted unit with its returned grade and sale, failed and delayed ones included."
+  },
+  "test_and_classify": {
+   "level": "production",
+   "note": "The default production models evaluate it as a long resale, with the test cost in the unit cost and the as-is sale of failed or untested units as the residual at H. The history must keep the units that tested badly, not only the good ones."
+  },
+  "repair_yield": {
+   "level": "production",
+   "note": "The default production models evaluate it as a long resale once the purchase price is agreed: the capped repair and test cost goes into the unit cost, and a failed unit's salvage value is a fixed residual at H. Adding up part-by-part sales of a failed unit is a conversion still in testing."
+  },
+  "physical_transfer": {
+   "level": "production",
+   "note": "The default production models evaluate it as a long resale when the line item fixes one origin, one destination and one route, with transit time and freight in the cost. Choosing a route or destination per unit is not supported; the history needs actual sales at the destination."
+  },
+  "venue_transfer": {
+   "level": "production",
+   "note": "The default production models evaluate it as a long resale when the line item fixes one buying venue and one selling venue, with the transfer delay inside H. Choosing a venue per unit is not supported, and the history needs matched sales records on both venues."
+  },
+  "cure_and_assign": {
+   "level": "testing",
+   "note": "In testing: a claim's resale price rests on its uncertain collections, which HyperC evaluates only in its testing receivables family (microlending), and claim sales settle late. The line item must fix the cure steps and cost cap, the assignment channel and the as-is recovery at H; the history must keep failed cures."
+  },
+  "postponed_customization": {
+   "level": "testing",
+   "note": "In testing: P34 sizes the blank purchase and customizing each accepted order is a fixed rule, but per-order setup and rework costs must be spread back onto each blank, which no HyperC model has been checked on. Unused blanks and rejected finished units need separate residuals at H."
+  },
+  "blend_to_spec": {
+   "level": "testing",
+   "note": "In testing: accepted and downgraded output must be attributed back to one input batch by weight, a conversion that is plausible on the long contract but not yet checked on any HyperC model. Gathering the inputs of one batch from several sellers stays outside P34."
+  },
+  "capacity_subdivision": {
+   "level": "testing",
+   "note": "In testing: metered usage at the fixed meter_rate is summed back to each reserved block of slot_hours, and the block settles once at expiry, a child-to-parent conversion not yet checked on any HyperC model. Unused time expires at zero, and blocks that went unused stay in the history."
+  },
+  "rent_then_dispose": {
+   "level": "testing",
+   "note": "In testing: rents are not unit sales, so each asset's rental receipts and its disposal price at H must be folded into one exit value, a conversion not yet checked on any HyperC model. Refundable deposits stay outside the result."
+  },
+  "assign_reservation": {
+   "level": "production",
+   "note": "The default production models evaluate it as a long buy and resale: assignments are the sales record, and the contractual refund or zero is the residual for bookings unassigned at the transfer deadline. Each event date adds one round of evidence, so history builds slowly."
+  },
+  "collect_then_assign": {
+   "level": "testing",
+   "note": "In testing: claims are rights to slow, uncertain collections, which HyperC evaluates only in its testing receivables family (microlending). The production models are not checked on installments plus a residual right sold at H; the line item must fix the collection process and the terminal rule."
+  },
+  "scoped_licensing": {
+   "level": "unsupported",
+   "note": "Missing: a way to size rights whose sales do not use up a unit, and a model of exclusive grants that block other grants. P34 sizes stock that runs out as it sells."
+  },
+  "versioned_access": {
+   "level": "unsupported",
+   "note": "Missing: a way to size a data product whose access sales do not use it up, and a model of demand linked across tiers as subscribers switch or upgrade. P34 sizes stock that runs out as it sells."
+  },
+  "immediate_spot_match": {
+   "level": "unsupported",
+   "note": "Missing: limits set in advance and a live executor that rechecks both quotes, because the cross must hit both within quote_ttl_seconds, faster than a P34 fit; with the spread locked, P34 has little to predict. To hold before selling into a bid, use timed_sale."
+  },
+  "overlapping_quotes": {
+   "level": "unsupported",
+   "note": "Missing: a live executor that accepts the buy quote and submits the matching sale within quote_ttl_seconds, faster than a P34 fit; with both firm quotes locked, P34 has little to predict. Orders that stay open for hours or days fit order_match (in testing)."
+  },
+  "order_match": {
+   "level": "testing",
+   "note": "In testing: when the supplier order and customer acceptance stay open for hours or days, each matched pair can go to P34 as a long buy-then-sell item. No HyperC model has been checked on matched-order histories, and with both legs locked P34 predicts little beyond defaults and cancellations."
+  },
+  "standing_buyback": {
+   "level": "unsupported",
+   "note": "Missing: limits set in advance and a live executor that takes supplier asks below the standing buyback rate before others do, faster than a P34 fit. With the buyback rate fixed, P34 has little to predict beyond grading rejections."
+  },
+  "depth_sweep": {
+   "level": "unsupported",
+   "note": "Missing: level limits set in advance and a live executor, because the sweep must finish within one quote window (quote_ttl_seconds), faster than a P34 fit. Displayed depth can overstate what trades, so only actual fills at each price level count as evidence."
+  },
+  "issuer_redemption": {
+   "level": "unsupported",
+   "note": "Missing: limits set in advance and a live executor that checks asks against the fixed redemption rate and remaining quota, because asks below the rate are taken by others within seconds, faster than a P34 fit; the locked spread leaves P34 little to predict."
+  },
+  "set_redemption": {
+   "level": "unsupported",
+   "note": "Missing: limits set in advance and a live executor that fills every part of the set in one short window, faster than a P34 fit, plus a checked mapping of several parts to one redeemable set, which no HyperC model has been checked on yet."
+  },
+  "break_lot_match": {
+   "level": "unsupported",
+   "note": "Missing: a live executor that binds every component sale in the purchase window, faster than a P34 fit, and a checked way to count component sales back to the whole lot. To sell the components over weeks, use break_lot (in testing)."
+  },
+  "build_and_match": {
+   "level": "unsupported",
+   "note": "Missing: a live executor that locks every input and the output sale in one short window, faster than a P34 fit, and a checked mapping of a recipe's inputs to one output. To assemble and sell over weeks, use assemble_kit (in testing)."
+  },
+  "slot_match": {
+   "level": "testing",
+   "note": "In testing: slots booked hours or days ahead leave time for a fit, so a matched reservation can go to P34 as a long capacity item. With both legs locked P34 predicts little beyond service failures, whose credits are cash rather than unit sales; no HyperC model has been checked on this yet."
+  },
+  "concentrated_inventory": {
+   "level": "unsupported",
+   "note": "Missing: a model of how the operator's own share of a thin supply pool changes later prices and exit volume; P34 replays recorded sales as a price taker. Cornering a supply pool on purpose can break competition law and venue rules, so it is never a strategy."
+  },
+  "delivery_window": {
+   "level": "production",
+   "note": "The default production models evaluate it as a long hold sold in the fixed delivery window, with the write-off at H, while the position is too small to move cover prices. Holding enough eligible stock to squeeze buyers is not modelled and is manipulation, never a strategy."
+  },
+  "supplier_rfq_revision": {
+   "level": "testing",
+   "note": "Only HyperC testing models evaluate RFQs that can close with no compliant quote under the cap, leaving only the solicitation cost. The line item must fix the cap, the one revision time and E, the operator makes no counteroffers (that would be negotiation), and unawarded requests stay in the history."
+  },
+  "funded_limit": {
+   "level": "testing",
+   "note": "In testing: a funded limit that rests until E, fills in parts or misses, and settles its refund and resale back to one funded unit is plausible on the long contract but unproven. The line item must fix the limit price, E and H. Offers at or below the limit, bought at once, are a spot buy (market_spot-spot-one)."
+  },
+  "funded_negotiation": {
+   "level": "unsupported",
+   "note": "Missing: a model of whether a seller accepts the funded offer or counters within the cap. HyperC models replay recorded sales and none in production or testing predicts seller replies; a price the seller has already fixed (direct_seller-posted_fixed-one) can be sized instead."
+  },
+  "unfunded_limit": {
+   "level": "testing",
+   "note": "In testing: a limit resting until E, paid only on fills that can arrive in parts and keeping just its submission cost on a miss, is plausible on the long contract but unproven; production models assume every chosen unit is bought. The line item must fix the limit price and E, and record every fill and miss."
+  },
+  "unfunded_ascending_bid": {
+   "level": "testing",
+   "note": "Only HyperC testing models (auction bid ladders) evaluate it: a bid can lose and leave only its pursuit cost, while production models assume every chosen lot is bought. The line item must fix the bid ceiling and the auction deadline, and lost bids must stay in the history."
+  },
+  "unfunded_descending_bid": {
+   "level": "testing",
+   "note": "Whether stock is still left when the falling price reaches your threshold is a win or loss that only HyperC testing models evaluate; production models assume every chosen lot is bought. The line item must fix the threshold and the cutoff day, and missed lots keep their pursuit cost."
+  },
+  "unfunded_negotiation": {
+   "level": "unsupported",
+   "note": "Missing: a model of whether a seller accepts your offer or counters within the cap. HyperC models replay recorded sales and none in production or testing predicts seller replies, so the pursuit cost cannot be weighed against a chance of acquiring the units."
+  },
+  "funded_ascending_bid": {
+   "level": "testing",
+   "note": "Only HyperC testing models (auction bid ladders) evaluate it: a funded bid can lose and return its funds less costs, while production models assume every chosen lot is bought. The line item must fix the bid ceiling and the auction deadline; refunds and resale of won lots settle to the same funded lot."
+  },
+  "funded_descending_bid": {
+   "level": "testing",
+   "note": "Whether stock is still left when the falling price meets your threshold is a win or loss that only HyperC testing models evaluate; a miss returns the funds less costs. The line item must fix the threshold and the cutoff day, and refunds and resale must settle to the funded lot."
+  },
+  "exercise_then_sell": {
+   "level": "unsupported",
+   "note": "Missing: a model that values the premium together with the later exercise and strike payment. HyperC models size one opening commitment per menu, so today only buying the units at the strike price and reselling them (e.g. timed_sale) can be sized."
+  },
+  "paid_referral": {
+   "level": "testing",
+   "note": "Only HyperC testing models evaluate it: accepted conversions are not unit sales and must be mapped back to each placement block, with reversals closed inside H. The line item must fix the spend per block, the attribution window and the qualification event."
+  },
+  "sponsored_delivery": {
+   "level": "testing",
+   "note": "Only HyperC testing models evaluate it: sponsor fees for verified access, with credits and shortfalls, must be mapped back to the funded placement block, which no production model has been checked on. The line item must fix the sponsor, the fee per accepted unit and the delivery window inside H."
+  },
+  "pickup_and_salvage": {
+   "level": "testing",
+   "note": "In testing: crediting the pickup fee and later sales of recovered material back to one pickup lot is plausible on the long contract, but no HyperC model has been checked on it yet. The line item must fix the recovery recipe, the output channels and their routing rule, and the residual at H."
+  },
+  "case_recovery": {
+   "level": "testing",
+   "note": "Only HyperC testing models evaluate it: a share of an accepted recovery is a slow, uncertain collection, which HyperC handles only in its testing receivables models. The line item must fix the fee share and the work cap per case, and cases with nothing collected by H are written off."
+  },
+  "pilot_phase": {
+   "level": "testing",
+   "note": "Only HyperC testing models evaluate it: the funded work as the cost and the fee on acceptance as the sale is plausible on the long contract but unproven. Any expansion opens its own position, so no later stage is valued; the line item must fix the scope, the fee and the acceptance deadline."
+  },
+  "integration_job": {
+   "level": "testing",
+   "note": "Only HyperC testing models evaluate it: the funded job as the cost and the accepted fee as the sale is plausible on the long contract but unproven. The line item must fix the scope, the fee and the acceptance deadline; rework and credits go to the same job and a rejected job takes the residual."
+  },
+  "monitoring_term": {
+   "level": "testing",
+   "note": "Only HyperC testing models evaluate it, and only when each funded period is paid for by one subscriber at its own cost, with the accepted fee as the sale (plausible but unproven). Missing for one monitor sold to many subscribers: a model of sales that do not use up a unit."
+  },
+  "submit_tender": {
+   "level": "testing",
+   "note": "Only HyperC testing models evaluate it: a tender is won or lost once and a rejected bid keeps its pursuit cost, while production models assume every chosen unit is bought. The line item must fix the offered fee and the deadline, and delivery costs on an award settle to the same tender."
+  },
+  "bilateral_netting": {
+   "level": "unsupported",
+   "note": "Missing: multi-party binding. An offset completes only when both parties' obligations are bound at once, and one obligation can sit in several candidate offsets; HyperC models size each item on its own with no link between items."
+  },
+  "multilateral_cycle": {
+   "level": "unsupported",
+   "note": "Missing: multi-party binding. A cycle completes only when every participant's transfer is bound at once, and one obligation can belong to several cycles; HyperC models size each item on its own with no link between items."
+  },
+  "two_sided_quotes": {
+   "level": "unsupported",
+   "note": "Missing: a model of two-sided quoting that says which bound bid and ask quotes would fill, in what queue order, and what stock and cash they leave between refreshes. A fixed quote_offset and review_days do not supply it; P34 sizes funded blocks and cannot replay a quoting account that never ran."
+  },
+  "sell_rebuy_exit": {
+   "level": "unsupported",
+   "note": "Missing: a model of how the market price responds to your own intermediate sale, which decides whether the reacquisition fills below the first purchase price; recorded prices come from paths where this position never ran. Selling to push down a price you then buy at is manipulation."
+  },
+  "conversion_cycle": {
+   "level": "unsupported",
+   "note": "Missing: a live executor that completes every conversion leg and the redemption at locked rates within seconds, faster than a P34 fit, and a model checked on chains of conversions back to base currency with fees, rounding and residue."
+  },
+  "two_phase_recoupment": {
+   "level": "unsupported",
+   "note": "Missing: a model of how buyers and rivals respond to your own below-cost first phase, which decides what the later ordinary ask recovers; recorded sales show only prices actually posted. Below-cost pricing meant to drive out rivals can also break competition law."
+  },
+  "timed_cover": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The line item must fix H, the replacement market and the buy-in for units still uncovered at H; borrow fees count as cost."
+  },
+  "prepaid_procurement": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Tested on HyperC's simulated drop-ship presale markets. The line item must fix the supplier, delivery deadline H and the refund-and-penalty rule for units not delivered."
+  },
+  "inventory_replacement": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Holds when the bid and the replacement ask stay valid past a menu cycle and the original stock is booked in its own position; crosses that must hit quotes within seconds are not supported."
+  },
+  "target_cover": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The cover limit, its deadline and the buy-in for units still open at H stay fixed rules in the line item."
+  },
+  "limit_then_backup": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The limit price, its deadline, the backup source and the customer remedy at H stay fixed rules in the line item."
+  },
+  "protected_cover": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The favorable target, the adverse trigger and the buy-in at H all stay fixed rules in the line item."
+  },
+  "staged_cover": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Tranche dates, fractions and rounding are fixed in the line item, and the history must show real cover fills by size, not displayed quotes."
+  },
+  "accept_prepaid_tender": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The key opens only after the tender is awarded and paid, so no win-or-lose scoring is needed; the line item fixes sourcing, deadline H and the refund-and-penalty rule."
+  },
+  "backorder": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The allocation order and the replacement or refund rule on late stock are fixed; shifting restock timing makes past evidence less reliable."
+  },
+  "delivered_supply": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Each line item must fix one origin and freight route; choosing among origins or routes per order is not supported. Evidence needs real prepaid orders and actual landed cover costs, not quoted prices."
+  },
+  "auction_cover": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1 and score auction bids that can lose; the app does not send short menus yet. The line item must fix the bid ceiling, auction schedule, backup source and the customer remedy at H."
+  },
+  "substitutable_delivery": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The list of accepted substitutes and the supplier ranking must be fixed in the line item."
+  },
+  "build_to_order": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Each kit's parts, labor and surplus are allocated to one finished unit by a fixed rule; that mapping back to one unit is also unproven."
+  },
+  "breakbulk_delivery": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The parent lot cost is converted to cost per pack by a fixed rule, with surplus assigned once; that mapping back to one unit is also unproven."
+  },
+  "cured_claim_delivery": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Whole claims are the units and the cure work is a fixed rule; failed cures and buyer remedies settle at H. Checking each claim's documents is costly."
+  },
+  "pooled_minimum_order": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Each key must be one group pooled at the cutoff by the fixed minimum-order rule, each order in one group; P34 cannot pool across keys. Mapping partial deliveries back to a batch is unproven."
+  },
+  "capacity_delivery": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. The line item must fix the provider priority, the service interval and the replacement or credit terms at H."
+  },
+  "pooled_capacity": {
+   "level": "unsupported",
+   "note": "Missing: a joint limit on supplier slots and outages shared by customer requests in the same window; P34 sizes each request on its own. A request covered by one provider's slots fits capacity_delivery (in testing)."
+  },
+  "outsourced_service": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Already evaluated on simulated roofing, staffing and home-service markets. The line item fixes the provider qualification, deadline H and the remedy."
+  },
+  "freight_capacity": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Already evaluated on a simulated freight brokerage market. The line item fixes the lane, carrier rule, deadline H and the late-delivery remedy."
+  },
+  "consolidated_route": {
+   "level": "unsupported",
+   "note": "Missing: a way to route stops jointly when stops and carriers are shared across route packages; P34 sizes each key on its own. One route package planned outside P34 and covered as a single load fits freight_capacity (in testing)."
+  },
+  "metered_standby": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Each customer-period needs its own metered supplier account, so one actual bill (base charge plus usage, idle time included) covers the period. Covering only the calls made is not supported."
+  },
+  "metered_allowance": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Each customer-period needs its own metered supplier account whose actual bill covers the whole period; unused allowance expires at H. Rollover across periods is not supported."
+  },
+  "insured_standby": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Every sold entitlement must get whole-term provider cover, idle periods included; retained claims and gaps settle at H as residual. Covering only the calls customers make is not supported."
+  },
+  "insured_replacement": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Every sold promise must get its own whole-term coverage contract; retained repairs, exclusions and credits settle at H as residual. Covering only the claims customers make is not supported."
+  },
+  "insured_allowance": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Every sold allowance must get whole-block provider cover for its term; overages, exclusions and credits settle at H as residual. Covering only the usage customers draw is not supported."
+  },
+  "insured_return": {
+   "level": "testing",
+   "note": "Only HyperC testing models run short contract v1, and the app does not send short menus yet. Every sold return right must get matching whole-term buyback cover; excluded returns and their recoveries settle at H as residual. Covering only the returns holders exercise is not supported."
+  },
+  "configured_exit": {
+   "level": "testing",
+   "note": "Catalogue 2.1 (exit policy). HyperC's models evaluate it as a long resale whose sale rule is the attached exit policy, replayed on the recorded history into the line item's outcomes; P34 sets only q. No HyperC model has yet been checked on policy-driven sales (a pulse, a pace markdown, a dealer ladder), so it is in testing. A policy whose update is a pace or zero-order markdown sells on a retail price-discovery sale: under this family it is in testing too, because P34 replays the attached markdown (a rule, not a free search for the price), while that sale stays unsupported for every other family (its arrangement cap). Listed without its policy, such a route shows the cap; with a pace or zero-order markdown attached it is in testing.",
+   "policy_lift": {
+    "update": [
+     "pace_markdown",
+     "zero_order_markdown"
+    ],
+    "arrangements": [
+     "retail_marketplace-price_discovery-different_from_buy",
+     "retail_marketplace-price_discovery-same_as_buy"
+    ],
+    "max": "testing",
+    "why": "In testing: the retail price-discovery sale runs the attached pace or zero-order markdown, which P34 replays on the recorded history.",
+    "listed": "With a pace or zero-order markdown attached (Exit pricing and execution), configured exit on this sale is in testing and can be committed: P34 replays the markdown."
+   }
+  }
+ },
+ "arrangement_caps": {
+  "retail_marketplace-posted_fixed-multiple": {
+   "max": "testing",
+   "why": "In testing: one stock listed on several venues at once becomes one long item whose sales record merges every venue, each sale net of that venue's fee. No HyperC model has been checked on such a merged record, and buyers who shop several venues can be counted twice."
+  },
+  "retail_marketplace-price_discovery-different_from_buy": {
+   "max": "unsupported",
+   "why": "Missing: a model of how sales respond to price. This way of selling tests or revises the ask against buyer response, and no HyperC model in production or testing has one; P34 only sizes quantity from sales at asks actually posted."
+  },
+  "paid_traffic-price_discovery-different_from_buy": {
+   "max": "unsupported",
+   "why": "Missing: a model of how sales respond to price and ad spend. This way of selling revises both the ask and paid promotion against buyer response, and no HyperC model in production or testing has one."
+  },
+  "market_spot-limit_order-one": {
+   "max": "testing",
+   "why": "In testing: a resting purchase limit fills in parts over its life, depending on resting time and queue, while the default production models assume the chosen units are bought at the decision. A limit that fills at once from offers already listed at or below it is a spot or posted buy instead."
+  },
+  "auction_market-auction-one": {
+   "max": "testing",
+   "why": "In testing: buying at auction means bids that can lose and leave only their costs, which only HyperC testing models evaluate; the default production models assume every chosen unit is bought."
+  },
+  "dealer-price_discovery-multiple": {
+   "max": "testing",
+   "why": "In testing: a supplier price-probing or RFQ process run over time can end with no acceptable quote, leaving only its costs, and the price is known only at its end, while the default production models assume each chosen unit is bought at a known cost. Such win-or-miss buys are evaluated only by HyperC testing models."
+  },
+  "direct_seller-negotiated-one": {
+   "max": "testing",
+   "why": "A negotiated buy is in testing: when the menu carries an offer the seller already made and the business accepts it, the unit cost is known at the decision and the long contract evaluates it — an encoding plausible but not proven on a HyperC model; counteroffer rounds whose outcome depends on the seller's reply are not modelled by any HyperC model (the funded_negotiation and unfunded_negotiation families, which carry that uncertainty, are not supported yet)."
+  },
+  "dealer-negotiated-one": {
+   "max": "testing",
+   "why": "A negotiated buy is in testing: when the menu carries an offer the seller already made and the business accepts it, the unit cost is known at the decision and the long contract evaluates it — an encoding plausible but not proven on a HyperC model; counteroffer rounds whose outcome depends on the seller's reply are not modelled by any HyperC model (the funded_negotiation and unfunded_negotiation families, which carry that uncertainty, are not supported yet)."
+  },
+  "rights_holder-negotiated-one": {
+   "max": "testing",
+   "why": "A negotiated buy is in testing: when the menu carries an offer the seller already made and the business accepts it, the unit cost is known at the decision and the long contract evaluates it — an encoding plausible but not proven on a HyperC model; counteroffer rounds whose outcome depends on the seller's reply are not modelled by any HyperC model (the funded_negotiation and unfunded_negotiation families, which carry that uncertainty, are not supported yet)."
+  },
+  "service_provider-metered_tariff-one": {
+   "max": "testing",
+   "why": "Cost accrues at a tariff on actual service use after entry, so a long route cannot state the committed spend per unit (unit_cost>=0 at entry) that the production long contract replays; folding later usage charges into receipts is an unproven mapping. No earlier card with usage-driven supply cost was production, and its only presets (metered_standby, metered_allowance) are testing. With ordinary_purchase=true it could otherwise join production long.asset families such as capacity_subdivision or timed_sale."
+  },
+  "retail_marketplace-price_discovery-same_as_buy": {
+   "max": "unsupported",
+   "why": "Missing: a model of how sales respond to price. This way of selling tests or revises the ask against buyer response, and no HyperC model in production or testing has one; P34 only sizes quantity from sales at asks actually posted."
+  }
+ },
+ "not_allowed": {
+  "patterns": [
+   "supply_corner",
+   "exclusionary_pricing",
+   "reference_depression",
+   "wash_volume",
+   "shill_bidding",
+   "phantom_depth",
+   "bid_suppression",
+   "false_scarcity",
+   "delivery_squeeze"
+  ],
+  "actors": [
+   "operator",
+   "related_parties"
+  ],
+  "why": "These patterns are market abuse when the operator or a party related to it creates them (cornering or squeezing supply, below-cost pricing to drive rivals out, selling to depress a reference price before buying back, wash trades, shill bids, spoofed depth, bid rigging, false scarcity claims). HyperC never runs them. As observations of what OTHER participants do (other_participants, external_event, unknown) they stay: they contaminate the evidence, and the robots say so in the description and the labels."
+ }
+}

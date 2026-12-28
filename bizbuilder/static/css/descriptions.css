@@ -1,0 +1,44 @@
+
+.dc-card { min-width: 0; margin-bottom: 14px; }
+.dc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .8rem; }
+.dc-head h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.dc-chip { font-size: .72rem; line-height: 1.4; padding: .1rem .55rem; border-radius: 999px; border: 1px solid var(--line2);
+  color: var(--ink2); white-space: nowrap; }
+.dc-chip.draft { color: var(--gold); border-color: rgba(233,175,69,.45); background: var(--gold-bg); }
+.dc-chip.ok { color: var(--green); border-color: rgba(111,203,130,.45); background: var(--green-bg); }
+.dc-note, .dc-draftline, .dc-hint, .dc-compile, .dc-line, .dc-disc { margin: .35rem 0 0; max-width: 72rem; overflow-wrap: anywhere; }
+.dc-draftline { color: var(--gold); }
+.dc-short { margin: .6rem 0 .25rem; max-width: 72rem; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.dc-long { max-width: 72rem; color: var(--ink2); }
+.dc-summary-copy { overflow: hidden; }
+.dc-summary-text { display: flow-root; overflow-wrap: anywhere; }
+.dc-summary-toggle { margin-top: .4rem; }
+.dc-summary-toggle[hidden] { display: none; }
+.dc-who { margin-top: .45rem; }
+.dc-para { margin: .5rem 0 .4rem; max-width: 72rem; overflow-wrap: anywhere; }
+.dc-pdet { margin: .3rem 0 .2rem; }
+.dc-pdet > summary { cursor: pointer; font-size: .82rem; color: var(--ink2); }
+.dc-params { margin: .3rem 0 .2rem; }
+.dc-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem; }
+.dc-ta { display: block; width: 100%; min-height: 12rem; margin-top: .4rem; box-sizing: border-box; }
+.dc-pend { margin-top: .7rem; padding: .65rem .8rem; border: 1px solid rgba(233,175,69,.45); background: var(--gold-bg);
+  border-radius: var(--r); min-width: 0; overflow-wrap: anywhere; }
+.dc-pline { margin: .25rem 0 0; }
+.dc-warn { margin-top: .4rem; }
+.dc-warn ul { margin: .25rem 0 0 1.1rem; padding: 0; }
+.dc-diff { margin-top: .5rem; }
+.dc-prop .diff { max-height: 300px; margin-top: .4rem; }
+.dc-descprop { margin: .6rem 0 .2rem; }
+.dc-descprop .diff { max-height: 420px; }
+.dc-editor { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid var(--line2); min-width: 0; }
+.dc-banner, .setupnote { margin: 0 0 .5rem; max-width: 72rem; overflow-wrap: anywhere; }
+.dc-acc { margin: .4rem 0 .8rem; min-width: 0; }
+.dc-acc .diff { max-height: 360px; }
+.dc-sub { margin-top: .9rem; min-width: 0; }
+.dc-pgrid { margin-top: .4rem; }
+.dc-preview { margin-top: .4rem; overflow-wrap: anywhere; }
+.dc-cache { margin: .5rem 0 0; }
+
+@media (max-width: 760px) {
+  .dc-actions .btn { flex: 1 1 auto; text-align: center; }
+}

@@ -1,0 +1,5 @@
+# What a build leaves here. The hosted deploy refuses a checkout with any untracked file, so all of it must be named.
+node_modules/
+dist/
+out/
+.venv/

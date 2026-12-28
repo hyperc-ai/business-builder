@@ -1,0 +1,20 @@
+.unsettled-chip {
+  display: inline-block; padding: 0 .45em; margin-left: .35em; border: 1px dashed var(--ink3); border-radius: 999px;
+  color: var(--ink2); font-size: .76rem; line-height: 1.5; white-space: nowrap; vertical-align: baseline;
+}
+.unsettled-chip.small { font-size: .7rem; padding: 0 .35em; }
+.unsettled-banner {
+  margin: .4rem 0 .6rem; padding: .5rem .7rem; border: 1px dashed var(--ink3); border-radius: 8px;
+  background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(130, 139, 156, .10) 6px 8px);
+  color: var(--ink2); font-size: .86rem;
+}
+.unsettled-hatch {
+  background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(130, 139, 156, .45) 4px 6px) !important;
+  opacity: .75;
+}
+.unsettled-muted, .unsettled-hatch .num { color: var(--ink3); }
+.unsettled-hatch-line { fill: rgba(130, 139, 156, .55); }
+.unsettled-key {
+  display: inline-block; width: 12px; height: 9px; margin-right: .35rem; border: 1px dashed var(--ink3);
+  border-radius: 2px; vertical-align: -1px; flex: none;
+}

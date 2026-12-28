@@ -1,0 +1,25 @@
+# What the bundled Python holds. update_lock.py turns this into locks/<platform>.txt.
+# The first two blocks repeat the app's pyproject.toml (dependencies, and the browser extra); a test keeps them equal.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+httpx>=0.27
+cryptography>=42
+pandas>=2.0
+pyarrow>=14
+numpy>=1.26
+python-docx>=1.1
+python-pptx>=1.0
+
+playwright>=1.44
+
+# Windows only: time zones, and what community/winposix stands on (processes, the terminal).
+tzdata; sys_platform == "win32"
+psutil>=6; sys_platform == "win32"
+pywinpty>=2; sys_platform == "win32"
+
+# local-model: the app's own small model for members without a HyperC key (bizbuilder/local_model.py).
+# XGBRegressor refuses to start without scikit-learn. The plain Linux and Windows builds of xgboost carry GPU code
+# (and nvidia-nccl, 350 MB); the -cpu builds do not. macOS has one build, and it needs no OpenMP library.
+scikit-learn>=1.5
+xgboost-cpu>=3.5; sys_platform != "darwin"
+xgboost>=3.5; sys_platform == "darwin"
