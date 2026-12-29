@@ -13,6 +13,7 @@ const DEFAULTS = Object.freeze({
   keepAwake: true, // no sleep while robots work
   tellUpdates: true, // ask once a day whether a newer version is out
   updateTold: '', // the newest version the member was told about
+  versionKind: '', // "<version> stable" or "<version> preview": what the version that runs was published as
   trayHintShown: false, // "it keeps running" was said once
   bounds: null, // the main window's last place {x, y, width, height}
 });

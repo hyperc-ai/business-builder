@@ -9,9 +9,9 @@
 const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, ipcMain, protocol, session, screen, net, nativeImage, clipboard, powerMonitor, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, ipcMain, protocol, session, screen, nativeImage, clipboard, powerMonitor, powerSaveBlocker } = require('electron');
 
-const { setAutostart, linuxCommand, HIDDEN } = require('./autostart');
+const { setAutostart, linuxCommand, startAfter, HIDDEN } = require('./autostart');
 const { Awake, atWork } = require('./awake');
 const { Backend } = require('./backend');
 const { createLogger, RollingFile } = require('./log');
@@ -20,13 +20,15 @@ const policy = require('./policy');
 const runtime = require('./runtime');
 const { Store } = require('./store');
 const { hasTray } = require('./tray-host');
-const { Updates } = require('./updates');
+const { Updater, placeOf, FILES } = require('./updater');
+const { Updates, newer } = require('./updates');
 const words = require('./words');
 const pkg = require('../package.json');
 
 const NAME = 'HyperC Business Builder';
 const MAC = process.platform === 'darwin';
 const PARTITION = 'persist:app';
+const GITHUB = 'github'; // a session for new versions alone, kept in memory: the desktop's own loads nothing from a network
 const UI_SCHEME = 'hcb-ui';
 const UI_PAGE = `${UI_SCHEME}://app/status.html`;
 const UI_DIR = path.join(__dirname, 'ui');
@@ -68,7 +70,10 @@ let backend = null;
 let appUrl = null; // the app's address, kept while the backend is away: its pages stay its pages
 let awake = null;
 let updates = null;
-let newest = null; // the newer version that can be downloaded
+let news = { newest: null, withdrawn: false, file: null, out: [] }; // the newer version that can be downloaded, and its file for this system
+let updater = null;
+let updateWindow = null; // the small window that shows an update
+let updateWas = 'idle'; // the updater's state before
 let tray = null;
 let trayShows = '';
 let main = null; // the main window
@@ -78,12 +83,16 @@ let coverTimer = null;
 let working = false; // robots are at work
 let missed = 0; // questions in a row that the backend left without an answer
 let installedSeen = null; // what lay on the disk at the last look
-let installedKnown = runtime.installed(process.resourcesPath); // what runs, or what the member was told about
+const startedAs = runtime.installed(process.resourcesPath); // what runs
+let installedKnown = startedAs; // or what the member was told about
+let talking = 0; // open questions about versions: one at a time
+let told = ''; // the news that was told, also where the store cannot keep it
 let closing = false; // the close button was pressed and is being answered
 const lost = new WeakSet(); // second windows whose page could not be loaded
 let quitting = false;
 let finished = false;
 let signInTurn = 0;
+let asking = false; // the member asked for a newer version, and GitHub has not answered yet
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const alive = (win) => Boolean(win) && !win.isDestroyed();
@@ -133,35 +142,182 @@ async function secondStart(other) {
   if (!store || quitting || (await toldOfNewVersion())) return;
   const theirs = other.version;
   if (typeof theirs !== 'string' || !/^[\w.+-]{1,40}$/.test(theirs) || theirs === app.getVersion()) return;
-  const { response } = await dialog.showMessageBox(main, { type: 'question', title: NAME, defaultId: 1, cancelId: 1, noLink: true, ...words.otherVersion(theirs, app.getVersion()) });
-  if (response === 0) app.quit();
+  if ((await question({ type: 'question', defaultId: 1, cancelId: 1, ...words.otherVersion(theirs, app.getVersion()) })) === 0) app.quit();
+}
+
+/** A question about versions; while it is open, tellNews() asks none. */
+async function question(options) {
+  talking += 1;
+  try {
+    const all = { type: 'info', title: NAME, defaultId: 0, noLink: true, ...options };
+    return (await (alive(main) && main.isVisible() ? dialog.showMessageBox(main, all) : dialog.showMessageBox(all))).response;
+  } finally {
+    talking -= 1;
+    setTimeout(tellNews, 1000); // what came meanwhile
+  }
 }
 
 /** Whether a newer package took the place of this one; the member is asked once whether to restart. */
 async function toldOfNewVersion() {
   const now = runtime.installed(process.resourcesPath);
-  if (!now || now === installedKnown || quitting) return false;
+  if (!now || now === installedKnown || quitting || updater?.state.name === 'installing') return false;
   installedKnown = now;
   log.info('another version was installed over this one');
-  const options = { type: 'info', title: NAME, defaultId: 0, cancelId: 1, noLink: true, ...words.newVersion() };
-  const { response } = await (alive(main) && main.isVisible() ? dialog.showMessageBox(main, options) : dialog.showMessageBox(options));
-  if (response === 0 && !quitting) {
-    const [execPath, ...args] = linuxCommand({ packaged: app.isPackaged, launcher: pkg.name, appPath: app.getAppPath() });
-    app.relaunch({ execPath, args });
-    app.quit();
-  }
+  if ((await question({ cancelId: 1, ...words.newVersion() })) === 0) startAgain();
   return true;
 }
 
-/** An answer about new versions. Each is told once, and stays in the menu; not while the app is in the tray only. */
-async function onUpdates(got) {
-  newest = got.newest;
+/** End this app, robots first, and start what lies in its place now. (Linux; on Windows the installer does it.) */
+function startAgain() {
+  if (quitting) return; // the member chose Quit while it was installed: the new version comes at the next start
+  const command = linuxCommand({ packaged: app.isPackaged, launcher: pkg.name, appPath: app.getAppPath() });
+  app.once('quit', () => startAfter(command)); // not before: the member can still change their mind while the robots stop
+  app.quit();
+}
+
+/** An answer about new versions. */
+function onUpdates(got) {
+  news = got;
+  // What was downloaded and waits is not the newest any more, or was taken back. (It stays when only this version became a
+  // stable one, whose members hear of no previews: the member chose it before.)
+  const { name, version } = updater.state;
+  if (['ready', 'asking', 'failed'].includes(name) && (!got.out.includes(version) || (got.newest && newer(got.newest, version)))) {
+    const seen = alive(updateWindow);
+    updater.cancel();
+    if (seen && name !== 'failed' && !got.newest) question(words.takenBack(version, app.getVersion()));
+  }
   buildMenus();
-  const about = got.withdrawn ? `withdrawn ${app.getVersion()}, ${got.newest}` : got.newest;
-  if (!about || quitting || store.get('updateTold') === about || !(alive(main) && main.isVisible())) return;
-  store.set('updateTold', about);
-  const { response } = await dialog.showMessageBox(main, { type: got.withdrawn ? 'warning' : 'info', title: NAME, defaultId: 0, cancelId: 1, noLink: true, ...words.update(got, app.getVersion()) });
-  if (response === 0) ACTIONS.releases();
+  tellNews();
+}
+
+const newsKey = () => (news.withdrawn ? `withdrawn ${app.getVersion()}, ${news.newest}` : news.newest);
+
+/** Each is told once, and stays in the menu. While the app is in the tray only it waits for the window (createMain). */
+async function tellNews() {
+  const key = newsKey();
+  if (!key || asking || talking || quitting || !updater || told === key || store.get('updateTold') === key || !(alive(main) && main.isVisible())) return;
+  if (runtime.installed(process.resourcesPath) !== startedAs) return; // another version lies here already: toldOfNewVersion()
+  const { name, version } = updater.state;
+  if (name === 'idle') await offerUpdate();
+  else if (news.withdrawn && ['ready', 'failed'].includes(name)) {
+    tellOnce(key);
+    if ((await question({ type: 'warning', cancelId: 1, ...words.withdrawnWaiting(version, app.getVersion()) })) === 0 && updater.state.name !== 'idle') showUpdate();
+  }
+}
+
+function tellOnce(key) {
+  told = key;
+  store.set('updateTold', key);
+}
+
+async function offerUpdate() {
+  tellOnce(newsKey());
+  const got = { ...news, file: updater.can(news.file) ? news.file : null };
+  const response = await question({ type: got.withdrawn ? 'warning' : 'info', cancelId: 1, ...words.update(got, app.getVersion()) });
+  if (quitting || response === 1) return;
+  if (response === 0 && got.file) {
+    showUpdate();
+    updater.download(got.file);
+  } else ACTIONS.releases();
+}
+
+/** The menu's entry: what is under way, else the newest version, asked for anew. */
+async function update() {
+  if (asking || quitting) return;
+  if (talking) {
+    showMain(); // the question is there
+    return;
+  }
+  if (updater.state.name !== 'idle') {
+    showUpdate();
+    return;
+  }
+  if (runtime.installed(process.resourcesPath) !== startedAs) {
+    installedKnown = startedAs; // it is here already, and needs a restart only
+    showMain();
+    await toldOfNewVersion();
+    return;
+  }
+  if (!placeHere()) {
+    ACTIONS.releases();
+    return;
+  }
+  asking = true;
+  const answered = await updates.look({ asked: true });
+  asking = false;
+  if (quitting || updater.state.name !== 'idle') return;
+  const some = newsKey(); // from now, or without an answer from before
+  if (some) tellOnce(some); // or the window that is shown now would tell it too
+  showMain();
+  if (some) {
+    await offerUpdate();
+    return;
+  }
+  if ((await question({ cancelId: 0, ...words.noUpdate(answered, app.getVersion()) })) === 1) ACTIONS.releases();
+}
+
+/** What this version was published as when GitHub last said it. */
+function versionKind() {
+  const [version, kind] = store.get('versionKind').split(' ');
+  return version === app.getVersion() && ['stable', 'preview'].includes(kind) ? kind : null;
+}
+
+const placeHere = () => placeOf({ packaged: app.isPackaged, userData: app.getPath('userData'), resourcesPath: process.resourcesPath });
+
+/** News of an update: the taskbar, the menu, the small window. */
+function onUpdater(state) {
+  if (alive(main)) main.setProgressBar(state.name === 'downloading' ? state.got / state.total : ['checking', 'installing'].includes(state.name) ? 2 : -1);
+  buildMenus();
+  if (state.name === 'idle') {
+    if (alive(updateWindow)) updateWindow.destroy();
+  } else if (['ready', 'failed'].includes(state.name) && updateWas !== 'asking' && !quitting) showUpdate({ quietly: true });
+  updateWas = state.name;
+  drawUpdate();
+}
+
+function drawUpdate() {
+  if (alive(updateWindow) && updater.state.name !== 'idle') updateWindow.webContents.send('ui:page', words.updating(updater.state));
+}
+
+/** Closing it stops nothing: the menu brings it back. */
+function showUpdate({ quietly = false } = {}) {
+  if (!alive(updateWindow)) {
+    const win = new BrowserWindow({ ...windowOptions(), width: 560, height: 420, minWidth: 420, minHeight: 320, maximizable: false, fullscreenable: false, show: false, webPreferences: { ...PAGE_PREFS, preload: path.join(UI_DIR, 'preload.js') } });
+    updateWindow = win;
+    win.removeMenu();
+    win.on('closed', () => {
+      if (updateWindow === win) updateWindow = null;
+      updater.later();
+    });
+    win.webContents.loadURL(UI_PAGE).catch((err) => log.error(`the update's page did not load: ${err.message}`));
+  }
+  if (quietly && updateWindow.isVisible()) return;
+  if (quietly) updateWindow.showInactive();
+  else updateWindow.show();
+}
+
+function actUpdate(id) {
+  const { state } = updater;
+  if (id === 'cancel') updater.cancel();
+  else if (id === 'install') installUpdate();
+  else if (id === 'again' && state.name === 'failed') updater.download(state.file);
+  else if (id === 'page') ACTIONS.releases();
+  else if (id === 'later') {
+    if (state.name === 'failed') updater.cancel();
+    else if (alive(updateWindow)) updateWindow.close();
+  }
+}
+
+/** It may have waited for days: a version that was taken back, or is no longer the newest, is not installed. */
+async function installUpdate() {
+  if (asking || updater.state.name !== 'ready') return;
+  await updater.installAfter(async () => {
+    asking = true;
+    await updates.look({ asked: true }); // (onUpdates puts it aside; without an answer it goes on)
+    asking = false;
+    if (quitting) updater.later();
+  });
+  if (!quitting && updater.state.name === 'idle' && news.newest) offerUpdate();
 }
 
 async function onReady() {
@@ -181,12 +337,16 @@ async function onReady() {
     log,
   });
   backend.on('state', onBackend);
-  updates = new Updates({ page: menus.releasesPage(pkg), version: app.getVersion(), fetch: (url, options) => net.fetch(url, options), wanted: () => store.get('tellUpdates'), found: onUpdates, log: (level, text) => log[level](text) });
-  if (app.isPackaged) updates.start();
+  updates = new Updates({ page: menus.releasesPage(pkg), version: app.getVersion(), fetch: (url, options) => session.fromPartition(GITHUB).fetch(url, options), wanted: () => store.get('tellUpdates'), found: onUpdates, named: (version) => FILES[placeHere()?.kind]?.(version) || null, was: versionKind, remember: (kind) => store.set('versionKind', `${app.getVersion()} ${kind}`), log: (level, text) => log[level](text) });
+  updater = new Updater({ page: menus.releasesPage(pkg), place: placeHere, fetch: (url, options) => session.fromPartition(GITHUB).fetch(url, options), changed: onUpdater, restart: startAgain, log: (level, text) => log[level](text), output: path.join(LOGS, 'update.log') });
+  if (app.isPackaged) {
+    updates.start();
+    setTimeout(() => updater.tidy(app.getVersion()), 90000).unref(); // (the installer that started this version is gone by then)
+  }
 
   prepareSessions();
-  ipcMain.on('ui:hello', (event) => fromCover(event) && drawCover());
-  ipcMain.on('ui:act', (event, id) => fromCover(event) && act(id));
+  ipcMain.on('ui:hello', (event) => ({ cover: drawCover, update: drawUpdate })[fromUi(event)]?.());
+  ipcMain.on('ui:act', (event, id) => ({ cover: act, update: actUpdate })[fromUi(event)]?.(id));
   powerMonitor.on('shutdown', (event) => {
     event.preventDefault();
     app.quit();
@@ -350,6 +510,7 @@ function createMain() {
   mainPage = { origin: null, ok: false, problem: null, tries: 0 };
   const win = main;
   const contents = win.webContents;
+  win.on('show', () => setTimeout(tellNews, 1000)); // what came while there was no window
   win.on('close', (event) => {
     if (finished) return;
     event.preventDefault();
@@ -492,12 +653,18 @@ function removeCover() {
   if (focused) main.webContents.focus();
 }
 
-/** Only the desktop's own page, in its own frame, may press a button. */
-function fromCover(event) {
+/** Which of the desktop's own pages this is, or null. */
+function uiOf(contents) {
+  if (cover && contents === cover.webContents) return 'cover';
+  return alive(updateWindow) && contents === updateWindow.webContents ? 'update' : null;
+}
+
+/** Only the desktop's own pages, in their own frame, may press a button. */
+function fromUi(event) {
   const frame = event.senderFrame;
-  const ok = Boolean(cover) && event.sender === cover.webContents && Boolean(frame) && !frame.parent && frame.url === UI_PAGE;
-  if (!ok) log.warn('refused a message from a page that may not send one');
-  return ok;
+  const which = frame && !frame.parent && frame.url === UI_PAGE ? uiOf(event.sender) : null;
+  if (!which) log.warn('refused a message from a page that may not send one');
+  return which;
 }
 
 function act(id) {
@@ -517,6 +684,7 @@ function prepareSessions() {
   const own = session.defaultSession; // the desktop's page
   own.protocol.handle(UI_SCHEME, uiResponse);
   own.webRequest.onBeforeRequest((details, done) => done({ cancel: !/^(?:hcb-ui|devtools):/.test(details.url) }));
+  session.fromPartition(GITHUB).webRequest.onBeforeRequest((details, done) => done({ cancel: !policy.isGithub(details.url) }));
   own.setPermissionRequestHandler((_contents, _permission, done) => done(false));
   own.setPermissionCheckHandler(() => false);
 
@@ -613,7 +781,7 @@ function closeIfBlank(contents) {
 }
 
 function harden(contents) {
-  const isUi = () => Boolean(cover) && contents === cover.webContents;
+  const isUi = () => uiOf(contents) !== null;
 
   function decide(event, url, isMainFrame) {
     const decision = policy.navigationDecision({ url, appUrl, fromUi: isUi(), isMainFrame });
@@ -666,9 +834,10 @@ const ACTIONS = {
   logs: openLogs,
   about,
   releases: () => openExternal(menus.releasesPage(pkg)),
+  update,
   tellUpdates: (on) => {
     store.set('tellUpdates', on);
-    if (!on) newest = null;
+    if (!on) news = { newest: null, withdrawn: false, file: null, out: [] };
     updates.start(on ? 0 : undefined);
     buildMenus();
   },
@@ -738,7 +907,10 @@ function buildMenus() {
     launchAtLogin: store.get('launchAtLogin'),
     releasesPage: menus.releasesPage(pkg),
     tellUpdates: store.get('tellUpdates'),
-    newest,
+    newest: news.newest,
+    withdrawn: news.withdrawn,
+    updating: updater.state.name !== 'idle',
+    updateEntry: words.updateEntry({ newest: news.newest, withdrawn: news.withdrawn, can: news.newest ? updater.can(news.file) : Boolean(placeHere()), state: updater.state }),
   };
   const key = JSON.stringify([v, Boolean(tray)]);
   if (key === trayShows) return;
@@ -765,6 +937,7 @@ async function quit() {
   if (quitting) return;
   quitting = true;
   log.info('quitting');
+  if (['downloading', 'checking'].includes(updater?.state.name)) updater.cancel();
   for (const win of BrowserWindow.getAllWindows()) if (win !== main) win.destroy();
   // from the tray there is no window: one appears only when the stop takes longer than a moment
   const late = setTimeout(() => !(alive(main) && main.isVisible()) && showMain({ quietly: true }), 1500);

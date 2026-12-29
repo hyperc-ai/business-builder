@@ -2,7 +2,7 @@
 
 Electron around the community edition. It starts one child, `python -m hcb_community` (DESIGN.md, section 3), shows the
 page it serves on 127.0.0.1, and stops it with everything it started. No runtime dependencies; nothing here talks to a
-network except the member's browser and mail program, that page, and `src/updates.js`.
+network except the member's browser and mail program, that page, `src/updates.js` and `src/updater.js`.
 
 | | |
 |---|---|
@@ -11,6 +11,7 @@ network except the member's browser and mail program, that page, and `src/update
 | `src/runtime.js` | where Python is; an AppImage copies it once to `~/.local/share/hyperc-business-builder/runtime/current` |
 | `src/ui/` | the one own page: starting, stopped, not answering, stopping, cannot start |
 | `src/updates.js` | asks GitHub once a day whether a newer version is out, unless the member turned it off |
+| `src/updater.js` | downloads that version, checks it and puts it in this one's place, when the member says so |
 | `src/policy.js` | which address may open where, and what a page may do |
 | `packaging/`, `electron-builder.config.js`, `scripts/after-pack.js`, `scripts/mac-sign.js` | installers |
 | `scripts/make-icons.js` | draws the app's own mark (Ċ) for every icon; the same shape is in `src/ui/status.html` |
@@ -40,7 +41,21 @@ npm run smoke:packaged    # a finished package, on any of the three systems
 
 ## Updates
 
-There is no updater: the member installs the newer version over the old one.
+Nothing is downloaded or installed before the member presses a button: **Update now** starts the download, **Install and restart** ends the
+app and starts the new version. The file comes from this repository's release and must have the SHA-256 that the release's `SHA256SUMS`
+names, which must also be the one GitHub counted. It is checked again right before it is installed.
+
+| | How the new version gets there |
+|---|---|
+| Windows | the downloaded installer runs with `--updated`. It asks the app to quit, which stops the robots, and starts the new version |
+| AppImage | the new file takes the old one's place under the old one's name, then the app starts again. The folder must be writable |
+| `.deb` | `pkexec` asks for the password. Root copies the file to a folder of its own, checks that copy and gives it to `apt-get` |
+| Mac, a source checkout, an unpacked folder | the app opens the download page. macOS lets only a signed app replace itself safely |
+
+The checksum lies in the same release as the file. It finds a file that is damaged or was exchanged on its way; it would not help
+against somebody who can publish releases here. That needs signed installers.
+
+`npm run smoke` goes through an update with a stand-in for GitHub ("update now").
 
 - .deb: the running app goes on with its AppArmor profile (`packaging/after-remove.tpl`), sees within two minutes that
   `resources/runtime-id.json` changed, and offers to restart.

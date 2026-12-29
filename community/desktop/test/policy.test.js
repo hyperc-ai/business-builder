@@ -69,3 +69,8 @@ test('the sign-in page is known by its way back to this app', () => {
   assert.equal(policy.isSignIn(url('http://127.0.0.1:8800/other'), appUrl), false);
   assert.equal(policy.isSignIn('https://example.com/', appUrl), false);
 });
+
+test('new versions come from GitHub alone', () => {
+  for (const url of ['https://api.github.com/repos/a/b/releases?per_page=30', 'https://github.com/a/b/releases/download/v1/x', 'https://release-assets.githubusercontent.com/x?y=z', 'https://objects.githubusercontent.com/x']) assert.ok(policy.isGithub(url), url);
+  for (const url of ['http://github.com/a', 'https://github.com.example.com/', 'https://example.com/github.com', 'https://github.com:444/', 'https://xgithub.com/', 'https://a.githubusercontent.com.evil.example/', 'file:///etc/passwd', 'hcb-ui://app/', '']) assert.ok(!policy.isGithub(url), url);
+});

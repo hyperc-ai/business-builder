@@ -205,6 +205,12 @@ test('dependencies: exact versions, from the npm registry, with their hashes; no
   }
 });
 
+test('the Windows installer leaves no copy of itself behind', () => {
+  const macro = read('packaging', 'installer.nsh').match(/!macro customInstall\r?\n([\s\S]*?)!macroend/)[1];
+  assert.match(macro, /Delete "\$LOCALAPPDATA\\\$\{APP_INSTALLER_STORE_FILE\}"/);
+  assert.match(fs.readFileSync(require.resolve('app-builder-lib/templates/nsis/include/installer.nsh'), 'utf8'), /copyFile "\$EXEPATH" "\$LOCALAPPDATA\\\$\{APP_INSTALLER_STORE_FILE\}"/, 'the builder still makes it there');
+});
+
 test('the desktop\'s own page is strict, and the app\'s page gets no bridge', () => {
   const page = read('src', 'ui', 'status.html');
   assert.match(page, /default-src 'none'; script-src 'self'; style-src 'self'/);
@@ -213,6 +219,8 @@ test('the desktop\'s own page is strict, and the app\'s page gets no bridge', ()
   assert.match(page, /<progress [^>]*aria-labelledby="title"/);
   assert.doesNotMatch(read('src', 'ui', 'status.js'), /innerHTML|insertAdjacentHTML/);
   const main = read('src', 'main.js');
-  assert.equal(main.match(/preload:/g).length, 1, 'one preload: the cover\'s');
+  assert.equal(main.match(/preload:/g).length, 2, 'two pages have the bridge: the cover and the update\'s window');
+  assert.equal(main.match(/webContents\.loadURL\(UI_PAGE\)/g).length, 2, 'and both show the desktop\'s own page');
+  assert.match(main, /const isUi = \(\) => uiOf\(contents\) !== null/);
   assert.doesNotMatch(main, /\.loadFile\(|nodeIntegration: true|sandbox: false|contextIsolation: false/);
 });

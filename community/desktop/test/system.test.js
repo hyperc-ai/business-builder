@@ -4,8 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-const { setAutostart, linuxCommand, linuxEntry } = require('../src/autostart');
+const { spawn, spawnSync } = require('node:child_process');
+const { setAutostart, linuxCommand, linuxEntry, startAfter } = require('../src/autostart');
 const { hasTray } = require('../src/tray-host');
 const { scratch } = require('./helpers/backend-kit');
 
@@ -52,4 +52,17 @@ test('a Linux desktop without a tray is known as one', async (t) => {
   answer('(<true>,)');
   assert.equal(await hasTray({ platform: 'linux', env }), true);
   assert.equal(await hasTray({ platform: 'linux', env: { PATH: '/nowhere' } }), false, 'no program to ask with');
+});
+
+test('the app starts again only after its end, and without an AppImage\'s variables', { skip: process.platform !== 'linux' }, async () => {
+  const dir = scratch('again');
+  const old = spawn('sleep', ['0.8']);
+  const env = { ...process.env, APPIMAGE: '/a', APPDIR: '/tmp/.mount_a', ARGV0: 'a', OWD: '/', PATH: `/tmp/.mount_a/usr/bin:${process.env.PATH}` };
+  const file = path.join(dir, 'ran $HOME');
+  startAfter(['/bin/sh', '-c', 'env > "$1"', 'sh', file], { pid: old.pid, env });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!fs.existsSync(file));
+  await new Promise((r) => old.on('exit', r));
+  for (let i = 0; i < 50 && !(fs.existsSync(file) && fs.statSync(file).size); i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /mount_a|^(?:APPIMAGE|APPDIR|ARGV0|OWD)=/m);
 });

@@ -255,13 +255,12 @@ const parts = {
       await again('99.0.0');
       ok('another version that is opened is explained', (await dialogs(1)).endsWith('is still running') && belonging(w).some((p) => p.includes('fake_backend')));
       fs.writeFileSync(path.join(w.dir, 'runtime-id.json'), '{"id":"new","app":"99.0.0"}');
-      await app.main.evaluate(`Object.defineProperty(process, 'resourcesPath', { value: ${JSON.stringify(w.dir)} }), electron.app.relaunch = (o) => { smoke.relaunch = o; }, smoke.answers.push(1), 1`);
+      await app.main.evaluate(`Object.defineProperty(process, 'resourcesPath', { value: ${JSON.stringify(w.dir)} }), process.getBuiltinModule('node:child_process').spawn = (program, args) => { smoke.relaunch = true; console.log('RELAUNCH', JSON.stringify(args.slice(4))); return { on() { return this; }, unref() {} }; }, smoke.answers.push(1), 1`);
       await again('99.0.0');
       ok('a new version that was installed over this one is said', (await dialogs(2)) === 'A new version is installed');
       ok('"Later" goes on', belonging(w).some((p) => p.includes('fake_backend')) && !(await app.main.evaluate('Boolean(smoke.relaunch)')));
       fs.writeFileSync(path.join(w.dir, 'runtime-id.json'), '{"id":"newer","app":"99.0.1"}');
-      await app.main.evaluate('process.once("exit", () => console.log("RELAUNCH", JSON.stringify(smoke.relaunch))), 1');
-      ok('it is noticed without a second start too, and "Restart now" quits', (await app.end(150000)) === 0 && /RELAUNCH \{"execPath":".*electron","args":\[/.test(app.out), app.out.match(/RELAUNCH.*/)?.[0]);
+      ok('it is noticed without a second start too, and "Restart now" quits', (await app.end(150000)) === 0 && /RELAUNCH \[".*electron",/.test(app.out), app.out.match(/RELAUNCH.*/)?.[0]);
       await nothingLeft(w, 'a restart');
 
       app = await start(w);
@@ -274,6 +273,131 @@ const parts = {
       const nobody = spawnSync('xvfb-run', ['-a', ...ELECTRON, '--quit'], { env: w.env, encoding: 'utf8', timeout: 20000 });
       ok('and at once where nothing runs', nobody.status === 0);
       await nothingLeft(w, 'that');
+    } finally {
+      await app.kill();
+      w.remove();
+    }
+  },
+
+  async 'update now'() {
+    const w = fakeWorld('updatenow');
+    const image = path.join(w.dir, 'home', 'Business Builder.AppImage');
+    fs.writeFileSync(image, 'old', { mode: 0o755 });
+    const name = 'HyperC-Business-Builder-99.0.0-linux-x86_64.AppImage';
+    const app = await start(w);
+    try {
+      await app.page(isApp, 'the app\'s page');
+      await app.noCover();
+      // this copy is an AppImage now, and GitHub is a list, a checksum and a file that comes slowly
+      await app.main.evaluate(`(() => {
+        const crypto = process.getBuiltinModule('node:crypto');
+        const data = crypto.randomBytes(4000000);
+        const sum = crypto.createHash('sha256').update(data).digest('hex');
+        Object.assign(smoke, { sum, wrong: true, asked: [] });
+        Object.assign(process.env, { APPIMAGE: ${JSON.stringify(image)}, APPDIR: ${JSON.stringify(w.dir)} });
+        Object.defineProperty(process, 'resourcesPath', { value: ${JSON.stringify(path.join(w.dir, 'resources'))} });
+        Object.defineProperty(electron.app, 'isPackaged', { value: true });
+        process.getBuiltinModule('node:child_process').spawn = (program, args) => { smoke.relaunch = true; console.log('RELAUNCH', JSON.stringify(args.slice(4))); return { on() { return this; }, unref() {} }; };
+        electron.session.fromPartition('github').protocol.handle('https', async ({ url }) => { // below the app's own filter, as the network is
+          smoke.asked.push(url);
+          if (smoke.down) return new Response('', { status: 503 });
+          if (url.includes('api.github.com')) return new Response(JSON.stringify([{ tag_name: 'v' + electron.app.getVersion(), name: 'mine' + (smoke.mine || ''), prerelease: true }, { tag_name: 'v99.0.0', name: smoke.name || '99.0.0', prerelease: true, assets: [{ name: '${name}', state: 'uploaded', size: data.length, digest: 'sha256:' + sum }] }]));
+          if (url.endsWith('SHA256SUMS')) return new Response(sum + '  ${name}\\n');
+          let at = 0;
+          return new Response(new ReadableStream({ async pull(c) {
+            if (at >= data.length) return c.close();
+            await new Promise((r) => setTimeout(r, 150));
+            const piece = Buffer.from(data.subarray(at, at + 200000));
+            if (smoke.wrong) piece[0] ^= 1;
+            c.enqueue(piece);
+            at += 200000;
+          } }));
+        });
+        return true;
+      })()`);
+      ok('the session for new versions reaches GitHub and nothing else', (await app.main.evaluate("electron.session.fromPartition('github').fetch('https://example.com/').then(() => 'reached', (e) => e.message)")).includes('BLOCKED') && !(await app.main.evaluate('smoke.asked.length')));
+      const closed = () => until(async () => !(await app.targets()).some((t) => t.url.startsWith('hcb-ui://')), 'the window to close');
+      const press = () => app.main.evaluate("electron.Menu.getApplicationMenu().getMenuItemById('update').click(), 1");
+      const label = () => app.main.evaluate("electron.Menu.getApplicationMenu().getMenuItemById('update').label");
+      const count = () => app.main.evaluate('smoke.dialogs.length');
+      const hide = (then = '') => app.main.evaluate(`(smoke.win = smoke.win || electron.BrowserWindow.getAllWindows()[0]).hide(), ${then} 1`);
+      const look = async () => { // the switch, off and on, asks at once
+        const asked = await app.main.evaluate('smoke.asked.length');
+        await app.main.evaluate("for (const checked of [false, true]) electron.Menu.getApplicationMenu().getMenuItemById('updates').click({ checked }); 1");
+        await until(async () => (await app.main.evaluate('smoke.asked.length')) > asked, 'the question');
+        await sleep(500);
+      };
+      await hide();
+      await look();
+      const id = path.join(w.dir, 'resources', 'runtime-id.json');
+      fs.mkdirSync(path.dirname(id), { recursive: true });
+      fs.writeFileSync(id, '{"id":"new","app":"99.0.0"}');
+      ok('nobody is asked while there is no window', (await count()) === 0);
+      await app.main.evaluate("smoke.answers.push(1), electron.app.emit('second-instance', {}, [], '', { version: '99.0.0' }), 1");
+      await sleep(3000);
+      ok('a version that lies here already is not offered once more', (await count()) === 1 && (await app.main.evaluate('smoke.dialogs[0]')) === 'A new version is installed');
+      fs.rmSync(id);
+      await hide('smoke.down = true, smoke.answers.push(1),');
+      fs.chmodSync(w.profile, 0o500); // the store cannot keep what was told
+      await press();
+      await sleep(3000);
+      await hide('smoke.win.show(),');
+      await sleep(2000);
+      fs.chmodSync(w.profile, 0o700);
+      ok('news is told once, also without GitHub and with a full disk', (await count()) === 2 && (await app.main.evaluate('smoke.dialogs[1]')) === 'Version 99.0.0 is out', String(await app.main.evaluate('smoke.dialogs')));
+      await app.main.evaluate('smoke.down = false, 1');
+      await press();
+      const small = await app.page((u) => u.startsWith('hcb-ui://app/'), 'the update\'s window');
+      const says = (title) => until(async () => (await small.evaluate("document.getElementById('title').textContent")).includes(title), `"${title}"`);
+      await says('Downloading version 99.0.0');
+      ok('"Update now" downloads, and the app goes on beside it', (await app.main.evaluate('smoke.dialogs.at(-1)')) === 'Version 99.0.0 is out' && belonging(w).some((p) => p.includes('fake_backend')));
+      ok('the menu says so', (await label()) === 'Downloading version 99.0.0…');
+      await until(async () => (await small.evaluate("document.getElementById('bar').value")) > 20, 'some progress');
+      await shot(small, 'update-downloading');
+      await says('could not be downloaded');
+      ok('a file with another checksum is refused in words', (await small.evaluate("document.getElementById('text').textContent")).includes('not the one that was published') && fs.readFileSync(image, 'utf8') === 'old');
+      await shot(small, 'update-refused');
+      await app.main.evaluate('smoke.wrong = false, 1');
+      await small.evaluate("document.querySelector('[data-id=again]').click()");
+      await says('is ready');
+      ok('a checked file waits for the member', fs.readFileSync(image, 'utf8') === 'old' && (await label()) === 'Install version 99.0.0…');
+      await shot(small, 'update-ready');
+      await screen(app, 'update-ready-screen');
+      await small.evaluate("document.querySelector('[data-id=later]').click()").catch(() => {});
+      await closed();
+      await press();
+      const again = await app.page((u) => u.startsWith('hcb-ui://app/'), 'the window again');
+      await until(async () => (await again.evaluate("document.getElementById('title').textContent")).includes('is ready'), 'the same page');
+      ok('"Later" keeps it, and the menu brings it back', true);
+      await again.evaluate("document.querySelector('[data-id=later]').click()").catch(() => {});
+      await closed();
+      await app.main.evaluate("smoke.mine = ' (withdrawn)', 1");
+      const before = await count();
+      await look();
+      const told = await until(async () => (await count()) > before && app.main.evaluate('smoke.dialogs.at(-1)'), 'the words about this version');
+      ok('a member who has an update waiting is told that their own version was withdrawn', told.endsWith('was withdrawn') && !told.includes('99.0.0'), told);
+      const shown = await app.page((u) => u.startsWith('hcb-ui://app/'), 'the waiting update');
+      await shown.evaluate("document.querySelector('[data-id=later]').click()").catch(() => {});
+      await closed();
+      await app.main.evaluate("smoke.mine = '', 1");
+      await app.main.evaluate("smoke.name = 'WITHDRAWN 99.0.0', 1");
+      await press();
+      const third = await app.page((u) => u.startsWith('hcb-ui://app/'), 'the window once more');
+      await until(() => third.evaluate("Boolean(document.querySelector('[data-id=install]'))"), 'its button');
+      await third.evaluate("document.querySelector('[data-id=install]').click()").catch(() => {});
+      await until(async () => (await app.main.evaluate('smoke.dialogs.at(-1)')) === 'Version 99.0.0 was withdrawn', 'the words about it');
+      ok('a version that was taken back meanwhile is not installed, and that is said', fs.readFileSync(image, 'utf8') === 'old' && (await label()) === 'Check for a new version');
+      await closed();
+      await app.main.evaluate("smoke.name = '', 1");
+      await press();
+      const last = await app.page((u) => u.startsWith('hcb-ui://app/'), 'the window after that');
+      await until(() => last.evaluate("Boolean(document.querySelector('[data-id=install]'))"), 'the checked file again');
+      await app.main.evaluate(`Object.defineProperty(process, 'execPath', { value: ${JSON.stringify(path.join(w.dir, 'app'))} }), 1`);
+      const sum = await app.main.evaluate('smoke.sum');
+      await last.evaluate("document.querySelector('[data-id=install]').click()").catch(() => {}); // (it may close before it answers)
+      ok('"Install and restart" stops the robots, quits and starts the same path again', (await app.end(45000)) === 0 && app.out.includes(`RELAUNCH [${JSON.stringify(image)}]`), app.out.match(/RELAUNCH.*/)?.[0]);
+      ok('the new version lies in the old one\'s place, and nothing beside it', require('node:crypto').createHash('sha256').update(fs.readFileSync(image)).digest('hex') === sum && !fs.readdirSync(path.dirname(image)).some((n) => n.includes('99.0.0')));
+      await nothingLeft(w, 'an update');
     } finally {
       await app.kill();
       w.remove();

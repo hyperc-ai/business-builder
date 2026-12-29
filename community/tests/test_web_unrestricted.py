@@ -159,8 +159,12 @@ def test_a_chat_without_a_model_leads_to_the_models(browser, lab):
     tab.answers_with("/api/community/state", needs)
     tab.answers_with(f"/api/businesses/{lab.bid}/chat", lambda s: s.update(available=False, why=why, chats=[], chat=None))
     p = tab.open(f"#/b/{lab.bid}").page
-    p.locator("#chatbtn").click()
     pop = p.locator(".bch-whypop")
+    for _ in range(30):                                          # (the app does nothing on a click before it knows the chat)
+        p.locator("#chatbtn").click()
+        if pop.count():
+            break
+        p.wait_for_timeout(500)
     pop.get_by_text(why).wait_for()
     assert pop.get_by_role("link", name="Open Models").get_attribute("href") == "#/models"
     assert not lab.state()["unrestricted"]["model"]["hyperc"]

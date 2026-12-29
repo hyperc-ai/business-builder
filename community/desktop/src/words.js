@@ -161,8 +161,20 @@ function newVersion() {
   };
 }
 
-/** A newer version can be downloaded, or the one that runs was taken back. */
-function update({ newest, withdrawn }, ours) {
+const COPY = 'This version is a preview. Make a copy of the folders .hyperc-business and hyperc-business in your home folder first.';
+const mb = (bytes) => (bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`);
+
+/** A newer version can be downloaded, or the one that runs was taken back. `file`: the app can put it in place itself. */
+function update({ newest, withdrawn, file }, ours) {
+  if (file) {
+    return {
+      message: withdrawn ? `Version ${ours} was withdrawn` : `Version ${newest} is out`,
+      detail:
+        (withdrawn ? `A serious problem was found in it. Please update to version ${newest}. ` : `You have ${ours}. `) +
+        `The app downloads the new version (${mb(file.size)}) while you go on working, and asks again before it restarts. Your businesses stay.${file.preview ? `\n\n${COPY}` : ''}`,
+      buttons: ['Update now', 'Later', 'Open the download page'],
+    };
+  }
   const page = { buttons: ['Open the download page', 'Later'] };
   if (withdrawn) {
     return {
@@ -172,6 +184,77 @@ function update({ newest, withdrawn }, ours) {
     };
   }
   return { message: `Version ${newest} is out`, detail: `You have ${ours}. Install the new version over this one. Your businesses stay.`, ...page };
+}
+
+/** The member asked for a newer version, and there is none or no answer. */
+function noUpdate(answered, ours) {
+  return answered
+    ? { message: 'No update is available', detail: `You have version ${ours}.`, buttons: ['OK'] }
+    : { message: 'The app could not learn of new versions', detail: 'GitHub gave no answer. Check your connection, or try again in an hour.', buttons: ['OK', 'Open the download page'] };
+}
+
+/** The version that runs was withdrawn, and a newer one was downloaded before. */
+function withdrawnWaiting(version, ours) {
+  return { message: `Version ${ours} was withdrawn`, detail: `A serious problem was found in it. Please install version ${version} now. Your businesses stay.`, buttons: [`Go to version ${version}`, 'Later'] };
+}
+
+/** The version that was downloaded is not offered any more, and nothing newer is. */
+function takenBack(version, ours) {
+  return { message: `Version ${version} was withdrawn`, detail: `It was not installed. You keep version ${ours}.`, buttons: ['OK'] };
+}
+
+const INSTALLS = {
+  win: 'Business Builder closes, and an installer opens it again when it is done. That takes a few minutes.',
+  appimage: 'Business Builder closes and opens again. The first start of a new version takes a few minutes.',
+  deb: 'Your system asks for your password. Then Business Builder closes and opens again. That takes a few minutes.',
+};
+
+/** What the small window of an update says (updater.js): a page like the ones above. */
+function updating(state) {
+  const base = { title: '', text: '', actions: [], busy: false, progress: null, log: [] };
+  switch (state.name) {
+    case 'downloading':
+      return {
+        ...base,
+        busy: true,
+        progress: state.got / state.total,
+        title: `Downloading version ${state.version}`,
+        text: `${mb(state.got)} of ${mb(state.total)}. You can go on working, and close this window.`,
+        actions: [{ id: 'cancel', label: 'Cancel' }],
+      };
+    case 'checking':
+      return { ...base, busy: true, title: `Checking version ${state.version}`, text: 'The app compares the file with the checksum that was published with it.' };
+    case 'ready':
+      return {
+        ...base,
+        title: `Version ${state.version} is ready`,
+        text: `${INSTALLS[state.kind]} Robots that are at work stop and then go on. Save what you are typing first.${state.preview ? ` ${COPY}` : ''}`,
+        actions: [{ id: 'install', label: 'Install and restart', primary: true }, { id: 'later', label: 'Later' }],
+      };
+    case 'asking':
+      return { ...base, busy: true, title: `Installing version ${state.version}`, text: 'The app asks GitHub whether this is still the right version.', actions: [{ id: 'later', label: 'Later' }] };
+    case 'installing':
+      return { ...base, busy: true, title: `Installing version ${state.version}`, text: state.kind === 'deb' ? 'Your system asks for your password. Please do not turn the computer off.' : 'Business Builder closes in a moment. Please do not turn the computer off.' };
+    case 'failed':
+      return {
+        ...base,
+        title: `Version ${state.version} ${state.step === 'install' ? 'was not installed' : 'could not be downloaded'}`,
+        text: state.why,
+        actions: [...(state.final ? [] : [{ id: 'again', label: 'Try again', primary: true }]), { id: 'page', label: 'Open the download page', primary: state.final }, { id: 'later', label: 'Close' }],
+      };
+    default:
+      return base;
+  }
+}
+
+/** The menu's entry for a newer version. `can`: the app can put it in place itself. */
+function updateEntry({ newest, withdrawn = false, can, state }) {
+  if (['downloading', 'checking'].includes(state.name)) return `Downloading version ${state.version}…`;
+  if (['asking', 'installing'].includes(state.name)) return `Installing version ${state.version}…`;
+  if (state.name === 'ready') return `Install version ${state.version}…`;
+  if (!newest && withdrawn) return 'This version was withdrawn…';
+  if (!newest) return can ? 'Check for a new version' : 'Get the newest version';
+  return can ? `Update to version ${newest}…` : `Get version ${newest}`;
 }
 
 /** Another version was opened: two cannot run at once, and it is this one that goes on. */
@@ -192,4 +275,4 @@ function moveApp() {
   };
 }
 
-module.exports = { page, status, trayHint, closeStops, newVersion, update, otherVersion, moveApp };
+module.exports = { page, status, trayHint, closeStops, newVersion, update, noUpdate, takenBack, withdrawnWaiting, updating, updateEntry, otherVersion, moveApp };

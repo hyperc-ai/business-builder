@@ -185,6 +185,21 @@ def test_the_first_model_is_known_on_every_page(tab, app, fake):
     tab.clean()
 
 
+def test_what_is_missing_goes_while_its_page_is_open(tab, app, fake):
+    """The page is there before the news that there is a model: the notice goes with the news, not at the next page."""
+    ready(app)
+    p = tab.open("#/").page
+    note = p.locator(".hcbc-missing").get_by_text("A model to think with")
+    note.wait_for()
+    news = """() => import("/community/web/shared.js").then(m => m.loadState())"""
+    p.evaluate(news)
+    assert note.count() == 1                                     # the same news leaves it, once
+    own_model(app, fake)
+    p.evaluate(news)
+    note.wait_for(state="detached")
+    tab.clean()
+
+
 def test_why_a_model_cannot_work(tab, app):
     """The reason the member can change comes first: a test of a model with a short context fails for that very reason."""
     ready(app)

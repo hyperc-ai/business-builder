@@ -31,7 +31,7 @@
           button.className = action.primary ? 'primary' : '';
           button.dataset.id = action.id;
           button.addEventListener('click', () => {
-            if (action.id !== 'logs') button.disabled = true;
+            if (action.id !== 'logs' && action.id !== 'page') button.disabled = true;
             window.hcbUi.act(action.id);
           });
           return button;

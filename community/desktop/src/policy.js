@@ -17,6 +17,16 @@ function originOf(url) {
   }
 }
 
+/** Where new versions come from (updates.js, updater.js): GitHub, and the place it sends a download to. */
+function isGithub(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && !u.port && /^(?:(?:api\.)?github\.com|[\w-]+\.githubusercontent\.com)$/.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function sameOrigin(url, appUrl) {
   const origin = originOf(url);
   return origin !== null && origin === originOf(appUrl);
@@ -97,4 +107,4 @@ function isPassingPlace(execPath) {
   return /^\/Volumes\/|\/AppTranslocation\//.test(execPath);
 }
 
-module.exports = { originOf, sameOrigin, isBlank, externalUrl, openDecision, navigationDecision, permissionAllowed, isSignIn, isPassingPlace };
+module.exports = { originOf, isGithub, sameOrigin, isBlank, externalUrl, openDecision, navigationDecision, permissionAllowed, isSignIn, isPassingPlace };

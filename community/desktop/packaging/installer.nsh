@@ -22,6 +22,15 @@ Var pid
   !insertmacro _CHECK_APP_RUNNING
 !macroend
 
+; The builder's script keeps a copy of every installer, 600 MB, for an updater that this app does not have (src/updater.js).
+!macro customInstall
+  !ifdef APP_INSTALLER_STORE_FILE
+    Delete "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
+    ${GetParent} "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}" $R0
+    RMDir "$R0" ; only when nothing else is in it
+  !endif
+!macroend
+
 ; Not when a new version takes the place of the old one: that runs this uninstaller too.
 !macro customUnInstall
   ${ifNot} ${isUpdated}

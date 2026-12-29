@@ -79,19 +79,45 @@ test('the menus have the switches, and the newest version only when package.json
   for (const mac of [false, true]) {
     const all = ids(menus.application(v, act, { mac }));
     for (const id of ['quit', 'about', 'awake', 'login', 'logs', 'window']) assert.equal(all.filter((x) => x === id).length, 1, `${id} once, mac ${mac}`);
-    assert.ok(!all.includes('releases'));
-    assert.ok(ids(menus.application({ ...v, releasesPage: 'https://example.com/r' }, act, { mac })).includes('releases'));
+    assert.ok(!all.includes('update'));
+    assert.ok(ids(menus.application({ ...v, releasesPage: 'https://example.com/r' }, act, { mac })).includes('update'));
   }
   assert.equal(flat(menus.tray(v, act)).find((i) => i.id === 'awake').checked, true);
   assert.equal(menus.releasesPage({ releasesPage: '' }), null);
   assert.equal(menus.releasesPage({ releasesPage: 'http://example.com/' }), null);
   assert.equal(menus.releasesPage({ releasesPage: 'https://example.com/r' }), 'https://example.com/r');
   assert.ok(listUrl(menus.releasesPage(require('../package.json'))), 'the page of a repository, so that new versions can be told');
-  const found = { ...v, releasesPage: 'https://example.com/r', newest: '2026.1228.1' };
+  const found = { ...v, releasesPage: 'https://example.com/r', newest: '2026.1228.1', updateEntry: 'Get version 2026.1228.1' };
   for (const items of [menus.tray(found, act), menus.application(found, act)]) {
-    assert.equal(flat(items).find((i) => i.id === 'releases').label, 'Get version 2026.1228.1');
+    assert.equal(flat(items).find((i) => i.id === 'update').label, 'Get version 2026.1228.1');
     assert.equal(flat(items).find((i) => i.id === 'updates').checked, true);
   }
+  const shows = (more) => flat(menus.tray({ ...found, newest: null, ...more }, act)).some((i) => i.id === 'update');
+  assert.ok(shows({ updating: true }) && !shows({ updating: false }), 'the tray speaks of a new version only when there is one');
+});
+
+test('the menu says what a press does, and each step of an update has its page', () => {
+  const entry = (newest, can, name = 'idle') => words.updateEntry({ newest, can, state: { name, version: '2.0.0' } });
+  assert.equal(entry('2.0.0', true), 'Update to version 2.0.0…');
+  assert.equal(entry('2.0.0', false), 'Get version 2.0.0');
+  assert.equal(entry(null, true), 'Check for a new version');
+  assert.equal(entry(null, false), 'Get the newest version');
+  assert.match(words.updateEntry({ newest: null, withdrawn: true, can: true, state: { name: 'idle' } }), /withdrawn/);
+  assert.equal(entry('3.0.0', true, 'downloading'), 'Downloading version 2.0.0…');
+  assert.equal(entry('2.0.0', true, 'ready'), 'Install version 2.0.0…');
+  const about = { version: '2.0.0', got: 5e6, total: 6e8, why: 'Why.', step: 'install' };
+  for (const kind of ['win', 'appimage', 'deb']) {
+    for (const name of ['downloading', 'checking', 'ready', 'installing', 'failed']) {
+      const page = words.updating({ ...about, kind, name });
+      assert.ok(page.title.includes('2.0.0') && page.text.length > 3, `${kind} ${name}`);
+      assert.ok(!/undefined|NaN|—/.test(JSON.stringify(page)));
+    }
+  }
+  assert.match(words.updating({ ...about, name: 'ready', kind: 'win', preview: true }).text, /preview.*copy of the folders/);
+  const can = words.update({ newest: '2.0.0', file: { size: 6e8, preview: false } }, '1.0.0');
+  assert.deepEqual(can.buttons, ['Update now', 'Later', 'Open the download page']);
+  assert.match(can.detail, /You have 1\.0\.0\. .*600 MB/);
+  assert.match(words.update({ newest: '2.0.0', withdrawn: true, file: { size: 6e8 } }, '1.0.0').message, /1\.0\.0 was withdrawn/);
 });
 
 test('the right-click menu offers what fits', () => {

@@ -139,12 +139,19 @@ repository, and every one is started and tested before it is published. The Mac 
 you try it, please tell us how it went.
 
 The app tells you when a newer version is out, and when the one you have was withdrawn, as long as **Tell me about new versions** is on
-in its menu. Who has a stable version hears of stable ones only. It never installs anything by itself.
+in its menu. Who has a stable version hears of stable ones only, unless theirs was withdrawn and no other stable one is newer. It never downloads or installs anything before you say so.
 
-To update, download the newer version and install it over the old one. Your businesses stay. On Linux with the `.deb`, an open app
-offers to restart. On Windows the installer closes the app and stops its robots first. On a Mac, and with an AppImage, quit the app
-before you replace it. Make a copy of your two folders
-([below](#where-things-are-and-how-to-remove-the-app)) before you update to a preview.
+On Windows and Linux, press **Update now** in that message, or choose **Check for a new version** in the app's menu. The app downloads the
+new version while you go on working, compares it with the checksum published in `SHA256SUMS`, and refuses a file that is not the same.
+Then press **Install and restart**: the robots stop, the new version takes the old one's place, and the app opens again. With the `.deb`
+your system asks for your password. Your businesses stay. Versions up to 2026.1228.4 have no such button and, because
+of a fault, never tell you of a new version: download a newer one yourself once.
+
+On a Mac, or if you like to do it yourself, download the newer version and install it over the old one. The Windows installer closes the
+app and stops its robots first; with the `.deb` an open app offers to restart; on a Mac, and with an AppImage, quit the app before you
+replace it.
+
+Make a copy of your two folders ([below](#where-things-are-and-how-to-remove-the-app)) before you update to a preview.
 
 ## The first start
 
@@ -250,7 +257,8 @@ The rest depends on what you use:
 | HyperC | new columns for the business's past options, and the robot's notes on them | when a robot asks P34 whether they help, only while you have chosen HyperC's engine |
 | HyperC | your message, the page's address and a picture of the page, unless you uncheck it | when you press **Send feedback** |
 | HyperC | what you look for, buy, publish or write to support | when you use the store, support and other HyperC services |
-| GitHub | a request for the list of releases. It says nothing about you or the app; GitHub sees your internet address | a minute after each start and then once a day, unless you turn off **Tell me about new versions** in the app's menu |
+| GitHub | a request for the list of releases. It says nothing about you or the app; GitHub sees your internet address | a minute after each start and then once a day, unless you turn off **Tell me about new versions** in the app's menu; and when you ask for a new version or install one |
+| GitHub | a request for the new version and its checksum. GitHub sees your internet address and which version you get | when you press **Update now** |
 | your model provider | the prompts and answers of robots and of the Business chat | when they use your own model or your ChatGPT plan. Your HyperC key is never sent there |
 | websites | what any visitor sends, from your own internet address | when robots collect data or work on a site. One of these sites, t5market.com, is HyperC's |
 | Microsoft (Bing) | the words a robot searches for | when a robot searches the web without HyperC's search |
@@ -317,7 +325,8 @@ read again.
 4. Remove the program. Windows: Settings, Apps. Mac: move it from Applications to the Trash. Debian and Ubuntu:
    `sudo apt remove hyperc-business-builder`. AppImage: delete the file.
 5. Your businesses are still there. To delete them too, for good, delete the two folders above.
-6. What is left is small, except on Linux with the AppImage, which keeps a copy of the app's parts (about 2 GB):
+6. What is left is small, except on Linux with the AppImage, which keeps a copy of the app's parts (about 2 GB), and a new version that you
+   downloaded and did not install (600 to 800 MB; with the AppImage a hidden file beside it, `.HyperC-Business-Builder-….AppImage`):
    - Linux: `~/.config/hyperc-business-builder` and `~/.local/share/hyperc-business-builder`
    - Windows: `%APPDATA%\HyperC Business Builder`
    - Mac: `~/Library/Application Support/HyperC Business Builder`

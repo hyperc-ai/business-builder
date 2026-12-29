@@ -277,10 +277,13 @@ const inClaude = () => { const a = S.state.agents || {}; return a.robots === "cl
 
 /** On the first pages: what robots still need before they can work. */
 function missing(main) {
-  if (main.querySelector(":scope > .hcbc-missing")) return;
+  const old = main.querySelector(":scope > .hcbc-missing");
   const model = noModel() || noKey() || needsSecond(), noBrowser = S.state.browser && S.state.browser.state !== "ready";
-  if (!model && !noBrowser) return;
-  main.prepend(h("div", { class: "card hcbc-missing" }, h("h3", null, "Robots still need"),
+  if (!model && !noBrowser) { if (old) old.remove(); return; }
+  const what = JSON.stringify([model, noBrowser, inClaude(), noKey(), out()]);      // (drawn again only when it says something else)
+  if (old && old.dataset.what === what) return;
+  if (old) old.remove();
+  main.prepend(h("div", { class: "card hcbc-missing", "data-what": what }, h("h3", null, "Robots still need"),
     model ? fact("warn", "A model to think with", inClaude() ? "Robots run in Claude Code. The short calls between their steps and the Business chat need a second model." : noKey() ? "Robots are set to a DeepSeek key, and none is saved. Choose a model on the Models page." : out() ? "Add one of your own, or sign in to HyperC to use HyperC's." : "Your free P34 key cannot pay for HyperC's models. Add one of your own.",
       h("div", { class: "row" }, applyTip(h("a", { class: "btn sm primary", href: noKey() ? "#/models" : "#/setup" }, noKey() ? "Open Models" : "Set up my models"), "Choose what your robots think with"))) : null,
     noBrowser ? browserFact() : null));

@@ -49,7 +49,7 @@ function config(platform = target(), env = process.env) {
     extraResources: [{ from: runtimeDir(platform, env), to: 'runtime', filter: ['**/*'] }],
     artifactName: 'HyperC-Business-Builder-${version}-${os}-${arch}.${ext}',
     npmRebuild: false, // no compiled modules here
-    publish: null, // the app only tells of a new version (src/updates.js); it installs nothing before the installers are signed
+    publish: null, // the app finds a new version and puts it in place itself (src/updates.js, src/updater.js)
 
     // Burned into the packed Electron, so that no other program can turn it into a Node runtime (ELECTRON_RUN_AS_NODE,
     // NODE_OPTIONS, --inspect) and act with this app's name and rights; it loads only the app.asar it came with, and

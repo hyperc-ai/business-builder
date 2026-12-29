@@ -24,7 +24,7 @@ function tray(v, act) {
     { id: 'status', label: v.status, enabled: false },
     { type: 'separator' },
     { id: 'open', label: 'Open Business Builder', click: () => act.open() },
-    ...(v.releasesPage && v.newest ? [{ id: 'releases', label: `Get version ${v.newest}`, click: () => act.releases() }] : []),
+    ...(v.releasesPage && (v.newest || v.updating || v.withdrawn) ? [{ id: 'update', label: v.updateEntry, click: () => act.update() }] : []),
     { type: 'separator' },
     ...common(v, act),
     { type: 'separator' },
@@ -33,7 +33,7 @@ function tray(v, act) {
 }
 
 function application(v, act, { mac = false } = {}) {
-  const versions = v.releasesPage ? [{ id: 'releases', label: v.newest ? `Get version ${v.newest}` : 'Get the newest version', click: () => act.releases() }] : [];
+  const versions = v.releasesPage ? [{ id: 'update', label: v.updateEntry, click: () => act.update() }] : [];
   const about = { id: 'about', label: 'About HyperC Business Builder', click: () => act.about() };
   const newWindow = { id: 'window', label: 'New window', accelerator: 'CmdOrCtrl+Shift+N', click: () => act.newWindow() };
   const first = mac

@@ -1,9 +1,12 @@
 'use strict';
 // "Start at login" on the three systems. Windows and macOS have a call for it; Linux reads ~/.config/autostart.
+// And how Linux starts the app again after its end.
 
+const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { dropMount } = require('./runtime');
 
 const HIDDEN = '--hidden'; // started by the computer, not by the member: no window, only the tray
 const LINUX_FILE = 'hyperc-business-builder.desktop';
@@ -42,6 +45,19 @@ function linuxCommand({ env = process.env, execPath = process.execPath, packaged
   return [fs.existsSync(beside) ? beside : execPath];
 }
 
+/**
+ * Start `command` when the process `pid` has ended. Electron's own way, app.relaunch, waits in a second copy of the
+ * running program, and that lies in an AppImage's mounted folder, which goes with the app. So the system's shell waits.
+ */
+function startAfter(command, { pid = process.pid, env = process.env } = {}) {
+  const clean = { ...env };
+  dropMount(clean, env.APPDIR);
+  for (const key of ['APPIMAGE', 'APPDIR', 'ARGV0', 'OWD']) delete clean[key];
+  // An AppImage stays mounted as long as anybody holds a certain open file of the old app: the shell lets go of them all.
+  const wait = 'exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; pid=$1; shift; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; exec "$@"';
+  childProcess.spawn('/bin/sh', ['-c', wait, 'sh', String(pid), ...command], { env: clean, cwd: os.homedir(), detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+}
+
 /** Turn it on or off. Throws when the system refuses. */
 function setAutostart(on, { app, platform = process.platform, env = process.env, launcher = '' }) {
   if (platform === 'linux') {
@@ -57,4 +73,4 @@ function setAutostart(on, { app, platform = process.platform, env = process.env,
   app.setLoginItemSettings({ openAtLogin: on, args: platform === 'win32' ? [HIDDEN] : [] });
 }
 
-module.exports = { setAutostart, linuxCommand, linuxEntry, linuxFile, HIDDEN };
+module.exports = { setAutostart, linuxCommand, linuxEntry, linuxFile, startAfter, HIDDEN };
