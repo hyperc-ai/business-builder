@@ -26,13 +26,17 @@ if TYPE_CHECKING:
     import pandas as pd
 
 CONTRACT_MENU_COLS = {"key", "menu", "T", "qty", "unit_cost", "unit_price", "T_lead", "historically_available",
-                      "historically_chosen", "profit"}
+                      "historically_chosen", "profit", "profit_source"}
 CONTRACT_SALES_COLS = {"key", "T", "qty", "menu", "T_signal_delay", "price", "unit_holding_cost", "unit_fee"}
 LABEL_COLS = ("label_source", "label_method")
 SALE_COLS = ("sale_source", "sale_method")
 LABEL_CLASSES = ("observed", "calculated", "speculated", "ours")
 UNSTATED, NO_OUTCOME = "unstated", "none"
 NOT_FEATURES = CONTRACT_MENU_COLS | set(LABEL_COLS)
+PROFIT_SOURCE = "profit_source"
+PROFIT_SOURCES = ("observed", "calculated", "estimated", "observed")
+OWN_SOURCE = "own"
+NOT_SENT = (*LABEL_COLS, PROFIT_SOURCE)
 POLICIES = ("all", "observed")
 TABLES = ("menus", "current_menu", "sales", "catalog")
 LIVE = ("grounding", "queued", "processing")
@@ -720,8 +724,8 @@ def norm_window(w: Any) -> dict:
                 return {"menus": v, "share": w["share"]}
             if k == "menus" and _anchor(w.get("from")) is not None:
                 return {"menus": v, "from": _anchor(w["from"])}
-            if k == "rows" and w.get("cap") is True and v == AUTO_CAP_ROWS:
-                return cap_spec(w.get("horizon"))
+            if k == "rows" and w.get("cap") is True and _is_cap(v):
+                return {**cap_spec(w.get("horizon")), "rows": v}
             return {k: v}
     if _share(w.get("share")):
         return {"share": w["share"]}
@@ -775,9 +779,51 @@ def _pos_int(v: Any) -> int | None:
     return v if isinstance(v, int) and v > 0 else None
 
 
-def cap_spec(horizon: Any = None) -> dict:
-    h = _pos_int(horizon)
-    return {**AUTO_CAP, "horizon": h} if h else dict(AUTO_CAP)
+def cap_rows(current: Any = None) -> int:
+    step, cur = P34_MAX_MENU_ROWS - AUTO_CAP_ROWS, _pos_int(current) or 0
+    if step <= 0 or cur <= step:
+        return AUTO_CAP_ROWS
+    return max(step, P34_MAX_MENU_ROWS - -(-cur // step) * step)
+
+
+def _is_cap(rows: int) -> bool:
+    """Whether `rows` is one of the caps cap_rows gives (AUTO_CAP_ROWS, or lower by whole steps)."""
+    step = P34_MAX_MENU_ROWS - AUTO_CAP_ROWS
+    return rows == AUTO_CAP_ROWS or 0 < step <= rows < AUTO_CAP_ROWS and (P34_MAX_MENU_ROWS - rows) % step == 0
+
+
+def needs_cap(rows: Any, current: Any = None) -> bool:
+    rows = int(rows or 0)
+    if rows > AUTO_CAP_ROWS or rows <= P34_MAX_MENU_ROWS // 2:
+        return rows > AUTO_CAP_ROWS
+    cur = _pos_int(current() if callable(current) else current) or 0
+    return rows > cap_rows(cur) and rows + cur > P34_MAX_MENU_ROWS
+
+
+def current_rows(folder: str | pathlib.Path) -> int | None:
+    try:
+        path, key = table_path(folder, "current_menu"), str(pathlib.Path(folder))
+        name = "current_menu" if path else "menus"
+        sig = file_sig(path or table_path(folder, "menus"))
+        with _measure_lock:
+            hit, scanned = _measured.get(key), _scanned.get(key)
+        if hit and sig is not None and hit[0][TABLES.index(name)] == sig:
+            return int((hit[1].get("current") or {}).get("rows") or 0)
+        if path and path.suffix == ".parquet":
+            import pyarrow.parquet as pq
+            return int(pq.read_metadata(path).num_rows)
+        if path:
+            return int(_table_scan(path, ("key",))["rows"]) if path.suffix == ".csv" else None
+        if scanned and sig is not None and scanned[0] == sig:
+            return int((scanned[1].task or {}).get("rows") or 0)
+    except Exception:
+        pass
+    return None
+
+
+def cap_spec(horizon: Any = None, current: Any = None) -> dict:
+    h, cap = _pos_int(horizon), {**AUTO_CAP, "rows": cap_rows(current)}
+    return {**cap, "horizon": h} if h else cap
 
 
 def cap_horizon(window: Any) -> int | None:
@@ -1135,7 +1181,7 @@ def label_codes(col: Any):
 
 def label_request(menus: pd.DataFrame | None, sales: pd.DataFrame | None, policy: Any = None,
                   stats: dict | None = None, blank: Any = (), risk: Any = None, *, reasons: list | None = None,
-                  balance=None) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
+                  balance=None, source: int = 0) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
     import numpy as np
     why = None
     policy = norm_policy(policy)
@@ -1201,9 +1247,13 @@ def label_request(menus: pd.DataFrame | None, sales: pd.DataFrame | None, policy
                 balance.add(menus)
             except Exception as e:
                 balance.broken = f"{type(e).__name__}: {e}"
-        for c in LABEL_COLS:
+        for c in NOT_SENT:
             if c in cols:
                 del menus[c]
+        if source:
+            said = lab & ~(menus["T"] == 0).to_numpy(dtype=bool, na_value=False) if "T" in cols else lab
+            words = (*PROFIT_SOURCES[:-1], OWN_SOURCE) if source == 2 else PROFIT_SOURCES
+            menus[PROFIT_SOURCE] = np.array([*words, None], dtype=object)[np.where(said, codes, n_cls)]
     if sales is not None:
         if cut is not None and cut.refs and len(sales):
             gone = cut.sales_gone(sales)
@@ -1292,7 +1342,7 @@ def resolve_window(folder: str | pathlib.Path, window: Any, horizon: Any = None)
         win = {"menus": window_menus(win, sizes), "share": win["share"]}
     elif "from" in win and "menus" not in win and ids is not None:
         win = _from_resolved(win, sizes, ids)
-    return _capped(win, sizes, ids, horizon)
+    return _capped(win, sizes, ids, horizon, lambda: current_rows(folder))
 
 
 def _from_resolved(win: dict, sizes, ids) -> dict:
@@ -1342,10 +1392,10 @@ def from_state(folder: str | pathlib.Path, window: Any) -> dict | None:
     return {"menus": int(k), "raw": int(raw), "total": int(len(sizes)), "missing": from_missing(probe, ids)}
 
 
-def _capped(win: dict, sizes, ids=None, horizon: Any = None) -> dict:
-    if win.get("cap") or int(sizes[:window_menus(win, sizes, ids)].sum()) <= AUTO_CAP_ROWS:
+def _capped(win: dict, sizes, ids=None, horizon: Any = None, current: Any = None) -> dict:
+    if win.get("cap") or not needs_cap(sizes[:window_menus(win, sizes, ids)].sum(), current):
         return win
-    return cap_spec(None if win else horizon)
+    return cap_spec(None if win else horizon, current() if callable(current) else current)
 
 
 def capped(folder: str | pathlib.Path, window: Any, horizon: Any = None) -> dict:
@@ -1354,7 +1404,8 @@ def capped(folder: str | pathlib.Path, window: Any, horizon: Any = None) -> dict
         hit = _history_index(folder)
     except Exception:
         return win
-    return win if hit is None or not len(hit[0]) else _capped(win, hit[0], hit[1], horizon)
+    return win if hit is None or not len(hit[0]) else \
+        _capped(win, hit[0], hit[1], horizon, lambda: current_rows(folder))
 
 
 def _nz(v: Any) -> Any:
@@ -1425,10 +1476,11 @@ def measure(folder: str | pathlib.Path, *, force: bool = False, window: Any = No
     if win and idx is not None and out.get("history"):
         out["window"] = {"spec": win, "history": _window_counts_marked(idx, win, hz),
                          "menus_total": int(len(idx["sizes"])), "rows_total": int(out["history"].get("rows") or 0)}
-    cw = _capped(win, idx["sizes"], idx.get("ids")) if idx is not None and out.get("history") and len(idx["sizes"]) \
-        else {}
+    cur = (out.get("current") or {}).get("rows")
+    cw = _capped(win, idx["sizes"], idx.get("ids"), current=cur) \
+        if idx is not None and out.get("history") and len(idx["sizes"]) else {}
     if cw.get("cap") and not win:
-        cw = cap_spec(_horizon_for(horizon, bid, win))
+        cw = cap_spec(_horizon_for(horizon, bid, win), cur)
     if cw.get("cap"):
         out["capped"] = {"history": _window_counts_marked(idx, cw, hz), "menus_total": int(len(idx["sizes"])),
                          **({"horizon": cw["horizon"]} if cw.get("horizon") else {})}
@@ -2526,7 +2578,7 @@ def readiness(m: dict, key_type: str | None = None) -> list[dict]:
         tail = ""
         if more > n and cw.get("history"):
             tail = HISTORY_WORDS["deep_cap_whole_settled" if cw.get("horizon") else "deep_cap_whole"].format(
-                whole=more, cap=AUTO_CAP_ROWS)
+                whole=more, cap=cap_rows(c.get("rows")))
         elif more > n and sent:
             tail = HISTORY_WORDS["deep_amount_settled" if lu else "deep_amount"].format(whole=more)
         if lu:
@@ -2598,11 +2650,11 @@ def readiness(m: dict, key_type: str | None = None) -> list[dict]:
     elif total > P34_MAX_MENU_ROWS and (w.get("spec") or {}).get("cap"):
         add(f"Request ≤ {P34_MAX_MENU_ROWS:,} menu rows", False,
             f"{total:,} rows (history + current) — over the {P34_MAX_MENU_ROWS:,} rows P34's grounding takes in one "
-            "fit: " + CAP_REMEDY.format(cap=AUTO_CAP_ROWS))
+            "fit: " + CAP_REMEDY.format(cap=w["spec"]["rows"]))
     elif total > P34_MAX_MENU_ROWS:
         add(f"Request ≤ {P34_MAX_MENU_ROWS:,} menu rows", False,
             f"{total:,} rows (history + current) — over the {P34_MAX_MENU_ROWS:,} rows P34's grounding takes in one "
-            f"fit: the app sends only the newest whole menus up to {AUTO_CAP_ROWS:,} rows by itself"
+            f"fit: the app sends only the newest whole menus up to {cap_rows(c.get('rows')):,} rows by itself"
             + ROWS_REMEDY.replace("can choose less data", "can choose even less"), "warn")
     else:
         add("Request size", total <= LARGE_REQUEST_ROWS if total else None,
@@ -2812,6 +2864,73 @@ def v3_capabilities(*, refresh: bool = False) -> dict | None:
     return doc
 
 
+_v1_cache: dict = {}
+
+
+def v1_capabilities() -> dict:
+    base = base_url(API_V1)
+    hit = _v1_cache.get(base)
+    if hit and time.time() - hit["at"] < V3_AVAILABLE_S:
+        return hit["doc"]
+    doc: dict = hit["doc"] if hit else {}
+    from . import outbound
+    try:
+        r = outbound.get(f"{base}/", headers=_headers(), timeout=20)
+        if r.status_code < 500:
+            data = r.json() if r.status_code == 200 else None
+            doc = data if isinstance(data, dict) else {}
+    except httpx.HTTPError:
+        pass
+    except ValueError:
+        doc = {}
+    _v1_cache[base] = {"at": time.time(), "doc": doc}
+    return doc
+
+
+def profit_source_on() -> bool:
+    if not _source_wanted() or not _lists_source(v1_capabilities()):
+        return False
+    v3 = v3_capabilities()
+    return v3 is None or _lists_source(v3)
+
+
+def own_source_on() -> bool:
+    v3 = v3_capabilities()
+    return _lists_own(v1_capabilities()) and (v3 is None or _lists_own(v3))
+
+
+def _lists_own(doc: dict) -> bool:
+    words = doc.get("profit_source_values")
+    return isinstance(words, list) and OWN_SOURCE in words
+
+
+def _source_wanted() -> bool:
+    return not config.P34_API_V2_URL and \
+        os.environ.get("HCB_PROFIT_SOURCE", "on").strip().lower() not in ("off", "0", "false", "no")
+
+
+def _lists_source(doc: dict) -> bool:
+    listed = doc.get("menus_optional_columns")
+    return isinstance(listed, list) and PROFIT_SOURCE in listed
+
+
+def source_refused(refusal: Any) -> None:
+    if PROFIT_SOURCE in str(refusal):
+        _v1_cache.clear()
+        _v3_cache.clear()
+
+
+def profit_source_known() -> bool:
+    def fresh(hit: dict | None) -> bool:
+        return bool(hit) and time.time() - hit["at"] < V3_AVAILABLE_S
+    if not _source_wanted():
+        return True
+    hit = _v1_cache.get(base_url(API_V1))
+    if not fresh(hit) or not _lists_source(hit["doc"]):
+        return fresh(hit)
+    return float(db.get_setting("p34_v3_absent_until", 0) or 0) > time.time() or fresh(_v3_cache.get(_v3_key()))
+
+
 def v3_available() -> bool:
     return v3_capabilities() is not None
 
@@ -2959,9 +3078,9 @@ def task_rows(folder: str | pathlib.Path, columns: list | None = None, stats: di
         return None
     if {"T", "menu"} <= set(cur.columns):
         cur = cur[(cur["T"] == 0) & (cur["menu"] == 0)]
-    cur = cur.drop(columns=[c for c in LABEL_COLS if c in cur.columns])
+    cur = cur.drop(columns=[c for c in NOT_SENT if c in cur.columns])
     source_columns = set(cur.columns)
-    names = [str(c[0]) for c in (columns or []) if isinstance(c, (list, tuple)) and c and str(c[0]) not in LABEL_COLS]
+    names = [str(c[0]) for c in (columns or []) if isinstance(c, (list, tuple)) and c and str(c[0]) not in NOT_SENT]
     if names:
         cur = cur.reindex(columns=names)
     if isinstance(stats, dict):
@@ -3552,6 +3671,8 @@ def request_sig(folder: str | pathlib.Path, window: Any = None, policy: Any = No
           else None)
     if ev:
         out["evidence"] = ev
+    if profit_source_on():
+        out[PROFIT_SOURCE] = 2 if own_source_on() else 1
     return out
 
 
@@ -3720,7 +3841,9 @@ def validate(b: dict, *, window: Any = None, send_by: float | None = None, recor
         return _history_refusal(b, e, window=window, policy=policy, blank=blank, risk=risk, record=record, sig=sig,
                                 sent=sent)
     except P34Error as e:
+        source_refused(e.detail)
         raise free_key_refusal(e) or e
+    source_refused(res.get("errors") if isinstance(res, dict) else None)
     _confirm(b, sent, res.get("report") if isinstance(res, dict) else None, "validate", began=sent_at)
     if not record:
         return {**(res if isinstance(res, dict) else {}), "sig": sig, "sent": sent}
@@ -3985,11 +4108,13 @@ def _post_fit(b: dict, *, api: str, v3: dict | None = None, full_refused: str = 
         db.set_setting("p34_v2_absent_until", time.time() + V2_ABSENT_S)
     events.emit("system", f"the P34 fit goes to v1: {why} ({api} answered HTTP {status})", business_id=b.get("id"))
     kw.pop("max_updates", None)
+    ctx = kw.get("submission_context")
+    if isinstance(ctx, dict):
+        ctx["v1_why"] = why
     asked = kw.get("model")
     own = v1_model(asked) if why == V1_SERVES else asked
     if own != asked:
         kw["model"] = own
-        ctx = kw.get("submission_context")
         if isinstance(ctx, dict):
             ctx.update(model=own, model_asked=asked)
         events.emit("system", f"this fit runs P34's v1 model \"{own}\": v1 does not run the progressive model "
@@ -4174,6 +4299,7 @@ def _submit_fit_body(b: dict, *, model: str | None = None, mock: bool = False, r
         if e.status == 422 and b.get("id"):
             from . import descriptions
             descriptions.on_repeated_intake(b, e.detail)
+        source_refused(e.detail)
         raise free_key_refusal(e) or e
     with _submission_lock(b):
         return _record_fit(b, res, api=api, sent=sent, context=context)
@@ -4293,6 +4419,9 @@ def _record_fit(b: dict, res: dict, *, api: str, sent: dict, context: dict, reco
         except Exception as e:
             events.emit("error", f"recording the fit's P34 context failed: {type(e).__name__}: {e}",
                         business_id=b["id"])
+    elif context.get("v1_why") and not mock:
+        from . import p34_context
+        p34_context.on_v1(b, sent_for or context.get("menu_id"), context["v1_why"])
     from . import attempts
     attempts.on_fit_submitted(b, sid, params={"engine": "p34-mock" if mock else "p34", "model": model,
                                               "confidence_correction": cc, "mock": mock, "window": window,

@@ -281,6 +281,10 @@ def decorate(rows: list[dict], *, businesses: dict[str, dict] | None = None, mem
                     r["option_help"] = tips
             except Exception:
                 pass
+    from . import exit_content
+    exit_content.decorate(rows, member)
+    from . import registration
+    registration.decorate(rows, known, member)
     from . import ugs_reask
     ugs_reask.lines(rows)
     return rows
@@ -296,6 +300,13 @@ def history(status: str = "open", q: str = "", bid: str = "", list_: str = "", l
     n = parse_number(q)
     where, args = " WHERE 1=1", []
     found = None
+    from . import registration
+    folded = registration.folded(bid or None) if n is not None or status != "closed" else {}
+    if n is not None:
+        n = folded.get(n, n)
+    elif folded:
+        where += f" AND t.id NOT IN ({','.join('?' * len(folded))})"
+        args += list(folded)
     if n is not None:
         where += " AND t.id=?"
         args.append(n)

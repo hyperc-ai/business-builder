@@ -163,7 +163,7 @@ def unlock_refusal(url: str) -> str:
         from . import vault
         for e in vault.list_entries(include_internal=False):
             h = browser.host_of(str(e.get("url") or ""))
-            if h and browser.same_site(host, h) and (e.get("kind") or "login") in ("login", "code", "totp"):
+            if h and browser.same_site(host, h) and (e.get("kind") or "login") in ("login", "code", "totp", "signin"):
                 return "the member logs in there (a Vault login): read it in the robot's browser"
     except Exception:
         pass

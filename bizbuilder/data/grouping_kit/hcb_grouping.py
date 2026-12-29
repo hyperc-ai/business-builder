@@ -411,7 +411,7 @@ def _key_lines(df: Any, table: str) -> list[bytes]:
     if lack:
         raise GroupingError(f"the {table} table has no {', '.join(lack)} column")
     parts = [df[c].map(str) if c == "key" else df[c].map(_menu_text if c == "menu" else _numtext) for c in cols]
-    return sorted(s.encode() for s in (parts[0] + "\x1f" + parts[1] + "\x1f" + parts[2]).tolist())
+    return sorted(s.encode() for s in (parts[0].astype(str) + "\x1f" + parts[1].astype(str) + "\x1f" + parts[2].astype(str)).tolist())
 
 
 def _write_run(path, lines):
@@ -1595,7 +1595,7 @@ def pairs(items: Any, cfg: Mapping, *, bands: Any = BANDS, n: int = 12, folder: 
 
 
 def _keys(lines: Any, menus: Any) -> Any:
-    return lines.astype(str) + "@" + menus.map(_menu_text)
+    return lines.astype(str) + "@" + menus.map(_menu_text).astype(str)
 
 
 def _buy_venue(cfg: Mapping) -> str:
@@ -2376,21 +2376,21 @@ def _menu_record(table, df_out, members, cfg, folder, prev, fp, g, emb_pin, entr
                                     f"{sorted(lack)[0]}): every menu is built with the kit")
             counts = {fp: len(out_menus) - len(lack), other: len(lack)}
     chk = df_out[~df_out["menu"].map(_menu_text).isin(lack)] if lack else df_out
-    pair = chk["menu"].map(_menu_text) + "\x1f" + chk["key"].astype(str)
-    known_pairs = set((mem["menu"].map(_menu_text) + "\x1f" + mem["key"].astype(str)).tolist())
+    pair = chk["menu"].map(_menu_text).astype(str) + "\x1f" + chk["key"].astype(str)
+    known_pairs = set((mem["menu"].map(_menu_text).astype(str) + "\x1f" + mem["key"].astype(str)).tolist())
     stray = sorted(set(pair.tolist()) - known_pairs)
     if stray:
         raise GroupingError(f"{len(stray)} key(s) are not the key of a line on their menu (e.g. "
                             f"{stray[0].split(chr(31))[1]!r} on menu {stray[0].split(chr(31))[0]}): a key is "
                             f"G.key_of(line, menu)")
-    trip = pair + "\x1f" + chk["qty"].map(_numtext)
+    trip = pair + "\x1f" + chk["qty"].map(_numtext).astype(str)
     if trip.duplicated().any():
         one = trip[trip.duplicated()].iloc[0].split("\x1f")
         raise GroupingError(f"(menu {one[0]}, key {one[1]!r}, qty {one[2]}) is in the table twice: every option "
                             f"is one row")
     units = pd.to_numeric(mem["units"], errors="coerce").fillna(0.0) if "units" in mem.columns else \
         pd.Series(1.0, index=mem.index)
-    cap = units.groupby(mem["menu"].map(_menu_text) + "\x1f" + mem["key"].astype(str), sort=False).sum()
+    cap = units.groupby(mem["menu"].map(_menu_text).astype(str) + "\x1f" + mem["key"].astype(str), sort=False).sum()
     top = pd.to_numeric(chk["qty"], errors="coerce").groupby(pair, sort=False).max()
     over = top[top > cap.reindex(top.index).fillna(0.0) + 1e-6]
     if len(over):

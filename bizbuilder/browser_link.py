@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import datetime as dt
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -71,6 +73,9 @@ FRAME_MAX = 65_535 + 64
 OWN_ID = 1_900_000_000
 OWN_ANSWER_MAX = 65_536
 CLOSE_TABS_S = 8.0
+UPLOAD_PART = 524_288
+UPLOAD_PART_S = 30.0
+UPLOAD_SEND_S = 240.0
 CDP_MAX_UP = 32 * 1024 * 1024
 CDP_MAX_DOWN = 256 * 1024 * 1024
 RECENT_SECRETS = 64
@@ -144,9 +149,20 @@ WORDS = {
     "shot_large": "{words} — `hcb browser shot` without --full takes only what the window shows",
     "print_closed": "the page opened a print preview on the member's computer and Browser Link closed it: printing is "
                     "the member's. If the page must be printed, hand it over: `hcb browser handoff --reason \"…\"`",
-    "chooser_closed": "the page opened a file chooser on the member's computer and Browser Link cancelled it: robots "
-                      "never pick or upload the member's files there. If a file must be uploaded, hand the page over: "
-                      "`hcb browser handoff --reason \"…\"`",
+    "chooser_closed": "the page opened a file window on the member's computer and Browser Link closed it: a robot never "
+                      "uses that window. Files go in with `hcb browser upload SELECTOR` (the file field, or the button "
+                      "you just pressed), as far as the member allows it there: skills/browser-link.md. If they do not, "
+                      "hand the page over: `hcb browser handoff --reason \"…\"`",
+    "upload_link": "the link to the member's computer is not up now: run the command again in a moment",
+    "upload_slow": "the member's computer did not answer in time (a slow connection, or it went to sleep): run the "
+                   "command again later, with fewer or smaller files",
+    "upload_old": "refused: Browser Link on the member's computer is a version that takes no files from robots. Tell the "
+                  "member to update it there. Until then they add the files themselves: `hcb browser handoff --reason "
+                  "\"…\"`",
+    "upload_odd": "the member's computer did not take the file “{name}” as it was sent: run the command again",
+    "upload_path": "“{path}” names no file of an allowed folder. Take it from `hcb browser files`: the folder's id, then the "
+                   "path in it, like f1/lamps/front.jpg",
+    "upload_folder": "“{folder}” is no folder of `hcb browser files`: name it by its id, like f1",
     "menu_download": "Download Browser Link",
     "menu_paired": "Browser Link",
     "menu_tip_none": "A small free program for your computer: a site that blocks HyperC's browsers opens in a "
@@ -159,9 +175,11 @@ WORDS = {
                "in a Chrome window there: your internet address, the logins you make in that window, on your "
                "screen. You choose the sites it may open and you can pause it at any time.",
     "s_leaves": "What leaves your computer: the pages of the sites you allow, as the robots read them, the "
-                "computer's name, system and program version, and the seconds since your last input. Your "
-                "passwords and files stay there, and so does your browser's cookie store: the app never reads or "
-                "writes a cookie there, and the robots never run scripts of their own on your computer. A "
+                "computer's name, system and program version, and the seconds since your last input. If you allow "
+                "uploads: the names of the files in the folders you choose, and the files a robot puts into a page of "
+                "those sites. Your passwords and all other files stay there, and so does your browser's cookie store: "
+                "the app never reads or writes a cookie there, and the robots never run scripts of their own on your "
+                "computer. A "
                 "business's window there saves no passwords, addresses or cards, and keeps no sign-in to Chrome "
                 "itself.",
     "s_download": "Download for {os}",
@@ -190,6 +208,21 @@ WORDS = {
     "s_sites": "Sites your computer opens",
     "s_allowed": "allowed",
     "s_denied": "refused",
+    "s_uploads": "Files robots may upload",
+    "s_uploads_hint": "You change this on your computer: open Browser Link, then Sites.",
+    "u_ask": "Not decided yet. Your computer asks you when a robot wants to upload a file.",
+    "u_off": "No files.",
+    "u_all": "Every kind of file, from Business Builder and from your own folder on the computer.",
+    "u_rules": "{types}, from {places}.",
+    "u_nothing": "No files yet: no folder is chosen, and files from Business Builder are not allowed.",
+    "u_no_type": "No files yet: no kind of file is chosen.",
+    "u_any": "Every kind of file",
+    "u_only": "Only {ext} files",
+    "u_except": "Every kind of file but {ext}",
+    "u_app": "Business Builder",
+    "u_folder": "the folder {names} on the computer",
+    "u_folders": "the folders {names} on the computer",
+    "u_more": "{n} more",
     "s_unavailable": "Browser Link is not available from HyperC right now.",
     "s_no_psl": "Browser Link cannot be used until this app is repaired: its list of public suffixes "
                 "(data/public_suffix_list.json) did not load, and without it no site can be named as your computer "
@@ -1465,7 +1498,8 @@ def note_received(device_id: str, note: str, *, now: float | None = None) -> dic
                 _log(f"takeover for {bid} failed: {type(e).__name__}")
         _fire("takeover", bid)
     elif t == "sites":
-        _sites_note(bid, body.get("allowed"), body.get("denied"), device=device_id, resent=body.get("resent") is True)
+        _sites_note(bid, body.get("allowed"), body.get("denied"), device=device_id, resent=body.get("resent") is True,
+                    uploads=body.get("uploads"))
     return body
 
 
@@ -1561,14 +1595,47 @@ def _serving(bid: str) -> str:
     return next((r["id"] for r in _device_rows() if not r.get("revoked_at")), "")
 
 
-def _sites_note(bid: str, allowed: Any, denied: Any, device: str | None = None, resent: bool = False) -> None:
+UPLOAD_MODES = ("ask", "off", "rules", "all")
+UPLOAD_TYPES = ("any", "only", "except")
+_FOLDER_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def _upload_rule(v: Any) -> dict | None:
+    """One upload rule as the computer sent it, cleaned: {mode, types, ext, app, folders: [{id, name}]} — None for one this version cannot read (a mode of a later program is never shown as another)."""
+    if not isinstance(v, dict):
+        return None
+    mode, types = v.get("mode") or "ask", v.get("types") or "any"
+    if mode not in UPLOAD_MODES or types not in UPLOAD_TYPES:
+        return None
+    ext = [_clean(x, 24).lower().lstrip(".") for x in (v.get("ext") if isinstance(v.get("ext"), list) else [])[:200]]
+    folders = [{"id": str(f["id"]), "name": _clean(f.get("name"), 80) or str(f["id"])}
+               for f in (v.get("folders") if isinstance(v.get("folders"), list) else [])[:100]
+               if isinstance(f, dict) and _FOLDER_ID.match(str(f.get("id") or ""))]
+    return {"mode": mode, "types": types, "ext": list(dict.fromkeys(x for x in ext if x)),
+            "app": v.get("app") is True, "folders": folders}
+
+
+def _upload_rules(v: Any) -> dict | None:
+    """{rule, sites: {site: rule}} of a note or of the computer's own answer; None when it carries none that can be read."""
+    rule = _upload_rule(v.get("rule")) if isinstance(v, dict) else None
+    if rule is None:
+        return None
+    own = v.get("sites") if isinstance(v.get("sites"), dict) else {}
+    sites = {_site_name(s): _upload_rule(r) for s, r in list(own.items())[:500]}
+    return {"rule": rule, "sites": {s: r for s, r in sorted(sites.items()) if s and r and r["mode"] != "ask"}}
+
+
+def _sites_note(bid: str, allowed: Any, denied: Any, device: str | None = None, resent: bool = False,
+                uploads: Any = None) -> None:
     """The business's lists as computer `device` sent them (its `sites` note; None: the one that serves the business now)."""
     a = sorted({x for x in (_site_name(s) for s in (allowed if isinstance(allowed, list) else [])) if x})
     d = sorted({x for x in (_site_name(s) for s in (denied if isinstance(denied, list) else [])) if x} - set(a))
     serving = _serving(bid)
     device = serving if device is None else device
     with _lock:
-        _load_sites().setdefault(bid, {})[device] = {"allowed": a, "denied": d, "at": time.time()}
+        mine = _load_sites().setdefault(bid, {})
+        up = _upload_rules(uploads) or (mine.get(device) or {}).get("uploads")
+        mine[device] = {"allowed": a, "denied": d, "at": time.time(), **({"uploads": up} if up else {})}
     _keep_sites()
     if device == serving and not resent:
         try:
@@ -1585,6 +1652,11 @@ def _sites_of(bid: str) -> dict:
     with _lock:
         rec = (_load_sites().get(bid) or {}).get(serving)
         return dict(rec) if isinstance(rec, dict) else {}
+
+
+def uploads_of(bid: str) -> dict | None:
+    up = _sites_of(bid).get("uploads")
+    return up if isinstance(up, dict) and isinstance(up.get("rule"), dict) else None
 
 
 def _drop_sites_of(device_id: str) -> None:
@@ -1673,6 +1745,9 @@ _HANDED_OFF = "used this page during the hand-off"
 _CHECKING = "Browser Link is still checking this tab"
 _AGAIN = "try again in a moment"
 _LARGE = re.compile(r"Browser Link: screenshots of this page hide the (?:payment )?frame of .* too large to paint")
+_SET_FILES = "DOM.setFileInputFiles"
+UPLOAD_CODES = ("upload_ask", "upload_off", "upload_type", "upload_app", "upload_folder", "upload_file", "upload_size")
+UPLOAD_REFUSED = "upload_refused"
 RULE_CHECKING = "checking"
 _SCRIPT_GONE = "Execution context was destroyed"
 SCRIPT_METHODS = ("Runtime.evaluate", "Runtime.callFunctionOn")
@@ -1681,12 +1756,12 @@ BLOCKED_REPEAT_S = 1.5
 BLOCKED_KEEP = 16
 
 
-def _blocked_since(bid: str, since: float, rule: str | tuple[str, ...] = "", site: str = "") -> dict | None:
+def _blocked_since(bid: str, since: float, rule: str | tuple[str, ...] = "", site: str = "", method: str = "") -> dict | None:
     rules = (rule,) if isinstance(rule, str) else tuple(rule)
 
     def match(b: dict, after: float) -> bool:
         return b["at"] >= after and (not rule or b.get("rule") in rules) and \
-            (not site or not b.get("site") or _site_name(b["site"]) == site)
+            (not site or not b.get("site") or _site_name(b["site"]) == site) and (not method or b.get("method") == method)
 
     def find(after: float) -> dict | None:
         with _lock:
@@ -1701,6 +1776,19 @@ def _blocked_since(bid: str, since: float, rule: str | tuple[str, ...] = "", sit
     if b is None and rule:
         b = find(since - BLOCKED_REPEAT_S)
     return b
+
+
+def _upload_code(bid: str, since: float) -> str:
+    b = _blocked_since(bid, since, "upload", method=_SET_FILES)
+    if b is None:
+        return ""
+    if b["at"] < since:
+        with _lock:
+            codes = {x.get("code") for x in _blocked_hist.get(bid) or [] if x["at"] >= since - BLOCKED_REPEAT_S and
+                     x.get("rule") == "upload" and x.get("method") == _SET_FILES}
+        if len(codes) > 1:
+            return UPLOAD_REFUSED
+    return b.get("code") or UPLOAD_REFUSED
 
 
 def _script_refusal(bid: str, since: float) -> BaseException | None:
@@ -1734,9 +1822,14 @@ def rule_refusal(bid: str, err: BaseException, since: float) -> BaseException | 
     site = _site_name(named.group(1)) if named else ""
     want = "site" if (denied or unknown) else "pace" if pace else "hold" if hold else \
         "handoff" if _HANDOFF in words else RULE_CHECKING if _CHECKING in words else ""
+    if not want and _SET_FILES in str(err) and _AGAIN not in words and (code := _upload_code(bid, since)):
+        from . import browser_forms
+        return browser_forms.FormError(words, code)
     b = _blocked_since(bid, since, (RULE_CHECKING, "site") if want == RULE_CHECKING else want, site)
     if b is None and _AGAIN in words and not want:
         b = _blocked_since(bid, since - BLOCKED_REPEAT_S, "", "")
+    if b is None and _AGAIN in words and str(err).startswith(f"CDPSession.send: Protocol error ({_SET_FILES}): Browser Link"):
+        return browser.Temporary(words)
     if b is None:
         return None
     rule = b.get("rule") or ""
@@ -1754,6 +1847,9 @@ def rule_refusal(bid: str, err: BaseException, since: float) -> BaseException | 
         return ValueError(WORDS["shot_large"].format(words=words))
     return ValueError(words)
 
+
+
+_ANSWER_ID = re.compile(rb'\s*\{\s*"id"\s*:\s*(\d{1,18})\s*[,}]')
 
 
 class _Link:
@@ -1990,8 +2086,12 @@ class _Connector:
     @staticmethod
     def _own_answer(ln: _Link, msg: bytes) -> bool:
         """`msg` answers one of the app's own messages: taken here, a late one too (Playwright's driver fails on an answer to an id it never sent)."""
-        if not ln.own_n or len(msg) > OWN_ANSWER_MAX:
+        if not ln.own_n:
             return False
+        if len(msg) > OWN_ANSWER_MAX:
+            head = _ANSWER_ID.match(msg[:64])
+            if not head or not OWN_ID < int(head.group(1)) <= OWN_ID + ln.own_n:
+                return False
         try:
             obj = json.loads(msg)
             i = obj.get("id")
@@ -2067,6 +2167,8 @@ class _Connector:
             method = _clean(obj.get("method"), 60)
             if method:
                 info["method"] = method
+            if obj.get("code") in UPLOAD_CODES:
+                info["code"] = obj["code"]
             checking = info["rule"] == RULE_CHECKING
             with _lock:
                 if not checking:
@@ -2151,6 +2253,9 @@ class _Connector:
             await _quiet_close(ws, 1000)
         ln.send_cs = ln.recv_cs = None
         ln.pending = []
+        for fut in list(ln.own.values()):
+            if not fut.done():
+                fut.set_exception(ConnectionError("the link ended"))
 
     async def close(self, ln: _Link, why: str) -> None:
         ln.state = "closed"
@@ -2516,6 +2621,141 @@ def open_tab(session_id: str, timeout: float = CLOSE_TABS_S) -> str:
     return str((got.get("result") or {}).get("targetId") or "")
 
 
+
+def _upload_call(bid: str, method: str, params: dict, timeout: float | None = None) -> dict:
+    ln = _live_for(bid)
+    if ln is None or ln.state != "attached":
+        raise browser.Temporary(WORDS["upload_link"])
+    c, since = _connector(), time.time()
+    try:
+        got = c.call(c.own_call(ln, method, params), timeout or UPLOAD_PART_S)
+    except TimeoutError:
+        raise browser.Temporary(WORDS["upload_slow"]) from None
+    except Exception as e:
+        _log(f"{bid}: {method} got no answer ({type(e).__name__})")
+        raise browser.Temporary(WORDS["upload_link"]) from None
+    err = got.get("error")
+    if not err:
+        res = got.get("result")
+        return res if isinstance(res, dict) else {}
+    err = err if isinstance(err, dict) else {}
+    words, data = str(err.get("message") or "")[:1000].strip(), err.get("data")
+    code = str(data.get("code") or "") if isinstance(data, dict) else ""
+    if code.startswith("upload_"):
+        raise Refused(words, code if code in UPLOAD_CODES else UPLOAD_REFUSED)
+    if words.startswith(f"Browser Link does not allow {method}") or "wasn't found" in words:
+        raise Refused(WORDS["upload_old"], "upload_old")
+    ref = rule_refusal(bid, RuntimeError(words), since)
+    if ref is None:
+        ref = browser.Temporary(words) if _AGAIN in words else ValueError(words or WORDS["upload_link"])
+    raise ref
+
+
+def upload_rules(bid: str) -> dict:
+    """The member's upload rules as the computer has them now ({rule, sites}); kept for the screens too."""
+    ln, got = _live_for(bid), _upload_rules(_upload_call(bid, "BrowserLink.uploadRules", {}))
+    if got is None:
+        raise Refused(WORDS["upload_old"], "upload_old")
+    with _lock:
+        rec = (_load_sites().get(bid) or {}).get(ln.device_id if ln else "")
+        new = isinstance(rec, dict) and rec.get("uploads") != got
+        if new:
+            rec["uploads"] = got
+    if new:
+        _keep_sites()
+        _changed()
+    return got
+
+
+def list_uploads(bid: str, site: str, folder: str = "", path: str = "") -> dict:
+    """The folders of the computer whose files robots may upload to `site` ({folders: [{id, name}]}), or — `folder` — what is in one ({folder, path, entries: [{name, dir} | {name, size, modified}], more})."""
+    if folder and not _FOLDER_ID.match(folder):
+        raise ValueError(WORDS["upload_folder"].format(folder=_clean(folder, 60)))
+    got = _upload_call(bid, "BrowserLink.listUploads",
+                       {"site": site, **({"folder": folder} if folder else {}), **({"path": path} if path else {})})
+
+    def one(f: Any) -> dict:
+        f = f if isinstance(f, dict) else {}
+        return {"id": _clean(f.get("id"), 40), "name": _clean(f.get("name"), 200)}
+    if not folder:
+        return {"folders": [one(f) for f in got.get("folders") or []]}
+    return {"folder": one(got.get("folder")), "path": str(got.get("path") or ""), "more": got.get("more") is True,
+            "entries": [{"name": str(e.get("name") or ""), **({"dir": True} if e.get("dir") else {
+                k: e[k] for k in ("size", "modified") if e.get(k) is not None})}
+                for e in got.get("entries") or [] if isinstance(e, dict) and e.get("name")]}
+
+
+def folder_path(path: Any) -> str:
+    """A path inside an allowed folder in its one spelling (a/b/c.jpg); ValueError for one that leaves it or cannot be one."""
+    p = str(path or "")
+    parts = p.split("/")
+    if len(p) > 1000 or "\\" in p or any(ord(ch) < 32 for ch in p) or any(x in ("", ".", "..") for x in parts):
+        raise ValueError(WORDS["upload_path"].format(path=_clean(p, 120)))
+    return p
+
+
+_MIMES = {"webp": "image/webp", "avif": "image/avif", "heic": "image/heic", "heif": "image/heif", "jfif": "image/jpeg"}
+
+
+def folder_file(spec: Any) -> dict:
+    """`f1/lamps/front.jpg`, a robot's name for a file of an allowed folder → {name, mimeType, ref, folder, path}."""
+    folder, _, rest = str(spec or "").partition("/")
+    if not _FOLDER_ID.match(folder) or not rest:
+        raise ValueError(WORDS["upload_path"].format(path=_clean(spec, 120)))
+    try:
+        path = folder_path(rest)
+    except ValueError:
+        raise ValueError(WORDS["upload_path"].format(path=_clean(spec, 120))) from None
+    name = path.rsplit("/", 1)[-1]
+    return {"name": name, "mimeType": _MIMES.get(name.rsplit(".", 1)[-1].lower()) or mimetypes.guess_type(name)[0] or
+            "application/octet-stream",
+            "ref": f"folder:{folder}/{path}", "folder": folder, "path": path}
+
+
+def put_upload(bid: str, site: str, name: str, data: bytes, until: float | None = None) -> str:
+    """A file of the app's sent to the computer in parts, for a page of `site` → its reference (`put:<id>`)."""
+    uid, at, until = "", 0, until or time.time() + UPLOAD_SEND_S
+    while True:
+        part = data[at:at + UPLOAD_PART]
+        left = until - time.time()
+        if left <= 0:
+            raise browser.Temporary(WORDS["upload_slow"])
+        got = _upload_call(bid, "BrowserLink.putUpload", {
+            "site": site, "name": name, "size": len(data), "offset": at, **({"id": uid} if uid else {}),
+            "data": base64.b64encode(part).decode("ascii")}, min(left, UPLOAD_PART_S))
+        uid, at = uid or str(got.get("id") or ""), at + len(part)
+        if not uid or got.get("received") != at or bool(got.get("done")) != (at >= len(data)):
+            raise browser.Temporary(WORDS["upload_odd"].format(name=_clean(name, 80)))
+        if at >= len(data):
+            return f"put:{uid}"
+
+
+def send_files(bid: str, site: str, files: list[dict]) -> list[dict]:
+    until, out = time.time() + UPLOAD_SEND_S, []
+    for folder, path in dict.fromkeys((f["folder"], f["path"].rpartition("/")[0]) for f in files if f.get("ref")):
+        list_uploads(bid, site, folder, path)
+    for f in files:
+        ref = f.get("ref") or put_upload(bid, site, f["name"], f["buffer"], until)
+        out.append({"name": f["name"], "mimeType": f["mimeType"], "ref": ref})
+    return out
+
+
+def chooser_since(bid: str, since: float) -> bool:
+    """Whether the computer closed a file window of a robots' tab since `since`."""
+    with _lock:
+        return any(b.get("method") == "file_chooser" and b["at"] >= since for b in _blocked_hist.get(bid) or [])
+
+
+def chooser_used(bid: str) -> None:
+    with _lock:
+        if kept := [n for n in _closed_notes.get(bid) or [] if n["method"] != "file_chooser"]:
+            _closed_notes[bid] = kept
+        else:
+            _closed_notes.pop(bid, None)
+        if (_blocked.get(bid) or {}).get("method") == "file_chooser":
+            _blocked.pop(bid, None)
+
+
 def close_tabs(session_id: str, target_ids: list[str], keep_window: bool, timeout: float = CLOSE_TABS_S) -> bool:
     """Close robots' tabs of an attached session by their target ids — beside Playwright, from any thread: the browser watchdog's, whose worker waits inside a page that never answers."""
     with _lock:
@@ -2779,6 +3019,41 @@ def sites_view() -> list[dict]:
     return out
 
 
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _some(items: list[str], most: int) -> str:
+    """The first `most` of a list, in words."""
+    return _and(items if len(items) <= most + 1 else [*items[:most], WORDS["u_more"].format(n=len(items) - most)])
+
+
+def upload_line(rule: dict) -> str:
+    """One upload rule in words (the one place that words it)."""
+    if rule["mode"] != "rules":
+        return WORDS[f"u_{rule['mode']}"]
+    if rule["types"] == "only" and not rule["ext"]:
+        return WORDS["u_no_type"]
+    names = [f"“{f['name']}”" for f in rule["folders"]]
+    places = [*([WORDS["u_app"]] if rule["app"] else []),
+              *([WORDS["u_folder" if len(names) == 1 else "u_folders"].format(names=_some(names, 6))] if names else [])]
+    if not places:
+        return WORDS["u_nothing"]
+    ext = [f".{x}" for x in rule["ext"]]
+    types = WORDS["u_any" if rule["types"] == "any" or not ext else f"u_{rule['types']}"]
+    return WORDS["u_rules"].format(types=types.format(ext=_some(ext, 12)) if ext else types, places=" and ".join(places))
+
+
+def uploads_view() -> dict:
+    with _lock:
+        bids = list(_load_sites())
+    rows = [{"business": bid, "name": _business_name(bid), "line": upload_line(up["rule"]),
+             "sites": [{"site": s, "line": upload_line(r)} for s, r in up["sites"].items()]}
+            for bid in bids if (up := uploads_of(bid)) and _is_business(bid)]
+    return {"title": WORDS["s_uploads"], "hint": WORDS["s_uploads_hint"],
+            "rows": sorted(rows, key=lambda r: (r["name"].lower(), r["business"]))} if rows else {}
+
+
 def settings_view() -> dict:
     if not enabled():
         return {}
@@ -2792,6 +3067,7 @@ def settings_view() -> dict:
         bids_kept = list(_load_sites())
     sites = {b: {"allowed": list(v.get("allowed") or []), "denied": list(v.get("denied") or [])}
              for b, v in ((b, _sites_of(b)) for b in bids_kept) if v}
+    uploads = uploads_view()
     return {
         "id": "set-browser-link", "title": WORDS["s_title"], "intro": WORDS["s_intro"], "leaves": WORDS["s_leaves"],
         "available": bool(_seam() or relay() or not_entitled()) and not psl.error(),
@@ -2823,6 +3099,7 @@ def settings_view() -> dict:
              "value": setting("browser_link_offer")}],
         "sites": {"title": WORDS["s_sites"], "allowed": WORDS["s_allowed"], "denied": WORDS["s_denied"],
                   "none": WORDS["s_sites_none"], "rows": sites_view(), "by_business": sites},
+        **({"uploads": uploads} if uploads else {}),
     }
 
 

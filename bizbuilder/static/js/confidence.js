@@ -1,7 +1,7 @@
 import { h } from "./core.js";
 import { sheet } from "./sheet.js";
 
-const CSS_V = "2";
+const CSS_V = "3";
 if (typeof document !== "undefined") sheet("cycle", CSS_V);
 
 export function confidenceTone(value) {

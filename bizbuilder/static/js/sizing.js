@@ -388,7 +388,7 @@ export function sizeBlock(t, b, opts = {}) {
 
   function legend(d) {
     const sw = { confidence: "sz-sw c", variety: "sz-sw v", ladder: "sz-sw l2", random: "sz-sw cloud", estimate: "sz-sw est",
-      full: "sz-sw full", budget: "sz-sw mark", risk: "sz-sw mark", recommended: "sz-sw star" };
+      full: "sz-sw full", budget: "sz-sw mark", risk: "sz-sw mark", available: "sz-sw mark", recommended: "sz-sw star" };
     return h("div", { class: "cy-legend small sz-legend" }, (d.legend || []).map(it =>
       h("span", { class: "cy-key" }, h("i", { class: sw[it.id] || "sz-sw", "aria-hidden": "true" }, it.id === "recommended" ? "★" : ""), it.label.replace(/^★ /, ""))));
   }

@@ -139,6 +139,7 @@ const RENDER = {
     if (c.hint) el.appendChild(h("div", { class: "hint" }, str(c.hint)));
     if (site) el.appendChild(h("div", { class: "site-line" }, t("cred_site", { site })));
     const kind = str(f.kind || ref.kind || "login");
+    if (kind === "mailbox" || kind === "signin" || kind === "phone") { if (c.body) el.appendChild(h("div", { class: "hint" }, str(c.body))); return; }
     const bb = ref.task_id !== undefined && ref.task_id !== null && ref.task_id !== "" && !!ref.vault_name;
     const wantsUrl = !url && !bb && (ref.origin === "paste" || (list ? list.includes("url") : false));
     const user = kind === "api_key" || kind === "code" || kind === "totp" ? null

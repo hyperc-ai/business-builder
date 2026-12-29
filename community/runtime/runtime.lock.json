@@ -140,6 +140,41 @@
    }
   }
  },
+ "jq": {
+  "name": "jq",
+  "version": "1.8.2",
+  "license": "MIT, and the licences of the parts inside",
+  "home": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+  "platforms": {
+   "win-x64": {
+    "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-windows-amd64.exe",
+    "sha256": "a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627",
+    "size": 1035264
+   },
+   "mac-arm64": {
+    "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-macos-arm64",
+    "sha256": "2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e",
+    "size": 841504
+   }
+  },
+  "texts": {
+   "COPYING": {
+    "url": "https://raw.githubusercontent.com/jqlang/jq/jq-1.8.2/COPYING",
+    "sha256": "ad2b4a266b2268939c1446979759706077421cf906a203aa188c6f396e8cfd74",
+    "size": 7887
+   },
+   "oniguruma-COPYING": {
+    "url": "https://raw.githubusercontent.com/kkos/oniguruma/4ef89209a239c1aea328cf13c05a2807e5c146d1/COPYING",
+    "sha256": "70ba5469ea0bab6e18a32d7009068f996503168d27be57747e08da34337ff26f",
+    "size": 1340
+   },
+   "winpthreads-COPYING": {
+    "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v13.0.0/mingw-w64-libraries/winpthreads/COPYING",
+    "sha256": "63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177",
+    "size": 2883
+   }
+  }
+ },
  "mkl": {
   "name": "Intel oneAPI Math Kernel Library, inside PyTorch",
   "version": "2026.2",

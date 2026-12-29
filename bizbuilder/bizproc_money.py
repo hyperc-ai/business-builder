@@ -28,6 +28,8 @@ RECEIVABLE_S = 30 * DAY
 RECEIVABLE_GRACE_S = 3 * DAY
 ROBOT_FIRST_S = 2 * DAY
 QUIET_S = 14 * DAY
+TAKES = "fees_from_sales"
+TAKEN_KINDS = ("charge", "received")
 TOLERANCE_ABS, TOLERANCE = Decimal("0.01"), Decimal("0.005")
 CENT = Decimal("0.01")
 VIEW_ENTRIES, VIEW_STATEMENTS = 100, 20
@@ -37,7 +39,7 @@ WORDS = {
     "kind": {"charge": "Fee or bill", "proceeds": "Sales money", "refund": "Refund", "claim": "Claim",
              "deposit": "Deposit", "paid": "You paid", "received": "They paid you", "adjust": "Correction"},
     "status": {"expected": "Expected, not billed yet", "billed": "Open", "settled": "Settled", "disputed": "Disputed",
-               "void": "Not counted"},
+               "void": "Not counted", "taken": "Taken from your sales money"},
     "statement": {"matched": "Agrees with your records", "differs": "Differs from your records",
                   "accepted": "Accepted by you"},
     "sign": {"charge": "a charge is what you owe the partner: 0 or a negative number",
@@ -77,6 +79,8 @@ WORDS = {
     "pay_done": "Pay it yourself, then press “I paid it”. It records exactly {amount} as paid. The app never pays anyone.",
     "pay_recorded": "You paid {name} {amount}. It is recorded.",
     "pay_agent": "{who} closed “{title}”. Only you can say that a payment was made, so it is open again.",
+    "pay_taken": "Nothing to pay: {name} takes its fees out of your sales money itself.",
+    "pay_was": "What this asked before:",
     "pay_gone": "The item to pay {name} was already put away, so no payment was recorded.",
     "receivable": "{name} owes you {amount} and it is late",
     "receivable_body": "{name} owes you {amount} after everything you owe them. {due}. Ask them when they pay it. When "
@@ -447,9 +451,69 @@ def _stood_for(bill: dict, dated: float | None) -> tuple[list[dict], dict | None
     return min((old, exp, old + exp), key=lambda rows: abs(_sum(rows) - _cents(bill["amount"]))), None
 
 
+def _sold_at(bid: str) -> list[str]:
+    """The sites where the business sells and its money comes in, by its scheme."""
+    from . import scheme
+    steps = ((scheme.latest(bid) or {}).get("doc") or {}).get("steps") or []
+    return [h for s in steps if s.get("side") in ("sell", "both") and
+            s.get("role") in ("liquidation", "payment", "deals") and (h := scheme.host(s.get("url")))]
+
+
+def _own_way(bid: str, partner_id: int) -> str:
+    """Does this partner take its fees out of the sales money it holds for us?"""
+    from . import scheme
+    p = bizproc.partner_rows(bid).get(partner_id) or {}
+    f = (p.get("facts") or {}).get(TAKES)
+    if isinstance(f, dict) and isinstance(f.get("value"), bool):
+        return "said" if f["value"] else "no"
+    site = scheme.host(p.get("site"))
+    return "sells" if site and any(scheme._same_site(site, h) for h in _sold_at(bid)) else ""
+
+
+def _by_itself(way: str, r: dict) -> bool:
+    """The partner sets this entry off against our sales money: nobody pays it by hand."""
+    if way not in ("said", "sells") or not (r["kind"] in TAKEN_KINDS or r["kind"] == "adjust" and r["amount"] < 0):
+        return False
+    return way == "said" or not r["due_at"] or r["due_at"] - r["at"] <= DAY
+
+
+def _take(b: dict, partner_id: int, ccy: str) -> bool:
+    """Book what a partner took out of our sales money as paid."""
+    way = _own_way(b["id"], partner_id)
+    if not way:
+        return False
+    rows = _rows("partner_id=? AND currency=? AND status IN ('billed','settled','disputed')", (partner_id, ccy))
+    counted = [r for r in rows if r["status"] != "settled" or _app(r).get("group") is not None]
+    money_in = [r["at"] for r in counted if r["kind"] == "proceeds" or r["kind"] == "deposit" and not r["due_at"]]
+    since, now, changed = min(money_in) - DAY if money_in else float("inf"), time.time(), False
+    owed = any(r["amount"] > 0 for r in counted)
+    for r in rows:
+        app = _app(r)
+        alone = r["at"] < since and not (owed and r["kind"] == "received")
+        if r["status"] == "billed" and alone and _by_itself(way, r):
+            _write(r, status="settled", settled_at=now, app={**app, "taken": True})
+        elif r["status"] == "settled" and app.get("taken") and (way == "no" or not alone):
+            _write(r, status="billed", settled_at=None, app={k: v for k, v in app.items() if k != "taken"})
+        else:
+            continue
+        changed = True
+    return changed
+
+
+def _to_pay(way: str, rows: list[dict], now: float) -> dict:
+    """The account (`_account`), where what a partner takes by itself is never something to pay."""
+    a = _account(rows, now)
+    if way in ("said", "sells") and a["pay"]:
+        own = _account([r for r in rows if not _by_itself(way, r)], now)
+        if own["pay"] < a["pay"]:
+            a.update(pay=own["pay"], covers=own["covers"])
+    return a
+
+
 def _after(b: dict, partner_id: int, currency: str) -> None:
-    """After every write to an account: settle it when it is even, keep the open payment item true, redraw the tab."""
+    """After every write to an account: book what the partner took by itself, settle the account when it is even, keep the open payment item true, redraw the tab."""
     now = time.time()
+    _take(b, partner_id, currency)
     _square([r for r in _balance_rows(partner_id, currency) if not _held(r, now)])
     if db.q1("SELECT 1 FROM bizproc_entries WHERE partner_id=? AND currency=? AND kind='paid' AND status='expected'",
              (partner_id, currency)):
@@ -765,6 +829,8 @@ def _passed(flow_id: int, key: str, line: str | None = None) -> float:
         frm, dst = at.get(m["frm"]), at.get(m["dst"])
         if m["frm"] == key and m["by"] == "app" and m["ref"].startswith("sold:"):
             here[m["line"]] = here.get(m["line"], 0.0) + m["qty"]
+        elif m["dst"] == key and m["by"] == "app" and m["ref"].startswith("unsold:"):
+            here[m["line"]] = here.get(m["line"], 0.0) - m["qty"]
         if m["frm"] == key and dst is not None and dst > at[key]:
             n[m["line"]] = n.get(m["line"], 0.0) + m["qty"]
         elif frm is not None and dst is not None and dst <= at[key] < frm:
@@ -1026,13 +1092,14 @@ def net(bid: str, now: float | None = None) -> list[dict]:
                    "status='expected')", (bid,)):
         groups.setdefault((r["partner_id"], r["currency"]), []).append(r)
     names = _names(bid) if groups else {}
+    ways = {pid: _own_way(bid, pid) for pid in {k[0] for k in groups}}
     out = []
     for (pid, ccy), rows in groups.items():
         billed = [r for r in rows if r["status"] == "billed"]
-        a = _account(billed, now)
+        a = _to_pay(ways[pid], billed, now)
         exp, dis = ([r for r in rows if r["status"] == st] for st in ("expected", "disputed"))
         first, late = a["first"], a["net"]
-        overdue = bool(first and _late(first, late, now))
+        overdue = bool(first and _late(first, late, now)) and not (late < 0 and first and _by_itself(ways[pid], first))
         if late > 0:
             due = [r for r in billed if not _held(r, now) and (r["kind"] != "deposit" or r["due_at"])]
             late, old = min(late, _sum(due)), _uncovered(due, 1)
@@ -1074,8 +1141,10 @@ def _pay_body(name: str, ccy: str, a: dict, disputed: Decimal) -> str:
 
 def _pay_item(b: dict, partner_id: int, ccy: str, now: float) -> dict | None:
     """The one open item for this account, made, rewritten or put away; what it asks for, or None."""
-    bid = b["id"]
-    a = _account(_balance_rows(partner_id, ccy), now)
+    bid, way = b["id"], _own_way(b["id"], partner_id)
+    if _take(b, partner_id, ccy):
+        events.state(bid, bizproc.SIGNAL)
+    a = _to_pay(way, _balance_rows(partner_id, ccy), now)
     asked = _rows("partner_id=? AND currency=? AND kind='paid' AND ref LIKE ?", (partner_id, ccy, OWN_REF + "pay:%"))
     waiting = [r for r in asked if r["status"] == "expected"]
     ref, ids = f"{PAY_REF}{partner_id}:{ccy}", sorted(r["id"] for r in a["covers"])
@@ -1083,10 +1152,19 @@ def _pay_item(b: dict, partner_id: int, ccy: str, now: float) -> dict | None:
     refused = bool(last and last["status"] == "void" and _app(last).get("dismissed") and
                    _cents(last["amount"]) == a["pay"] and _app(last).get("entries") == ids)
     if not a["pay"] or refused:
+        what = {i for r in waiting for i in _app(r).get("entries") or []}
+        took = not refused and any(r["id"] in what and (_app(r).get("taken") or _by_itself(way, r)) for r in _rows(
+            "partner_id=? AND currency=? AND status IN ('billed','settled')", (partner_id, ccy)))
         for r in waiting:
             _write(r, status="void")
-        for t in db.q("SELECT id FROM tasks WHERE business_id=? AND list='checklist' AND ref=? AND status='open'",
-                      (bid, ref)):
+        for t in db.q("SELECT id, title, body FROM tasks WHERE business_id=? AND list='checklist' AND ref=? AND "
+                      "status='open'", (bid, ref)):
+            if took:
+                said = WORDS["pay_taken"].format(name=_name(b, partner_id))
+                if not t["body"].startswith(said):
+                    db.update("tasks", "id", t["id"], {
+                        "body": f"{said}\n\n{WORDS['pay_was']}\n\n{t['body']}"})
+                    events.emit("supervisor", f"“{t['title']}” is put away. {said}", business_id=bid)
             bizproc.close_task(bid, t["id"], "dismissed")
         return None
     name = _name(b, partner_id)
@@ -1120,8 +1198,9 @@ def pay_tasks(b: dict, now: float | None = None) -> list[dict]:
     """The pass: one checklist item per partner and currency with a net sum due, late money owed to us, statements that agree by now, and what a robot did not settle in time."""
     now = time.time() if now is None else now
     out: list[dict] = []
-    accounts = db.q("SELECT DISTINCT partner_id, currency FROM bizproc_entries WHERE business_id=? AND "
-                    "status IN ('billed','expected')", (b["id"],))
+    accounts = db.q("SELECT DISTINCT partner_id, currency FROM bizproc_entries WHERE business_id=? AND (status IN "
+                    "('billed','expected') OR status='settled' AND json_extract(evidence, '$.app.taken') IS NOT NULL)",
+                    (b["id"],))
     jobs = [lambda a=a: _pay_item(b, a["partner_id"], a["currency"], now) for a in accounts]
     jobs += [lambda: _receivables(b, now), lambda: _rematch(b), lambda: _escalate(b, now)]
     for job in jobs:
@@ -1494,7 +1573,8 @@ def view(b: dict) -> dict:
         entries.append({
             "id": r["id"], "partner": partners.get(r["partner_id"]) or {"id": r["partner_id"], "name": ""},
             "kind": r["kind"], "label": WORDS["kind"][r["kind"]], "amount": r["amount"], "currency": r["currency"],
-            "status": r["status"], "words": WORDS["status"][r["status"]], "ref": vault.redact(r["ref"]),
+            "status": r["status"], "ref": vault.redact(r["ref"]),
+            "words": WORDS["status"]["taken" if r["status"] == "settled" and app.get("taken") else r["status"]],
             "step": r["step"], "flow_id": r["flow_id"], "trade_id": trades.get(r["flow_id"]), "due_at": r["due_at"],
             "at": r["at"], "settled_at": r["settled_at"], "statement_id": r["statement_id"], "by": r["by"],
             "why": vault.redact((app.get("dispute") or {}).get("why") if r["status"] == "disputed" else r["why"]) or "",

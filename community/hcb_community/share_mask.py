@@ -767,6 +767,21 @@ def _here() -> list[str]:
     return out
 
 
+def _details() -> tuple[list[str], list[str]]:
+    """What "Company details & documents" holds: (numbers, birth dates and registrations' passwords, names and addresses).
+    CannotMask when one cannot be read: the app's own lists leave such a one out."""
+    from bizbuilder import db, identity, registration_records
+    have = [identity._stored(r["id"]) for r in db.q("SELECT id FROM identity_profiles")]
+    if any(not isinstance(v, str) for h in have for v in h.values()):
+        raise CannotMask("the company details cannot be read")
+    # (a country or a state says little about who it is, and "California" stands in many a market's text)
+    broad = {"country", "home_country", "region", "home_region", "nationality", "entity_type", "job_title"}
+    people = [v for h in have for k, v in h.items() if k not in broad]
+    people += [f"{h['first_name']} {h['last_name']}" for h in have if h.get("first_name") and h.get("last_name")]
+    passwords = [registration_records.password(r) for r in db.q("SELECT id, secret FROM registrations WHERE secret IS NOT NULL")]
+    return [*identity.secret_values(), *identity.birth_values(), *passwords], people
+
+
 def from_app(extra: Iterable[str] = (), folders: dict[str, str] | None = None) -> Masker:
     """The masker with the member's own secrets and names. CannotMask when any of them cannot be read."""
     import pathlib
@@ -784,7 +799,9 @@ def from_app(extra: Iterable[str] = (), folders: dict[str, str] | None = None) -
             if r["secret"] and not v:
                 raise CannotMask("an entry of the Vault cannot be read")
             values += [v, *(x for x in str(r["notes"] or "").split() if len(x) >= 8 and _classes(x) >= 2)]
-        names = [r["username"] for r in rows] + [app_access.known_owner_name(), *_here()]
+        ours, people = _details()
+        values += ours
+        names = [r["username"] for r in rows] + [app_access.known_owner_name(), *_here(), *people]
         if db.q1("SELECT 1 FROM sqlite_master WHERE type='table' AND name='browser_link_devices'"):
             names += [r["name"] for r in db.q("SELECT name FROM browser_link_devices")]
         places: dict[str, str] = {}

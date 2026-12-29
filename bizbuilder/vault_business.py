@@ -37,8 +37,9 @@ CARD_WORDS = {
     "shared_note": "shared with you",
     "reads": "Its robots asking for “{a}” get “{e}”",
     "hidden": "Not read here: its robots get “{e}” when they ask for “{n}”",
-    "twins": ("May use {n} {kind}s for {site}: {names} — the robots could take either (the automatic ones take “{first}”, "
-              "the first by name). Switch off the one this business should not use."),
+    "twins": ("May use {n} {kind}s for {site}: {names} — the robots could take either (the automatic ones take the one "
+              "saved with the market's own address, else “{first}”, the first by name). Switch off the one this business "
+              "should not use."),
     "ambiguous": ("“{a}”: {names} both answer to it for this business, so its robots read neither — switch off one of "
                   "them."),
     "empty": "No entries in the Vault yet — robots add a checklist item when they need one.",
@@ -68,7 +69,13 @@ DELETE_WORDS = {
     "itself": "“{a}” itself",
     "nothing": "nothing until you save one (they will ask you for it)",
     "line": "Robots of {biz} ask for “{a}” and get this entry; once it is deleted they get {after}.",
+    "recipes": "The sign-in steps {names} use this entry — they stop working until you choose another entry there.",
 }
+SIGNIN_WORDS = {
+    "card_warn": "Sign-in steps “{name}”: step {n} — {why}",
+    "off_breaks": " The sign-in steps {names} can no longer use it for “{biz}”.",
+}
+WARNS_SHOWN = 3
 
 
 
@@ -171,9 +178,11 @@ def browser_note(rows: list[dict | None], who: str) -> str:
 
 
 def delete_note(row: dict, bs: list[dict], rows: list[dict]) -> str:
+    recipes = _recipes_using(row, rows)
+    tail = DELETE_WORDS["recipes"].format(names=", ".join(f"“{r}”" for r in recipes)) if recipes else ""
     names = vault.aliases_of(row)
     if not names:
-        return ""
+        return tail
     before = snapshot(names, bs, rows)
     after = snapshot(names, bs, [r for r in rows if r["name"] != row["name"]])
     nm = _names(bs)
@@ -187,7 +196,79 @@ def delete_note(row: dict, bs: list[dict], rows: list[dict]) -> str:
             after=(DELETE_WORDS["itself"].format(a=a) if now == a else f"“{now}”") if now else DELETE_WORDS["nothing"]))
     if len(lines) > CHANGES_SHOWN + 1:
         lines = lines[:CHANGES_SHOWN] + [CHANGE_WORDS["more"].format(n=len(lines) - CHANGES_SHOWN)]
-    return " ".join(lines)
+    return " ".join([*lines, *([tail] if tail else [])])
+
+
+
+def _recipes_using(row: dict, rows: list[dict]) -> list[str]:
+    """The sign-in steps whose steps name this entry — by its name or a name it answers to."""
+    from . import signin
+    names = {row["name"], *vault.aliases_of(row)}
+    return sorted(r["name"] for r in rows if r.get("kind") == "signin" and r["name"] != row["name"]
+                  and any(signin.uses_entry(r, n) for n in names))
+
+
+def _scope_bids(scope: str | None, bs: list[dict]) -> list[str]:
+    live = _live_ids(bs)
+    return live if vault.is_all(scope) else [x for x in vault.scope_ids(scope) if x in set(live)]
+
+
+def _bad_steps(row: dict, bids: list[str], rows: list[dict], ok: tuple = ()) -> list[tuple[str, dict]]:
+    """[(business id, step)] of each step not in `ok` (default: ok/session) for each business."""
+    from . import signin
+    ok = ok or signin.OK_STATES
+    out = []
+    for bid in bids:
+        for s in signin.steps_for(row, bid, rows)["steps"]:
+            if s["state"] not in ok:
+                out.append((bid, s))
+    return out
+
+
+def _signin_changed() -> None:
+    """Sign-in steps' attempts (signin.vault_changed): beside each autopay.vault_changed."""
+    try:
+        from . import signin
+        signin.vault_changed()
+    except Exception:
+        pass
+
+
+def check_signin_scope(name: str, spec: dict | None, scope: str, url: str = "") -> None:
+    from . import browser_logins, signin
+    bs = _businesses()
+    rows = [r for r in db.q("SELECT * FROM vault") if r["name"] != name]
+    row = {"name": name, "kind": "signin", "url": url, "spec": spec or {}, "scope": scope}
+    nm = _names(bs)
+    for bid, s in _bad_steps(row, _scope_bids(scope, bs), rows, signin.SCOPE_OK_STATES):
+        biz = nm.get(bid, bid)
+        label = browser_logins.label_of(signin.recipe_site(url)) or name
+        if s["state"] == "bot only":
+            raise ValueError(signin.words("scope_bot_only", label=label[:1].upper() + label[1:], n=s["n"],
+                                          entry=s["entry"] or signin.step_name(s), biz=biz))
+        why ="" if s["state"] == "other scope" else f" ({signin.state_words(s, biz)})"
+        raise ValueError(signin.words("scope_refused", label=label[:1].upper() + label[1:], n=s["n"],
+                                      entry=s["entry"] or signin.step_name(s), biz=biz, why=why))
+
+
+def signin_words(row: dict, bs: list[dict], rows: list[dict]) -> dict:
+    from . import signin
+    nm = _names(bs)
+    warns: list[str] = []
+    gate = False
+    for bid, s in _bad_steps(row, _scope_bids(row.get("scope"), bs), rows):
+        if s["state"] == "gate":
+            gate = True
+            continue
+        w = signin.words("steps_warn", n=s["n"], entry=s["entry"] or signin.step_name(s), biz=nm.get(bid, bid),
+                         why=signin.state_words(s, nm.get(bid, bid)))
+        if w not in warns:
+            warns.append(w)
+    if len(warns) > WARNS_SHOWN + 1:
+        warns = warns[:WARNS_SHOWN] + [signin.words("steps_warn_more", n=len(warns) - WARNS_SHOWN)]
+    if gate:
+        warns.append(signin.WORDS["google_gate"])
+    return {"steps_label": signin.steps_label(row), "steps_warn": " ".join(warns)}
 
 
 def page_words(entries: list[dict]) -> dict:
@@ -210,6 +291,13 @@ def page_words(entries: list[dict]) -> dict:
         e["answers_label"] = (f"{PAGE_WORDS['also']} " + ", ".join(f"“{a}”" for a in e.get("answers_to") or [])
                               if e.get("answers_to") else "")
         e["delete_note"] = delete_note(by[e["name"]], bs, rows) if e["name"] in by else ""
+        h = browser.host_of(e.get("url")) if e.get("url") else ""
+        e["site"] = browser.site(h) if h else ""
+        if e.get("kind") == "signin" and e["name"] in by:
+            try:
+                e.update(signin_words(by[e["name"]], bs, rows))
+            except Exception:
+                e.update(steps_label="", steps_warn="")
     return {**PAGE_WORDS, "options": options}
 
 
@@ -272,6 +360,15 @@ def business_view(b: dict) -> dict:
             got = vault.resolve(a, bid, rows)
             if got["via"] == "ambiguous":
                 warnings.append(CARD_WORDS["ambiguous"].format(a=a, names=", ".join(f"“{c}”" for c in got["candidates"])))
+    try:
+        from . import signin
+        for r in rows:
+            if r.get("kind") == "signin" and r["name"] in used:
+                for _, s in _bad_steps(r, [bid], rows):
+                    warnings.append(SIGNIN_WORDS["card_warn"].format(name=r["name"], n=s["n"],
+                                                                     why=signin.state_words(s, b.get("name") or bid)))
+    except Exception:
+        pass
     return {"title": CARD_WORDS["title"], "sub": CARD_WORDS["sub"], "cols": CARD_WORDS["cols"], "entries": entries,
             "warnings": warnings, "empty": CARD_WORDS["empty"] if not entries else "",
             "link": {"label": CARD_WORDS["link"], "url": "#/vault"}}
@@ -286,6 +383,7 @@ def set_may_use(b: dict, name: str, on: bool) -> dict:
     names = [name, *vault.aliases_of(row)]
     moves = involves_aliases(names)
     before = snapshot(names, bs) if moves else {}
+    broken_before = _recipe_steps_ok(row, bid) if not on else set()
     scope, ids, frozen = row["scope"], vault.scope_ids(row["scope"]), 0
     if on and not vault._in_scope(row, bid):
         vault.set_scope(name, [*ids, bid])
@@ -308,14 +406,32 @@ def set_may_use(b: dict, name: str, on: bool) -> dict:
         from . import app as _app
         done = vault.fulfil(name, business_id=bid, answer_fn=_app._answer_task)
     autopay.vault_changed()
+    _signin_changed()
     events.state(bid, "portfolios")
     events.state(bid, "market")
     said = (CARD_WORDS["on" if on else "off"].format(biz=biz, e=name)
             + (CARD_WORDS["frozen"].format(n=frozen) if frozen else "")
             + said_changes(before, after, bs) + browser_note([row], f"“{biz}”"))
+    if broken_before:
+        broken = sorted(broken_before - _recipe_steps_ok(row, bid))
+        if broken:
+            said += SIGNIN_WORDS["off_breaks"].format(names=", ".join(f"“{n}”" for n in broken), biz=biz)
     said += _robot_words(done)
     return {"said": said, "fulfilled": [{"id": d["id"], "list": d["list"], "business_id": d["business_id"]}
                                         for d in done]}
+
+
+def _recipe_steps_ok(row: dict, bid: str) -> set[str]:
+    """The sign-in steps business `bid` may use whose steps naming this entry (or a name it answers to) are all usable by it now — set_may_use compares before and after a switch-off."""
+    from . import signin
+    rows = db.q("SELECT * FROM vault")
+    names = {row["name"], *vault.aliases_of(row)}
+    out = set()
+    for r in signin._usable(bid, rows):
+        steps = [s for s in signin.steps_for(r, bid, rows)["steps"] if s["entry"] in names]
+        if steps and all(s["state"] in signin.OK_STATES for s in steps):
+            out.add(r["name"])
+    return out
 
 
 def _robot_words(done: list[dict]) -> str:
@@ -337,6 +453,7 @@ def make_usable(name: str, bid: str, alias: str | None = None) -> dict:
     from . import app as _app
     done = vault.fulfil(name, business_id=bid, answer_fn=_app._answer_task)
     autopay.vault_changed()
+    _signin_changed()
     events.state(bid, "portfolios")
     events.state(bid, "market")
     after = snapshot(names, bs)

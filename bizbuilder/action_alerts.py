@@ -57,7 +57,7 @@ WORDS = {
     "auto_act": {"list": "Listed {qty} × {item} at {price}", "reprice": "Repriced {item} to {price}",
                  "order": "Sold {qty} × {item} at {price}", "accept": "Sold {qty} × {item} at {price}",
                  "closeout": "Closed out {qty} × {item} at {price} — the horizon came",
-                 "cancel": "Took down the listing of {item}"},
+                 "cancel": "Took down the listing of {item}", "revise": "Updated the listing of {item}"},
     "badge_portfolios": "{n} portfolio{s} ready to place",
     "badge_positions": "{n} position action{s} waiting for you",
     "badge_tip": "Waiting for you: {what} — open Positions",
@@ -184,13 +184,15 @@ def _unchanged(r: dict) -> bool:
 def _auto_acts(since: float) -> list[dict]:
     from . import execution
     marks = ",".join("?" * len(execution.VENUE_ACTIONS))
+    asks = [k for k in execution.VENUE_ACTIONS if k != "revise"]
     rows = db.q(f"SELECT e.id, e.business_id, e.position_id, e.key, e.kind, e.price, e.qty, b.name bname, "
                 f"(SELECT json_array(p.kind, p.price, p.qty) FROM exit_prices p WHERE p.business_id=e.business_id AND "
-                f"p.position_id=e.position_id AND p.id<e.id AND p.status='confirmed' AND p.kind IN ({marks}) "
+                f"p.position_id=e.position_id AND p.id<e.id AND p.status='confirmed' AND p.kind IN "
+                f"({','.join('?' * len(asks))}) "
                 f"ORDER BY p.id DESC LIMIT 1) prev FROM exit_prices e "
                 f"JOIN businesses b ON b.id=e.business_id WHERE e.mode='auto' AND e.status='confirmed' AND e.kind IN "
                 f"({marks}) AND e.ts>? ORDER BY e.id DESC LIMIT 200",
-                (*execution.VENUE_ACTIONS, *execution.VENUE_ACTIONS, since))
+                (*asks, *execution.VENUE_ACTIONS, since))
     out = []
     for r in reversed(rows):
         if _unchanged(r):

@@ -80,13 +80,26 @@ def _builder_home(app: Callable) -> Callable:
     from . import agents_own
     agents_own.remove_copies()                        # (seams are made once, at the app's start)
 
-    def agent_home(launch: Any, local: str) -> pathlib.Path | None:
+    def agent_home(launch: Any, local: str, *, homes: str = "") -> pathlib.Path | None:
         if launch.runtime != "claude":
-            return app(launch, local)
+            return app(launch, local, homes=homes)
         if "ANTHROPIC_API_KEY" not in launch.env:
             return pathlib.Path(launch.home)
-        return app(replace(launch, home=pathlib.Path(os.devnull)), local)     # (nothing there to copy)
+        return app(replace(launch, home=pathlib.Path(os.devnull)), local, homes=homes)     # (nothing there to copy)
     return agent_home
+
+
+def _forget_registration(app: Callable) -> Callable:
+    """When a registration ended, the app deletes its robot's folder and with it the robot's own conversations. Two kinds stand
+    elsewhere here, in the agent's one folder: Claude Code's on a plan (above), and any agent's where there is no jail."""
+    def forget(reg: dict) -> None:
+        from bizbuilder import registration_run
+
+        from . import agents_own
+        app(reg)
+        if not registration_run.live(reg):            # (the app waits for that robot's end as well, and comes again)
+            agents_own.remove_conversations(registration_run.role(reg))
+    return forget
 
 
 def _prepare_claude(app: Callable) -> Callable:
@@ -115,7 +128,8 @@ SEAMS: tuple[Seam, ...] = (
     Seam("runtimes.logout", "rid", _leaves, "Claude Code ends its own sign-in"),
     Seam("runtimes.delete", "rid", _leaves, "the same before its folder goes"),
     Seam("runtimes._rmtree", "p", _empty_claude, "which stays, empty: a running robot's cover lies on it"),
-    Seam("ugs_builder.agent_home", "launch, local", _builder_home, "a Claude sign-in is never copied"),
+    Seam("ugs_builder.agent_home", "launch, local, *, homes", _builder_home, "a Claude sign-in is never copied"),
+    Seam("registration_run.forget", "reg", _forget_registration, "a registration's conversations go with it, wherever they stand"),
     Seam("runtimes._REGISTRY[claude].prepare", "run", _prepare_claude, "a version too old for the default model is said before a run"),
     Seam("runtimes._REGISTRY[claude].ready", "", _ready_claude, "and on the Agents page"),
 )

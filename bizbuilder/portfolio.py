@@ -1365,7 +1365,8 @@ def _commit_confirm(t: dict, b: dict, elsewhere: dict, menu: dict | None) -> str
     if menu and menu.get("status") in ("executed", "no_trade", "failed", "expired", "superseded"):
         s += f" Its menu #{menu.get('seq')} is closed ({menu.get('status').replace('_', ' ')}): the robot already " \
              "moved on."
-    return s
+    from . import cart_avail
+    return s + cart_avail.commit_words(t)
 
 
 def _actions(t: dict, b: dict, pos: list, elsewhere: dict, menu: dict | None) -> list[dict]:
@@ -1376,7 +1377,7 @@ def _actions(t: dict, b: dict, pos: list, elsewhere: dict, menu: dict | None) ->
              for ln in t["lines"] if ln.get("key") not in (None, "")]
     if can_commit(t):
         from . import sizing
-        from . import autopay
+        from . import autopay, cart_avail
         try:
             robot_pays = bool(b) and autopay.who_pays(b, t) == "robot_browser"
         except Exception:
@@ -1387,7 +1388,7 @@ def _actions(t: dict, b: dict, pos: list, elsewhere: dict, menu: dict | None) ->
                              "carts until the monitor sees them gone."),
                      "confirm": (autopay.WORDS["commit_confirm"] + " " if robot_pays else "")
                                 + _commit_confirm(t, b, elsewhere, menu), "danger": False, "lines": lines,
-                     **({"primary": False} if robot_pays else {}), **sizing.commit_extras(t, b)})
+                     **({"primary": False} if robot_pays or cart_avail.held(t) else {}), **sizing.commit_extras(t, b)})
     if st in READY:
         acts.append({"op": "discard", "label": "Discard",
                      "tip": "Nothing was bought. Anything the robot put in the market's cart stays there unpaid.",
@@ -1508,7 +1509,7 @@ def _next_step(t: dict, b: dict, mon: dict, conflict_: dict | None, pos: list | 
                 "A robot writes the steps to cancel it as checklist items; press “It is cancelled” when it is.")
     if st == "expired":
         return expired_step(t)
-    if _discarded(t):
+    if _discarded(t) and can_commit(t):
         return "If you placed it after all, press “I placed this order” within 7 days."
     return ""
 
@@ -1605,7 +1606,7 @@ def view(t: dict, *, b: dict | None = None, held: dict | None = None, pos: list 
     else:
         state = {"committed": "waiting", "open": "ok", "cancel_requested": "working"}.get(st, "idle")
     placed = set(_placed_keys(t)) if st in LIVE or st in ("settled", "closed") else None
-    from . import held_net, placing, sizing
+    from . import cart_avail, cart_progress, held_net, placing, sizing
     if place_ctx is None and (st in READY or st in LIVE):
         try:
             place_ctx = placing.context(b, [t])
@@ -1681,6 +1682,8 @@ def view(t: dict, *, b: dict | None = None, held: dict | None = None, pos: list 
             "actions": _actions(t, b, pos, elsewhere, menu), "questions": questions, "created_at": t["created_at"],
             "committed_at": t.get("committed_at"), "closed_at": t.get("closed_at"), "group": group,
             "place": place, "browser_pay": placing.browser_pay(t, b),
+            "cart_progress": cart_progress.card(t, b, sz.get("cart_state")),
+            "cart_choice": cart_avail.note(b, t, sz.get("cart_state")),
             "paid": _paid(t), "checkout_tip": _checkout_tip(t, b), **_robot_pays_fields(t, b),
             "autopilot_line": _autopilot_line(t, b),
             "overlap": sizing.overlap_words(t)}
@@ -1697,14 +1700,14 @@ def _pays_label(t: dict, b: dict | None) -> str:
 
 
 def _robot_pays_fields(t: dict, b: dict | None) -> dict:
-    from . import autopay
+    from . import autopay, cart_avail
     from .sizing import robot_refused as sizing_refused
     try:
         if not b or t["status"] not in READY:
             return {}
         if autopay.pay_by(t):
             return {"pay_robot": autopay._robot_pays_action(t["id"])} if autopay.on(b) and \
-                not sizing_refused(t) else {}
+                not sizing_refused(t) and not cart_avail.held(t) else {}
         if autopay.who_pays(b, t) != "robot_browser":
             return {"pay_myself": autopay._pay_myself_action(t["id"], False)} if autopay.stands_words(b, t) else {}
         running = bool(autopay.active_run(b["id"], t["id"]))

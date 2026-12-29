@@ -43,6 +43,8 @@ c = ssl.create_default_context(cafile=certifi.where())
 n = len(c.get_ca_certs())
 assert n > 100, n
 print(f"{n} roots from certifi; the system's own: {ssl.get_default_verify_paths().openssl_cafile}")
+if os.name == "nt":                                                    # (Windows adds a root only when it first needs it)
+    assert len(ssl.create_default_context().get_ca_certs()) > 100, "Python has only the roots Windows used already"
 """
 SQLITE = """
 import sqlite3, sys, os
@@ -196,8 +198,8 @@ class Smoke:
         return said + "; pip leaves the bundle alone"
 
     def robot_path(self) -> str:
-        """hcb, python3 and rg are found by name, from the bundle, and hcb starts."""
-        for name in ("hcb", "python3", "rg"):
+        """hcb, python3, rg and jq (Linux has its own) are found by name, from the bundle, and hcb starts."""
+        for name in ("hcb", "python3", "rg", *(("jq",) if self.facts["platform"] != "linux-x64" else ())):
             found = shutil.which(name, path=self.env["PATH"])
             assert found and pathlib.Path(found).is_relative_to(self.root), f"{name}: {found}"
         assert "robot interface" in self.run([shutil.which("hcb", path=self.env["PATH"]), "--help"])
@@ -210,6 +212,9 @@ class Smoke:
                   "sed s/a/x/ t | tail -1; find . -name t | xargs wc -l; tar -czf t.tgz t; tar -tzf t.tgz; date +%Y >/dev/null; "
                   "printf x | sha256sum | cut -c1-8; timeout 1 sleep 5 || echo \"timeout $?\"; python3 -c 'print(7)'")
         said = self.run([bash, "-c", script, "smoke", str(self.scratch)])
+        if self.facts["platform"] != "linux-x64":              # (jq.exe itself ends its lines with \r\n)
+            lines = self.run([bash, "-c", "echo '[\"x\", \"y\"]' | jq -r '.[]' | od -An -c | tr -d ' '"])
+            assert lines == "x\\ny\\n", lines
         assert "timeout 124" in said and said.endswith("7") and "2d711642" in said, said
         return "sort, awk, grep, sed, find, xargs, tar, sha256sum, timeout, python3"
 

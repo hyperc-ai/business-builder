@@ -82,12 +82,13 @@ WORDS = {
     "tip_costs": "What running the businesses cost since they started: robots (credits) and P34 fits as P34 billed "
                  "each fit (P34 credits), counted as $1 per credit, as Markets potential counts them (a sponsored "
                  "market's metered fits apart, not subtracted; failed fits carry no price; practice fits cost "
-                 "nothing).",
+                 "nothing). Product pictures are what OpenRouter took for them, on your own key.",
     "tip_net": "Earned all-time − running costs. Net margin: net ÷ sales proceeds.",
     "tip_turnover": "Capital placed in the last 30 days ÷ the average capital at work over them (time-weighted: "
                     "each portfolio's cost not closed yet × the time it was at work, so a portfolio placed and "
                     "closed within a day counts too).",
-    "tip_run_rate": "The last 30 days' net (earned − running costs) × 365 ÷ 30.",
+    "tip_run_rate": "The last 30 days' net (earned − running costs) × 365 ÷ 30. Product pictures are left out: they are "
+                    "bought once.",
     "capital": "Capital at work", "sell_through": "Sold through", "earned": "Earned all-time",
     "yield": "Return on closed capital", "revenue": "Sales proceeds", "costs": "Running costs", "net": "Net",
     "turnover": "Capital turnover (30 days)", "run_rate": "Annual run-rate",
@@ -100,6 +101,7 @@ WORDS = {
     "annual_short": "held {days} — too short to annualize",
     "annual_short_avg": "held {days} on average — too short to annualize",
     "costs_sub": "robots {robots} · P34 fits {fits} · {burn} a day lately",
+    "costs_sub_pictures": "robots {robots} · P34 fits {fits} · pictures {pictures} · {burn} a day lately without pictures",
     "net_sub": "net margin {margin}",
     "net_sub_empty": "earned − running costs",
     "revenue_sub": "gross margin {margin}",
@@ -453,7 +455,7 @@ def curve(samples: list[dict], start: float) -> list[list[float]]:
 def _running(bs: list[dict], now: float) -> dict:
     pj = _p()
     ids = [b["id"] for b in bs]
-    out: dict[str, Any] = {"by": {}, "days": {}, "install": 0.0, "t0": None}
+    out: dict[str, Any] = {"by": {}, "days": {}, "picture_days": {}, "install": 0.0, "t0": None}
     if not ids:
         return out
     m = _marks(len(ids))
@@ -462,11 +464,19 @@ def _running(bs: list[dict], now: float) -> dict:
                   f"WHERE business_id IN ({m})", ids):
         facts[f["business_id"]].append(f)
     robots: dict[str, float] = {i: 0.0 for i in ids}
+    pictures: dict[str, float] = {}
+    for r in db.q(f"SELECT business_id, CAST(ts / 86400 AS INTEGER) d, SUM(cost_usd) s FROM usage WHERE business_id IN "
+                  f"({m}) AND source='image' GROUP BY business_id, d", ids):
+        pictures[r["business_id"]] = pictures.get(r["business_id"], 0.0) + float(r["s"] or 0.0)
+        out["picture_days"][int(r["d"])] = out["picture_days"].get(int(r["d"]), 0.0) + float(r["s"] or 0.0)
     first: dict[str, float] = {}
     first_cost: dict[str, float] = {}
-    for r in db.q(f"SELECT business_id, CAST(ts / 86400 AS INTEGER) d, SUM(cost_usd) s, MIN(ts) t0, "
-                  f"MIN(CASE WHEN cost_usd>0 THEN ts END) c0 FROM usage WHERE business_id IN ({m}) "
-                  "GROUP BY business_id, d", ids):
+    spent: list[dict] = []
+    for some, but in (([i for i in ids if i not in pictures], ""), (list(pictures), "AND source!='image' ")):
+        spent += db.q(f"SELECT business_id, CAST(ts / 86400 AS INTEGER) d, SUM(cost_usd) s, MIN(ts) t0, "
+                      f"MIN(CASE WHEN cost_usd>0 THEN ts END) c0 FROM usage WHERE business_id IN ({_marks(len(some))}) "
+                      f"{but}GROUP BY business_id, d", some) if some else []
+    for r in spent:
         s = float(r["s"] or 0.0)
         robots[r["business_id"]] += s
         out["days"][int(r["d"])] = out["days"].get(int(r["d"]), 0.0) + s
@@ -489,10 +499,11 @@ def _running(bs: list[dict], now: float) -> dict:
                     firsts.append(float(f["submitted_at"]))
         if firsts:
             out["t0"] = min([*firsts, *([out["t0"]] if out["t0"] is not None else [])])
-        out["by"][b["id"]] = {"robots": float(c["robots_window"]), "billed": float(c["fits_billed"]),
+        pics = pictures.get(b["id"], 0.0)
+        out["by"][b["id"]] = {"robots": float(c["robots_window"]), "billed": float(c["fits_billed"]), "pictures": pics,
                               "metered": float(c["fits_sponsored_metered"]), "no_price": int(c["fits_no_price"]),
                               "own_plan": b["id"] in own, "sponsored": bool(c["sponsored"]),
-                              "total": float(c["robots_window"]) + float(c["fits_billed"])}
+                              "total": float(c["robots_window"]) + float(c["fits_billed"]) + pics}
     r = db.q1("SELECT SUM(cost_usd) s FROM usage WHERE business_id IS NULL AND COALESCE(source,'') NOT LIKE 'bot.%'")
     out["install"] = float((r or {}).get("s") or 0.0)
     return out
@@ -885,7 +896,8 @@ def _daily(c: dict, usd_batches: list[dict]) -> dict:
     now = c["now"]
     today = int(now // DAY)
     days = list(range(today - TREND_DAYS + 1, today + 1))
-    run_days = c["running"]["days"]
+    run_days, bought = c["running"]["days"], c["running"]["picture_days"]
+    run_days = {d: run_days.get(d, 0.0) + bought.get(d, 0.0) for d in {*run_days, *bought}} if bought else run_days
     cost_before = sum(v for d, v in run_days.items() if d < days[0])
     earned_ev = sorted((float(t["closed_at"] or t["start"]), t["realized"]) for t in usd_batches
                        if not t["live"] and t["realized"] is not None)
@@ -1027,11 +1039,13 @@ def view(bs: list[dict], now: float | None = None) -> dict:
         markets.append(_market_row(c, r, a, sum(costs_by.get(i, 0.0) for i in r["business_ids"])))
     series = _daily(c, usd_batches)
     steps = series.pop("steps")
-    burn = _per_day(series["costs"], BURN_DAYS, now, run["t0"])
+    running = [[ts, v - run["picture_days"].get(int(ts // DAY), 0.0)] for ts, v in series["costs"]]
+    burn = _per_day(running, BURN_DAYS, now, run["t0"])
     net = tot["earned"] - costs
     any_placed = bool(_money_batches(c["batches"]))
     robots = sum(v["robots"] for v in run["by"].values())
     fits = sum(v["billed"] for v in run["by"].values())
+    pictures = sum(v["pictures"] for v in run["by"].values())
     trend_series = []
     labels = {"capital": WORDS["series_capital"], "earned": WORDS["series_earned"], "costs": WORDS["series_costs"],
               "net": WORDS["series_net"]}
@@ -1055,7 +1069,8 @@ def view(bs: list[dict], now: float | None = None) -> dict:
               "short": WORDS["trends_label"].format(day=since) if trend_series else trends_label,
               "since": shown["capital"][0][0] if shown["capital"] else None}
     spark = {s["id"]: s["points"] for s in trend_series}
-    costs_sub = WORDS["costs_sub"].format(robots=_money(robots), fits=_money(fits), burn=_money(burn))
+    costs_sub = WORDS["costs_sub_pictures" if pictures > EPS else "costs_sub"].format(
+        robots=_money(robots), fits=_money(fits), pictures=_money(pictures), burn=_money(burn))
     tiles = []
     if any_placed:
         tiles.append(_tile("capital", _money(tot["capital"]),
@@ -1108,7 +1123,7 @@ def view(bs: list[dict], now: float | None = None) -> dict:
         if now - first >= RUN_RATE_DAYS * DAY:
             earned30 = sum(t["realized"] for t in usd_batches if not t["live"] and t["realized"] is not None
                            and float(t.get("closed_at") or 0) >= cut)
-            rate = (earned30 / max(1.0, (now - cut) / DAY) - _per_day(series["costs"], RUN_RATE_DAYS, now)) * 365
+            rate = (earned30 / max(1.0, (now - cut) / DAY) - _per_day(running, RUN_RATE_DAYS, now)) * 365
             tiles.append(_tile("run_rate", _money(rate, signed=True),
                                WORDS["run_rate_sub"].format(burn=_money(burn)), group="cfo", raw=rate))
         else:
@@ -1190,8 +1205,8 @@ def view(bs: list[dict], now: float | None = None) -> dict:
                        "unrealized": tot["unrealized"], "realized_open": tot["realized_open"], "ret": tot["ret"],
                        "close_days": tot["close"], "half_days": tot["half"], **pace,
                        "annual": tot["annual"], "revenue": tot["revenue"], "gross_margin": tot["gross_margin"],
-                       "costs": costs, "robots": robots, "fits": fits, "metered": metered, "burn": burn, "net": net,
-                       "net_margin": margin}}
+                       "costs": costs, "robots": robots, "fits": fits, "pictures": pictures, "metered": metered,
+                       "burn": burn, "net": net, "net_margin": margin}}
 
 
 def error(e: BaseException) -> dict:

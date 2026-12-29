@@ -38,7 +38,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 PROTECTED_DIRS = ("trades", "ledger", "memory", "skills", "collectors", "monitors", "publish", ".claude", ".agents",
-                  ".p34-submissions", ".p34-contexts")
+                  ".p34-submissions", ".p34-contexts", "images")
 P34_TABLES = ("menus", "sales", "current_menu", "catalog")
 SIDE_TABLES = ("label_scores",)
 LINE_MEMBERS = "data/line_members"
@@ -111,7 +111,7 @@ WORDS = {
     "protected_text": ("Never deleted: trades/ and ledger/ (money records), the P34 tables (data/menus, sales, "
                        "current_menu, catalog), data/raw/ (its newest file in each folder and everything younger than "
                        "7 days — raw data is the member's decision), data/packs/, memory/, skills/, collectors/, "
-                       "monitors/, publish/, the .md and .json records at the folder's top, research/*.md|json, "
+                       "monitors/, publish/, images/, the .md and .json records at the folder's top, research/*.md|json, "
                        "menu_runs/*.md."),
 }
 
@@ -593,7 +593,8 @@ def is_cleanup_run(run_id: str | None) -> bool:
     return bool(r and (r["role"] or "") == ROLE)
 
 
-ROBOT_REFUSED = ("ask", "browser", "collector_run", "collector_add", "monitor_add")
+ROBOT_REFUSED = ("ask", "browser", "collector_run", "collector_add", "monitor_add",
+                 "login_probe", "login_show", "login_propose", "login_verify", "login_run")
 
 
 def command_refusal(cmd: str, body: Any, ctx: dict) -> str | None:

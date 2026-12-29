@@ -361,24 +361,64 @@ class _Usage:
         self.ru_maxrss, self.ru_utime, self.ru_stime = kb, 0.0, 0.0
 
 
+class _Members:
+    """The processes of a group, seen while it runs. Windows still says how much memory an ended process had at most, for as
+    long as somebody holds a handle of it. (The job itself knows only what its processes reserved. For a Python with
+    pandas that is three times what it used, and the app kept that much free for the next run.)"""
+
+    def __init__(self):
+        self.handles: dict[int, int] = {}
+        self.most = 0
+
+    def look(self, pgid: int) -> None:
+        self._close([pid for pid, h in self.handles.items() if win.WaitForSingleObject(h, 0) != win.STILL_WAITING])
+        with _lock:                                        # (its job is closed under the same lock)
+            job = _jobs.get(pgid)
+            pids = win.job_pids(job) if job is not None else []
+        for pid in pids:
+            if pid not in self.handles:
+                h = win.OpenProcess(win.QUERY, False, pid)
+                if h:
+                    self.handles[pid] = h
+
+    def _close(self, pids: list[int]) -> None:
+        """Their figure is final. (A build starts thousands of programs: none of them is held longer than this.)"""
+        from . import procfs
+        for pid in pids:
+            h = self.handles.pop(pid)
+            self.most = max(self.most, procfs.peak(h))
+            win.CloseHandle(h)
+
+    def peak(self) -> int:
+        self._close(list(self.handles))
+        return self.most
+
+    def __del__(self, close=win.CloseHandle):
+        for h in self.handles.values():
+            close(h)
+
+
 def _peak(p) -> int:
-    with _lock:
-        job = _jobs.get(p.pid)
-    if job is not None:
-        return win.job_peak(job)
     from . import procfs
-    return procfs.peak(int(p._handle)) if p._handle else 0
+    seen = p.__dict__.pop("_hcb_members", None)
+    return max(procfs.peak(int(p._handle)) if p._handle else 0, seen.peak() if seen else 0)
 
 
 def wait4(pid, options):
     p = _procs.get(pid) or _loose.get(pid)
     if p is None:
         raise ChildProcessError(10, "No child processes")
+    members = p.__dict__.setdefault("_hcb_members", _Members())
+    members.look(p.pid)                                    # a caller that does not wait asks again and again (ram.py: every 50 to 250 ms at first)
     if options & os.WNOHANG:
         if poll(p) is None:
             return 0, 0, _Usage(0)
     else:
-        wait(p, None)
+        while p.returncode is None:
+            try:
+                wait(p, 0.05)
+            except subprocess.TimeoutExpired:
+                members.look(p.pid)
     return pid, ("exit", p.returncode), _Usage(_peak(p) // 1024)
 
 

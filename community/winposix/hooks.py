@@ -79,6 +79,22 @@ def _socket(module):
     module.socket.setsockopt = setsockopt
 
 
+def _ssl(module):
+    """Windows adds a root certificate only when one of its own programs first needs it, so Python may miss the one of a mail
+    server. The list that comes with the app is added to what Windows has."""
+    real_load = module.SSLContext.load_default_certs
+
+    def load_default_certs(self, purpose=module.Purpose.SERVER_AUTH):
+        real_load(self, purpose)
+        if purpose is module.Purpose.SERVER_AUTH:
+            try:
+                import certifi
+                self.load_verify_locations(cafile=certifi.where())
+            except (ImportError, OSError):
+                pass
+    module.SSLContext.load_default_certs = load_default_certs
+
+
 def _sqlite(module):
     """SQLite opens the file itself, so /tmp/x.db and a long path are translated here."""
     from .files import fix, new
@@ -104,10 +120,26 @@ def _parquet(module):
 
 
 def _codex_runner(module):
-    """The page shows the command a robot ran, not the shell around it."""
+    """The page shows the command a robot ran, not the shell around it. And the robot hears which shell it has: WAIT_RULE is
+    the part of its instructions that every robot on Codex gets, and no other."""
     from . import pwsh
     real = module._strip_shell
     module._strip_shell = lambda cmd: pwsh.inner(cmd) or real(cmd)
+    module.WAIT_RULE += " " + pwsh.RULE
+
+
+def _bot_codex(module):
+    """HyperC Bot has instructions of its own."""
+    from . import pwsh
+    module.DEVELOPER_INSTRUCTIONS += " " + pwsh.RULE
+
+
+def _senior(module):
+    """So has the senior robot: the common part while it fixes, its own while it reviews."""
+    from . import pwsh
+    module.REVIEW_DEVELOPER += " " + pwsh.RULE
+    module.codex_runner = Over(module.codex_runner,
+                               DEVELOPER_INSTRUCTIONS=module.codex_runner.DEVELOPER_INSTRUCTIONS + " " + pwsh.RULE)
 
 
 def _dsh_runner(module):
@@ -127,9 +159,9 @@ def _terminal(module):
     term.patch(module)
 
 
-_AFTER = {"subprocess": _subprocess, "signal": _signal, "shutil": _shutil, "socket": _socket, "sqlite3.dbapi2": _sqlite,
+_AFTER = {"subprocess": _subprocess, "signal": _signal, "shutil": _shutil, "socket": _socket, "ssl": _ssl, "sqlite3.dbapi2": _sqlite,
           "pyarrow.parquet.core": _parquet, "bizbuilder.codex_runner": _codex_runner, "bizbuilder.dsh_runner": _dsh_runner,
-          "bizbuilder.terminal": _terminal}
+          "bizbuilder.terminal": _terminal, "bizbuilder.bot.codex": _bot_codex, "bizbuilder.senior": _senior}
 
 
 class _Finder:

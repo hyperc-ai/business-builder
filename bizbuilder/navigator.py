@@ -86,11 +86,12 @@ BUSINESS_TOOLS: dict[str, tuple[dict, str]] = {
                    "execution: how far the business runs by itself, the steps every bought portfolio passes and "
                    "where its units are, selling (the exit system: automatic execution, the repricer's schedule, its "
                    "gate, the exit service and the price table), the partners, their accounts and messages; exit = "
-                   "the exit system, the selling part of execute; history = the market's "
+                   "the exit system, the selling part of execute; pictures = the pictures and texts of the listings, "
+                   "and the permissions of suppliers to use theirs; history = the market's "
                    "history and order book; "
                    "connect = connect the member's own agent).",
                    {"tab": {"type": "string", "enum": ["overview", "instrument", "market", "costs", "schedule", "history_menus", "menus", "portfolios",
-                                                       "positions", "execute", "exit", "data", "risk", "catalog", "history",
+                                                       "positions", "execute", "exit", "pictures", "data", "risk", "catalog", "history",
                                                        "trades", "checklist", "tasks", "robots", "browser", "connect",
                                                        "settings"]}}),
                  "define"),

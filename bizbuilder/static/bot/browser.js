@@ -83,7 +83,7 @@ export function openBrowser({ mid = null, bid = "bot", task = null, url = "", po
     B.chain = B.chain.then(async () => {
       if (!B.alive) return null;
       try {
-        const r = await api(base + "input", { body: { type, ...extra } });
+        const r = await api(base + "input", { body: { type, ...extra, ...(B.bid !== "bot" ? { rec: false } : {}) } });
         if (r && r.stack) applyStack(r.stack);
         if (["nav", "mouse", "key", "open", "done_tab"].includes(type)) stateSoon();
         return r;

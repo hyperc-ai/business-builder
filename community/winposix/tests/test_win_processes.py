@@ -249,6 +249,23 @@ def test_wait4_gives_the_code_and_the_memory():
         os.wait4(4, 0)
 
 
+@pytest.mark.parametrize("ask", ["waits", "asks again"])
+def test_the_memory_is_what_a_program_used_not_what_it_reserved(ask):
+    """A robot's program runs below bash, and has ended before bash does. 600 MB are reserved here and 90 MB used."""
+    code = ("import ctypes, time; k = ctypes.WinDLL('kernel32'); k.VirtualAlloc.restype = ctypes.c_void_p; "
+            "assert k.VirtualAlloc(None, ctypes.c_size_t(600_000_000), 0x3000, 4); x = b'x' * 90_000_000; time.sleep(0.3)")
+    p = subprocess.Popen(f'python3 -c "{code}"; true', shell=True, start_new_session=True)
+    if ask == "waits":
+        usage = os.wait4(p.pid, 0)[2]
+    else:
+        while not (got := os.wait4(p.pid, os.WNOHANG))[0]:
+            time.sleep(0.05)
+        usage = got[2]
+        assert os.waitstatus_to_exitcode(got[1]) == 0
+    assert 85_000 < usage.ru_maxrss < 250_000
+    assert "_hcb_members" not in p.__dict__
+
+
 def test_what_a_finished_program_left_running_goes_on(tmp_path):
     code = ("import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], "
             "start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(p.pid)")
@@ -436,6 +453,27 @@ def test_dsh_commands_go_to_bash(command, out, code):
     from winposix import shell
     hcb = shell.OWN.replace("\\", "/") + "/hcb"
     assert (got, p.wait()) == (out.replace("{hcb}", f"/{hcb[0].lower()}{hcb[2:]}"), code), err
+
+
+def test_the_apps_codex_robots_are_told_that_it_is_bash(python):
+    code = ("from bizbuilder import codex_runner, senior\n"
+            "from bizbuilder.bot import codex\n"
+            "from winposix.pwsh import RULE\n"
+            "assert [t.count(RULE) for t in (codex_runner.codex_instructions(), senior.REVIEW_DEVELOPER, codex.DEVELOPER_INSTRUCTIONS, "
+            "senior.codex_runner.DEVELOPER_INSTRUCTIONS, codex_runner.DEVELOPER_INSTRUCTIONS)] == [1, 1, 1, 1, 0]")
+    assert python(code) == (0, "")
+
+
+def test_programs_that_ended_are_not_held(tmp_path):
+    """A build starts thousands of programs: each is let go of soon after it ended, and what it used is still known."""
+    from winposix import procs
+    p = subprocess.Popen("python3 -c \"x = b'x' * 90_000_000\"; for i in $(seq 40); do cat /dev/null; done; sleep 0.5", shell=True,
+                         start_new_session=True)
+    held = 0
+    while not (got := os.wait4(p.pid, os.WNOHANG))[0]:
+        held = max(held, len(p._hcb_members.handles))
+        time.sleep(0.05)
+    assert 0 < held < 12 and got[2].ru_maxrss > 85_000
 
 
 def test_the_app_starts_dsh_with_its_bash_tool(python):

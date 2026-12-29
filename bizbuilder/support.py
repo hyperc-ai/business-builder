@@ -282,7 +282,7 @@ SECRET_FIELD = re.compile(r"(?i)(pass(word|wd)?|secret|api_?key|access_?token|^t
                           r"private_?key|^key$)")
 
 
-def _secret_values() -> list[str]:
+def _secret_values(short_codes: bool = True) -> list[str]:
     """Literal secrets this install holds, scrubbed wherever they turn up."""
     vals = [account.p34_key(), account.byok_key(), config.read_secret_file(config.AGENT_TOKEN_FILE),
             config.read_secret_file(config.CERTIFIED_KEY_FILE)]
@@ -297,6 +297,9 @@ def _secret_values() -> list[str]:
     vals += _cloud_browser_values()
     vals += vault.known_values()
     codes = set(vault.code_values())
+    short = vault.all_business_codes() if short_codes else []
+    vals += short
+    codes |= set(short)
     return sorted({v for v in vals if isinstance(v, str) and (len(v) >= 6 or (v.strip() in codes and v.strip()))},
                   key=len, reverse=True)
 
@@ -309,8 +312,17 @@ def _cloud_browser_values() -> list[str]:
         return []
 
 
+def _no_birth_dates(obj: Any) -> Any:
+    try:
+        from . import identity
+        return identity.mask_birth_deep(obj, "[redacted]")
+    except Exception:
+        return obj
+
+
 def redact(obj: Any, secrets_: list[str] | None = None) -> Any:
-    secrets_ = _secret_values() if secrets_ is None else secrets_
+    if secrets_ is None:
+        obj, secrets_ = _no_birth_dates(obj), _secret_values()
     if isinstance(obj, dict):
         return {str(k): "[redacted]" if isinstance(v, str) and v and SECRET_FIELD.search(str(k)) else redact(v, secrets_)
                 for k, v in obj.items()}

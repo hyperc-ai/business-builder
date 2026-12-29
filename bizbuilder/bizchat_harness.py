@@ -70,6 +70,7 @@ DEVELOPER_INSTRUCTIONS = (
 TABS = {"tasks": "Tasks", "overview": "Overview", "instrument": "Instrument", "market": "Market",
         "costs": "Cost structure", "data": "Data", "risk": "Risk", "schedule": "Schedule", "history_menus": "History",
         "menus": "Menus", "portfolios": "Portfolios", "positions": "Positions", "execute": "Execute",
+        "pictures": "Pictures",
         "exit": "Execute",
         "connect": "Your Agent", "documents": "Documents", "robots": "Robots", "catalog": "Unit catalog", "history": "Market history",
         "trades": "All trades (old view)", "browser": "Browser", "settings": "Settings"}

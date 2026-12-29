@@ -34,8 +34,8 @@ WORDS = {
         "history": "A robot built this market's carts before — you pay at the checkout",
         "manual": "You place each order yourself at the market, from the lines below",
         "simulated": "No real orders — this market's outcomes are simulated",
-        "website": "You place the order on the market's website — or a robot fills the cart in the browser",
-        "browser": "A robot fills this market's cart in the business's browser — you pay it there",
+        "website": "You place the order on the market's website — or a robot prepares the cart for you",
+        "browser": "A robot prepares this market's cart — you pay it in the robot's browser or at its checkout",
         "unknown": "How this market takes orders is not known yet — the robot researches it",
     },
     "where": "Where it is bought",
@@ -114,6 +114,11 @@ def site_for(b: dict, t: dict | None = None, *, execution: dict | None = None,
     return "", ""
 
 
+def other_host(e: dict, host: str) -> bool:
+    from . import browser
+    return browser.host_of(e.get("url")).removeprefix("www.") != host.removeprefix("www.")
+
+
 def vault_entry(b: dict, site: str, entries: list[dict] | None = None, *,
                 kinds: tuple[str, ...] = ("login", "api_key", "note")) -> dict | None:
     from . import browser, vault
@@ -123,12 +128,12 @@ def vault_entry(b: dict, site: str, entries: list[dict] | None = None, *,
     rows = vault.list_entries(business_id=b["id"]) if entries is None else entries
     same = [e for e in rows if e.get("url") and e.get("kind") in kinds
             and browser.same_site(browser.host_of(e["url"]), host)]
-    same.sort(key=lambda e: (e.get("kind") != "login", str(e.get("name") or "")))
+    same.sort(key=lambda e: (e.get("kind") != "login", other_host(e, host), str(e.get("name") or "")))
     return same[0] if same else None
 
 
 def vault_code(b: dict, site: str, entries: list[dict] | None = None) -> dict | None:
-    """The Vault's checkout code (kind `code`) of that site usable by this business, one with a value first — None."""
+    """The Vault's checkout code (kind `code`) of that site usable by this business, one with a value first, then one of the site's own host (`other_host`), then by name — None."""
     from . import browser, vault
     host = host_of(site)
     if not host:
@@ -136,7 +141,7 @@ def vault_code(b: dict, site: str, entries: list[dict] | None = None) -> dict | 
     rows = vault.list_entries(business_id=b["id"]) if entries is None else entries
     same = [e for e in rows if e.get("kind") == "code" and e.get("url")
             and browser.same_site(browser.host_of(e["url"]), host)]
-    same.sort(key=lambda e: (not e.get("has_secret"), str(e.get("name") or "")))
+    same.sort(key=lambda e: (not e.get("has_secret"), other_host(e, host), str(e.get("name") or "")))
     return same[0] if same else None
 
 
@@ -245,8 +250,7 @@ def _browser_waits(t: dict, cs: dict | None) -> bool:
         sizing.browser_asked(t, cs.get("sel"))
 
 
-def _step1(t: dict, cs: dict | None, cart: dict | None, browser_ok: bool) -> str:
-    """The robot's part of a market whose robot builds carts, by the cart's state now."""
+def _step1(t: dict, cs: dict | None, cart: dict | None, browser_ok: bool, prepare: str) -> str:
     from . import sizing
     st = (cs or {}).get("state") or ("matches" if t.get("cart_url") or t.get("checkout_url") else "none")
     size = sizing.active(t)
@@ -254,7 +258,7 @@ def _step1(t: dict, cs: dict | None, cart: dict | None, browser_ok: bool) -> str
     lines = ("your size's lines and quantities, marked “in your size” below" if size else
              "exactly the lines below")
     how, where = sizing.cart_how(t), sizing.cart_where(t)
-    alt = f", or “{sizing.BROWSER_LABEL}”" if browser_ok and how != "browser" else ""
+    alt = f", or “{prepare}”" if browser_ok and how != "browser" else ""
     if st == "matches" and where == "browser":
         return f"Done — a robot prepared the cart in this business's browser, and it holds {what}."
     if st == "matches":
@@ -262,7 +266,8 @@ def _step1(t: dict, cs: dict | None, cart: dict | None, browser_ok: bool) -> str
     if st == "member_picks":
         return "The market's cart holds more than your size: at checkout keep only your size's lines (listed below)."
     if st == "rebuilding" and how == "browser":
-        return "A robot is preparing the market's cart in this business's browser now — watch it in the Browser tab."
+        return ("A robot is preparing the market's cart now — if it works on the market's website, watch it in the "
+                "Browser tab.")
     if st == "rebuilding":
         return (f"A robot is building the market's cart now, with {lines}." if not
                 (t.get("cart_url") or t.get("checkout_url")) else
@@ -281,13 +286,12 @@ def _step1(t: dict, cs: dict | None, cart: dict | None, browser_ok: bool) -> str
             return f"{head}: {sizing.first_again(t, cs or {})}."
         return f"{head}: ask it again (“Ask the robot again”){alt}."
     if _browser_waits(t, cs):
-        return ("You asked: a robot prepares the market's cart in this business's browser as soon as no other robot "
-                "uses that browser — watch it in the Browser tab then.")
+        return ("You asked: a robot prepares the market's cart as soon as no other robot uses this business's browser.")
     if cs and cs.get("wait") == "blocked":
         return (f"A robot builds the market's cart with {lines}{',' if size else ''} once robots can run "
                 f"({cs.get('why')}).")
     return (f"A robot builds the market's cart with {lines} (“{sizing.BUILD_LABEL}”"
-            + (f", or “{sizing.BROWSER_LABEL}”" if browser_ok else "") + ").")
+            + (f", or “{prepare}”" if browser_ok else "") + ").")
 
 
 def browser_action(t: dict, b: dict, cx: dict, site: str, cs: dict | None) -> dict | None:
@@ -312,21 +316,21 @@ def browser_action(t: dict, b: dict, cx: dict, site: str, cs: dict | None) -> di
     elif host:
         e = vault_entry(b, site, cx["vault"])
         if e:
-            confirm = (f"A robot opens {host} in this business's browser, logs in with your Vault entry “{e['name']}” "
-                       f"and puts exactly {lines_w} in the cart. " + pays)
+            confirm = (f"A robot puts exactly {lines_w} in the cart at {host} — through the market's API if it has "
+                       f"one, else in this business's browser with your Vault entry “{e['name']}”. " + pays)
         else:
-            confirm = (f"A robot opens {host} in this business's browser and puts exactly {lines_w} in the cart. "
-                       + pays + f" There is no login for {host} in the Vault yet: add one first (with the site's "
-                       "address), or the robot stops and says so.")
+            confirm = (f"A robot puts exactly {lines_w} in the cart at {host} — through the market's API if it has "
+                       "one, else in this business's browser. " + pays + f" There is no login for {host} in the Vault "
+                       "yet: add one first (with the site's address), or the robot stops and says so if it needs one.")
     else:
-        confirm = (f"A robot opens the market's website in this business's browser, logs in with your Vault login for "
-                   f"it and puts exactly {lines_w} in the cart. " + pays)
-    return {"op": "size_cart", "how": "browser", "body": {"how": "browser"}, "label": sizing.BROWSER_LABEL,
-            "tip": sizing.BROWSER_TIP, "confirm": confirm, "danger": False}
+        confirm = (f"A robot puts exactly {lines_w} in the market's cart — through the market's API if it has one, "
+                   "else on its website in this business's browser with your Vault login for it. " + pays)
+    return {"op": "size_cart", "how": "browser", "body": {"how": "browser"},
+            "label": sizing.prepare_label(cx["builds"]), "tip": sizing.BROWSER_TIP, "confirm": confirm, "danger": False}
 
 
 def block(t: dict, b: dict, cx: dict | None = None, sz: dict | None = None) -> dict | None:
-    from . import portfolio, sizing
+    from . import cart_avail, portfolio, sizing
     st = t["status"]
     if st not in portfolio.READY and st not in portfolio.LIVE:
         return None
@@ -373,7 +377,10 @@ def block(t: dict, b: dict, cx: dict | None = None, sz: dict | None = None) -> d
         steps.append({"text": "Press “I placed this order” to follow it as placed — no money moves.", "link": None})
     elif kind in ("cart", "checkout", "api", "history") or linked or _browser_waits(t, cs) or (
             (cs or {}).get("state") in ("rebuilding", "unknown") and sizing.cart_how(t) == "browser"):
-        steps.append({"text": _step1(t, cs, cart, browser_ok), "link": None})
+        steps.append({"text": _step1(t, cs, cart, browser_ok, sizing.prepare_label(cx["builds"])),
+                      "link": None})
+        if (first := cart_avail.step(t, cs)) and not robot_pays:
+            steps.append({"text": first, "link": None})
         if robot_pays:
             steps.append({"text": autopay.WORDS["step_paying" if autopay.active_run(b["id"], t["id"]) else
                                                 "step_pays"], "link": None})
@@ -381,15 +388,16 @@ def block(t: dict, b: dict, cx: dict | None = None, sz: dict | None = None) -> d
             steps.append({"text": "Pay it in the robot's browser (“Pay in the robot's browser” above)"
                                   + (f" before {pay_by}" if pay_by else "") + ".", "link": None})
         elif kind == "browser" and not linked:
-            steps.append({"text": "Once it is ready, pay it in the robot's browser (“Pay in the robot's browser”)"
-                                  + (f" before {pay_by}" if pay_by else "") + ".", "link": None})
+            steps.append({"text": "Once it is ready, pay it" + (f" before {pay_by}" if pay_by else "")
+                                  + " — in the robot's browser (“Pay in the robot's browser”) or at its checkout link.",
+                          "link": None})
         else:
             steps.append({"text": ("Open the checkout link (“Open checkout ↗” above) and pay" if linked else
                                    "Once the cart is built, open its checkout link (“Open checkout ↗”) and pay")
                                   + (f" at {host}" if host else " at the market")
                                   + (f" before {pay_by}" if pay_by else "") + ".", "link": site_link})
     else:
-        alt = f" (or press “{sizing.BROWSER_LABEL}”)" if browser_ok else ""
+        alt = f" (or press “{sizing.prepare_label(cx['builds'])}”)" if browser_ok else ""
         steps.append({"text": (f"Open {host} and log in{alt}." if host else
                                f"Open the market's website and log in{alt}."), "link": site_link})
         steps.append({"text": ("Add each line of your size below at its quantity — the CSV lists them with their "
@@ -465,8 +473,7 @@ def _pay_login(b: dict, cx: dict) -> dict:
     from . import autopay, vault
     pol = autopay.policy(b) or {}
     s, name = pol.get("site") or "", autopay.market_name(b, pol)
-    login = vault_entry(b, s, cx["vault"], kinds=("login",)) if s else None
-    code = vault_code(b, s, cx["vault"]) if s else None
+    login, code = autopay.entries(b, pol) if s else (None, None)
     if login and login.get("has_secret") and code and code.get("has_secret"):
         user = f" (“{login['username']}”)" if login.get("username") else ""
         return {"label": autopay.WORDS["login_line"].format(login=login["name"], user=user, code=code["name"]),
@@ -481,9 +488,11 @@ def _pay_login(b: dict, cx: dict) -> dict:
 
 
 def browser_pay(t: dict, b: dict) -> dict | None:
-    from . import portfolio, sizing
+    from . import cart_avail, portfolio, sizing
     if t["status"] not in portfolio.READY or sizing.cart_where(t) != "browser" or \
             not (t.get("checkout_url") or t.get("cart_url")):
+        return None
+    if cart_avail.held(t):
         return None
     return {"label": "Pay in the robot's browser",
             "href": f"#/b/{b['id']}/browser?open=portfolio%3A{int(t['id'])}",

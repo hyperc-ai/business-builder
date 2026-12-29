@@ -201,7 +201,7 @@ unverified | other):
 ```json
 {"lines": [{"key": "B07X1", "title": "Bundle 7", "qty": 3, "unit_cost": 8.0, "unit_price": 12.0,
             "expected_profit": 7.5, "url": "https://market.example/offer/B07X1"}],
- "excluded": [{"key": "B09Q2", "kind": "gone", "reason": "sold out when re-checked"},
+ "excluded": [{"key": "B09Q2", "kind": "gone", "reason": "its page answers 404"},
               {"key": "B11Z5", "kind": "wrong_product", "item": "88412", "title": "Bundle 9 (refurbished)",
                "matched_as": "Bundle 9 (new)", "reason": "a refurbished unit, not the new one the history matched"}],
  "valid_until": "2026-10-06T16:00:00-04:00"}
@@ -217,7 +217,8 @@ Nothing worth proposing → `hcb menu no-trade --reason "…"`.
 The member may choose a smaller size of a ready portfolio (Portfolios tab; the app applies the best size within the
 member's portfolio budget under autopilot): it is recorded in the app (`meta.size`: keys and quantities) — its lines
 never change. `hcb trade size [--id N]` reads the size in use, the budget and whether the market's cart holds it
-(`ready_to_pay`); a cart rebuilt for it is reported with `hcb trade cart --id N --size SIG --checkout-url URL`, and
+(`ready_to_pay`); a cart rebuilt for it is reported with `hcb trade cart --id N --size SIG --checkout-url URL
+--availability FILE`, and
 a portfolio paid under autopilot with `hcb trade commit N --size SIG` (the SIG that check gave) — a robot pays only
 a portfolio no one sized or the size the app applied in its own propose, in an Execute run while it lasts; a size the
 member chose (and the app's size proposed from an Operate run, a side robot or a script), and a cart the member asked

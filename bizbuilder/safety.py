@@ -49,10 +49,10 @@ def spent_today(business_id: str | None = None, *, unit: str | None = None) -> f
     from . import robot_models
     since, unit = time.time() - 86400, unit or robot_models.unit()
     if business_id:
-        r = db.q1("SELECT SUM(cost_usd) s FROM usage WHERE ts>? AND business_id=? AND source!='senior' AND "
-                  "source NOT LIKE 'bot.%' AND (unit IS NULL OR unit=?)", (since, business_id, unit))
+        r = db.q1("SELECT SUM(cost_usd) s FROM usage WHERE ts>? AND business_id=? AND source NOT IN ('senior', 'image') "
+                  "AND source NOT LIKE 'bot.%' AND (unit IS NULL OR unit=?)", (since, business_id, unit))
     else:
-        r = db.q1("SELECT SUM(cost_usd) s FROM usage WHERE ts>? AND source!='senior' AND source NOT LIKE 'bot.%' "
+        r = db.q1("SELECT SUM(cost_usd) s FROM usage WHERE ts>? AND source NOT IN ('senior', 'image') AND source NOT LIKE 'bot.%' "
                   "AND (unit IS NULL OR unit=?)", (since, unit))
     return float((r or {}).get("s") or 0.0)
 
@@ -547,7 +547,7 @@ def _cap(key: str, v: float | None) -> float | None:
 def agent_setting_refusal(key: str, value, who: str) -> str | None:
     if caller.is_member(who):
         return None
-    from . import browser_link, cloud_browser, hub_commands, improvements
+    from . import browser_link, cloud_browser, hub_commands, image_make, improvements
     if key == REGULATED or key in improvements.SETTINGS or key == hub_commands.SETTING:
         return None
     if key in cloud_browser.SETTINGS:
@@ -555,6 +555,8 @@ def agent_setting_refusal(key: str, value, who: str) -> str | None:
     if key in ("risk_backfill", "risk_backfill_scope", "risk_backfill_per_day"):
         return None
     if key in browser_link.SETTINGS:
+        return None
+    if key in image_make.SETTINGS:
         return None
     if key == "robots_enabled":
         if value is True and not setting("robots_enabled"):

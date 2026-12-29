@@ -8,6 +8,9 @@ from . import bizproc as P, db, events, secretscan, vault
 ENGINES = ("placing", "exit", "write_off")
 SHOWN = ("agent", "api", "code")
 LADDER = ("robot", "code", "service")
+WAITS = ("member", "event", "robot")
+AGAIN_MIN, AGAIN_MAX = 6 * 3600.0, 30 * 86400.0
+AGAIN_DOUBLES = 5
 TEXT_MIN, TEXT_MAX = 20, 2000
 
 WORDS = {
@@ -16,6 +19,8 @@ WORDS = {
         "unshown": "nothing shows yet that this works without a person: {said}",
         "test": "a way without a person is found, and it is not built and tested yet",
         "failed": "the last test stopped: {needs}",
+        "event": "a way without a person is found, and something has to happen at the market first: {needs}. A robot looks "
+                 "again on {when}",
         "cart": "a way without a person is found. Its test waits until the portfolio in the market's cart is paid or gone",
         "person": "until now a person had to do it. A robot looks for a way without one: {said}",
     },
@@ -39,7 +44,22 @@ WORDS = {
         "secret": "{field}: it holds a password, key or token. Keep it in the Vault and name the entry",
         "no_way": "first say how the step is done without a person, and what shows it: `hcb process way {key} --how \"…\" "
                   "--evidence \"…\"`",
-        "waits": "waits: member (with --task: the checklist item or question that asks them) or robot",
+        "waits": "waits: member (with --task: the checklist item or question that asks them), event (something at the "
+                 "market has to happen first; with --again) or robot",
+        "again": "again: when a robot looks again at what has to happen first, from 6h to 30d, as in 12h or 4d. When could "
+                 "it have happened at the earliest?",
+        "again_only": "again: only with --waits event",
+        "refused": "for-good: say who refuses it for good, in which words and where they stand, and why nothing the member "
+                   "can do, pay, pass or wait for changes it ({lo} to {hi} characters). What the account only has to get or "
+                   "earn first (an approval, a review, a deposit, some rounds) is set-up: record the way (`hcb process way "
+                   "{key}`) and what its test still needs (`hcb process tried {key} --failed --needs \"…\" --waits …`)",
+        "has_way": "a way is recorded for this step: “{how}”. Something is still missing for it? That is set-up: `hcb process "
+                   "tried {key} --failed --needs \"…\" --waits member --task ID` (the member does it once) or `--waits event "
+                   "--again 4d` (it has to happen at the market first). The way itself is refused for good? Take it back "
+                   "first: `hcb process way {key} --clear --why \"…\"`",
+        "has_partner": "{name} is chosen for this step, and what is still missing there is set-up. It refuses for good? "
+                       "First `hcb process choose {key} --why \"…\"`: nobody carries it",
+        "way_none": "no way is recorded for this step as it is done now",
         "task": "task: the number of the open checklist item or question that asks the member for what is missing",
         "ladder": "tried: before a person is the answer, say for each of {names} why it cannot do this step "
                   "(`--tried '{{\"robot\": \"…\", \"code\": \"…\", \"service\": \"…\"}}'`, {lo} characters or more each). "
@@ -67,7 +87,8 @@ WORDS = {
         "app": "The app has this part.",
         "test_ok": "{when}: {how}",
         "test_bad": "{when}: stopped. {needs}",
-        "untested": "Not yet. A robot tests it up to the last click and buys nothing.",
+        "test_event": "Something has to happen at the market first: {needs}. A robot looks again on {when}.",
+        "untested": "Not yet. A robot tests it up to the last click; it buys and sells nothing.",
         "code_untested": "The app tests it once it is written.",
         "code_next": "The app tests it next.",
         "agent": "Not yet. A robot goes through it once and reports.",
@@ -80,6 +101,7 @@ WORDS = {
     },
     "said": {
         "way": "Process: “{title}” — a way without a person is found: {how}",
+        "no_way": "Process: “{title}” — the way found before does not work: {why}",
         "ok": "Process: “{title}” was tested and works without a person: {how}",
         "bad": "Process: the test of “{title}” stopped: {needs}",
     },
@@ -109,7 +131,7 @@ def proven(b: dict, row: dict) -> tuple[str, float] | None:
         return (WORDS["proof"]["placing"].format(id=r["id"], when=_day(r["at"])), float(r["at"])) if r else None
     if row.get("engine") == "exit":
         from . import execution
-        acts = ",".join(f"'{k}'" for k in execution.VENUE_ACTIONS)
+        acts = ",".join(f"'{k}'" for k in execution.VENUE_ACTIONS if k != "revise")
         r = db.q1(f"SELECT ts at FROM exit_prices WHERE business_id=? AND kind IN ({acts}) AND mode='auto' AND "
                   "status='confirmed' AND COALESCE(json_extract(data, '$.test'), 0)=0 ORDER BY id DESC LIMIT 1", (b["id"],))
         return (WORDS["proof"]["exit"].format(when=_day(r["at"])), float(r["at"])) if r else None
@@ -149,11 +171,24 @@ def gap(b: dict, row: dict) -> tuple[str, str, str] | None:
     if not way(b, row):
         return "searching", W["way"], "way"
     t = test(b, row)
-    if not (t or {}).get("ok") and row["engine"] == "placing" and in_cart(b):
+    if waiting(t):
+        return "setup", W["event"].format(needs=str(t.get("needs") or "").rstrip("."), when=_day(t["again"])), "test"
+    if not (t or {}).get("ok") and row["engine"] == "placing" and not asks_member(t) and in_cart(b):
         return "setup", W["cart"], "test"
     if not t:
         return "setup", W["test"], "test"
     return None if t.get("ok") else ("setup", W["failed"].format(needs=str(t.get("needs") or "").rstrip(".")), "test")
+
+
+def waiting(t: dict | None, now: float | None = None) -> bool:
+    return bool(t) and not t.get("ok") and t.get("waits") == "event" and \
+        (time.time() if now is None else now) < float(t.get("again") or 0)
+
+
+def asks_member(t: dict | None) -> bool:
+    """A test that stopped at something the member has to do, and their task is still open."""
+    return bool(t) and not t.get("ok") and t.get("waits") == "member" and \
+        bool(db.q1("SELECT 1 FROM tasks WHERE id=? AND status='open'", (t.get("task"),)))
 
 
 def looked(row: dict) -> bool:
@@ -181,14 +216,16 @@ def in_cart(b: dict) -> bool:
         "SELECT 1 FROM runs WHERE business_id=? AND status IN ('queued','running') AND role LIKE 'cart_%'", (b["id"],)))
 
 
-def answered(b: dict, row: dict, since: float) -> bool:
+def answered(b: dict, row: dict, since: float, now: float | None = None) -> bool:
     t = _own(row, "test") or {}
+    if not t.get("ok") and t.get("waits") == "event":
+        return since < float(t.get("again") or 0) <= (time.time() if now is None else now)
     return not t.get("ok") and t.get("waits") == "member" and bool(db.q1(
         "SELECT 1 FROM tasks WHERE id=? AND status!='open' AND updated_at>?", (t.get("task"), since)))
 
 
-def todo(b: dict, row: dict) -> str:
-    """What a robot can do now about a step of the app's that is being set up ('' = nothing: it waits for the member, or for the cart to be paid)."""
+def todo(b: dict, row: dict, now: float | None = None) -> str:
+    """What a robot can do now about a step of the app's that is being set up ('' = nothing: it waits for the member, for something at the market, or for the cart to be paid)."""
     t = test(b, row)
     if row.get("engine") == "placing" and not (t or {}).get("ok") and buying(b):
         return ""
@@ -196,7 +233,7 @@ def todo(b: dict, row: dict) -> str:
         return WORDS["todo"]["test"]
     if t.get("ok"):
         return ""
-    if t.get("waits") == "member" and db.q1("SELECT 1 FROM tasks WHERE id=? AND status='open'", (t.get("task"),)):
+    if waiting(t, now) or asks_member(t):
         return ""
     return WORDS["todo"]["again"].format(needs=P._text(t.get("needs"), 200).rstrip("."))
 
@@ -232,9 +269,46 @@ def set_way(b: dict, key: Any, how: Any, evidence: Any, *, by: str, run_id: str 
     if errs:
         raise P.Invalid(errs)
     record_way(b, row, how, evidence, by)
+    if row["verdict"] in ("access", P.AGAIN_ACCESS):
+        P.update_step(b["id"], s["key"], verdict="", verdict_why="", verdict_at=None)
+        keep(b, s["key"], refused=None)
     events.emit("supervisor", WORDS["said"]["way"].format(title=s["title"], how=how[:400]), business_id=b["id"],
                 run_id=run_id)
     return s["key"]
+
+
+def clear_way(b: dict, key: Any, why: Any, *, by: str, run_id: str | None = None) -> str:
+    """The way recorded before does not work at this market: it goes, and its test with it."""
+    _, s, row = P.need_step(b["id"], key)
+    if not _own(row, "way"):
+        raise P.Refused(WORDS["err"]["way_none"])
+    errs: list[str] = []
+    text = _said(why, "why", errs)
+    if errs:
+        raise P.Invalid(errs)
+    since = {**((row.get("auto") or {}).get("since") or {}), sign(row): time.time()}
+    keep(b, s["key"], way=None, test=None, since=since)
+    if row["mode"] in SHOWN:
+        untested(b, row)
+    said = WORDS["said"]["no_way"].format(title=s["title"], why=text[:400])
+    P.note(b["id"], "job", said.removeprefix("Process: "), step=s["key"], ok=False, run_id=run_id)
+    events.emit("supervisor", said, business_id=b["id"], run_id=run_id)
+    return s["key"]
+
+
+def for_good(b: dict, row: dict, text: Any, errs: list[str]) -> str:
+    """What shows that a step is refused for good (the verdict `access`)."""
+    E = WORDS["err"]
+    if w := _own(row, "way"):
+        errs.append(E["has_way"].format(key=row["key"], how=P._text(w["how"], 200)))
+    if ps := P.partner_rows(b["id"]).get(row.get("partner_id") or 0):
+        errs.append(E["has_partner"].format(key=row["key"], name=ps["name"]))
+    said = P._text(text, TEXT_MAX + 1) if isinstance(text, str) else ""
+    if not TEXT_MIN <= len(said) <= TEXT_MAX:
+        errs.append(E["refused"].format(key=row["key"], lo=TEXT_MIN, hi=TEXT_MAX))
+    elif secretscan.find(said):
+        errs.append(E["secret"].format(field="for-good"))
+    return vault.redact(said)
 
 
 def record_way(b: dict, row: dict, how: str, evidence: str, by: str) -> None:
@@ -266,8 +340,7 @@ def untested(b: dict, row: dict) -> None:
 
 
 def set_tried(b: dict, key: Any, *, ok: bool, how: Any, evidence: Any = "", needs: Any = "", waits: Any = "",
-              task: Any = None, by: str, run_id: str | None = None) -> str:
-    """The test of a step the app does: gone through up to the last click with nobody's help (`ok`, with what shows it), or where it stopped and who has to act."""
+              task: Any = None, again: Any = None, by: str, run_id: str | None = None) -> str:
     _, s, row = P.need_step(b["id"], key)
     E, errs = WORDS["err"], []
     if row["mode"] != "app" or row["engine"] not in ENGINES:
@@ -279,14 +352,25 @@ def set_tried(b: dict, key: Any, *, ok: bool, how: Any, evidence: Any = "", need
         out["evidence"] = _said(evidence, "evidence", errs)
     else:
         out["needs"], out["waits"] = _said(needs, "needs", errs), waits or "robot"
-        if out["waits"] not in ("member", "robot"):
+        if out["waits"] not in WAITS:
             errs.append(E["waits"])
+        elif out["waits"] == "event":
+            from . import scheduler_scripts
+            wait = None if isinstance(again, bool) else P._num(scheduler_scripts.parse_every(again))
+            if wait is None or not AGAIN_MIN <= wait * 60 <= AGAIN_MAX:
+                errs.append(E["again"])
+            else:
+                was = _own(row, "test") or {}
+                out["looks"] = int(was.get("looks") or 0) + 1 if was.get("waits") == "event" else 0
+                out["again"] = time.time() + max(wait * 60, AGAIN_MIN * 2 ** min(out["looks"], AGAIN_DOUBLES))
         elif out["waits"] == "member":
             t = db.q1("SELECT id FROM tasks WHERE id=? AND business_id=? AND status='open'", (task, b["id"])) \
                 if type(task) is int else None
             if not t:
                 errs.append(E["task"])
             out["task"] = task
+    if again is not None and out.get("waits") != "event":
+        errs.append(E["again_only"])
     if errs:
         raise P.Invalid(errs)
     keep(b, s["key"], test={**out, "at": time.time(), "by": by, "run_id": run_id, "for": sign(row)})
@@ -396,7 +480,9 @@ def stages(b: dict, step: dict, row: dict, x: dict, partner: dict | None) -> lis
             add("built", bool(ex) and ex["state"] not in ("gated", "stale"), (ex or {}).get("words") or T["later"])
         t = test(b, row)
         text = T["untested"] if not t else T["test_ok"].format(when=_day(t["at"]), how=t["how"]) if t.get("ok") and t["at"] \
-            else t["how"] if t.get("ok") else T["test_bad"].format(when=_day(t["at"]), needs=t.get("needs") or "")
+            else t["how"] if t.get("ok") else T["test_event"].format(
+                when=_day(t["again"]), needs=str(t.get("needs") or "").rstrip(".")) if waiting(t) else \
+            T["test_bad"].format(when=_day(t["at"]), needs=t.get("needs") or "")
         add("tested", bool(t and t.get("ok")), text)
     else:
         if partner:

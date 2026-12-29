@@ -281,6 +281,14 @@ the market moves, no faster than the venue allows. The policy's floor, cap, rese
 is how old its data may get between two collects: its collector's cadence and the time a collect takes, never the
 cadence alone (the app allows a quarter more, 60 min at most, for a late collector — then the exit waits).
 
+**Pictures and texts of the listings**: `skills/listing-images.md`. When the listings need their own, add `"content":
+{"required": true, "venue": "ebay", "account": "<the venue's Vault entry>"}` to the plan: a new listing then waits until its
+content is ready, and the app hands it to `act()` with the act that makes the listing (`list`, or a `reprice` of goods that
+have none yet) and with `revise`; the answer's `content_sha` says that it is on the listing, and the gate refuses a repricer
+that never answers it. A new price carries none: change the price alone, of the listing `decision["listed_ref"]`. The kit
+`exit/hcb_images.py` puts the pictures on the venue before that; `act()` never uploads, and never takes a picture or a text
+from anywhere else.
+
 ## Before execution: discovery, the retro test, the dry run
 1. `hcb exit discover …` — price discovery on the collected data, for a sample of the items (`--time-field` names
    the column of each sale's time when the plan's `time_field` does not).

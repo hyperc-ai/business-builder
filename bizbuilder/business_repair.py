@@ -294,17 +294,17 @@ def _asked(prompt):
     return own.lstrip()[:400] if mark else prompt and prompt[:400]
 
 
-def member_state(b):
+def member_state(b, *, but=None, notes_but=None):
     """Read directions without consuming messages or marking answers seen."""
     bid = b["id"]
-    def query(sql):
-        return db.q(sql, (bid,))
+    def query(sql, *args):
+        return db.q(sql, (bid, *args))
     return {
         "answers": query("SELECT id,substr(title,1,140) title,substr(answer,1,600) answer,answered_by FROM tasks "
-                         "WHERE business_id=? AND status='answered' AND answered_by IS NOT NULL "
-                         "ORDER BY updated_at DESC LIMIT 6"),
+                         "WHERE business_id=? AND status='answered' AND answered_by IS NOT NULL AND answered_by IS NOT ? "
+                         "ORDER BY updated_at DESC LIMIT 6", but),
         "notes": query("SELECT id,substr(text,1,600) note FROM robot_notes WHERE business_id=? AND status!='withdrawn' "
-                       "ORDER BY id DESC LIMIT 4"),
+                       "AND (? IS NULL OR \"by\" IS NOT ?) ORDER BY id DESC LIMIT 4", notes_but, notes_but),
         "input": [{"id": r["id"], "instruction": _asked(r["prompt"])} for r in query(
             "SELECT id,prompt FROM runs WHERE business_id=? AND kind='main' "
             "AND json_valid(meta) AND json_extract(meta,'$.steer') ORDER BY created_at DESC LIMIT 2")],
@@ -336,10 +336,10 @@ def _sources(b):
 
 
 def _worker_directions(b, run_id=None):
-    """Ignore only this worker's own prose edits."""
-    from . import businesses
+    from . import businesses, descriptions, question_review
     return _hash(member_state({**b, "description": businesses.description_revision(b, run_id),
-                               "meta": {**b["meta"], "description_changed": None}}))
+                               "meta": {**b["meta"], "description_changed": None}}, but=descriptions.APP,
+                              notes_but=question_review.WHO))
 
 
 def _matches(b, case, prior):

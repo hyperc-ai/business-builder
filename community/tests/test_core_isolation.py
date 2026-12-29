@@ -188,6 +188,17 @@ def test_folders_behind_links_are_there_and_businesses_elsewhere_too(tmp_path):
     assert out.strip().endswith("No such file or directory True")
 
 
+def test_the_grouping_tool_is_there_to_read(tmp_path):
+    """What the app gives to a run in the jail is our copy (kits.py), below the app's home, until the app has the fix."""
+    out = jailed(tmp_path, """
+        from bizbuilder import line_items
+        from hcb_community import kits
+        kit = kits.grouping(line_items.KIT_SRC)
+        p = robot(f"cmp {kit} {kit} && echo same; echo x 2>/dev/null >> {kit} || echo kept", stdout=subprocess.PIPE)
+        print(kit in (home / "kits" / kit.name, line_items.KIT_SRC), p.communicate()[0].decode().split())""")
+    assert out.strip() == "True ['same', 'kept']"
+
+
 def _with_disk(folder: pathlib.Path) -> tuple:
     """This computer with one more folder at the top, /data, and a link to it, /srv-link."""
     out = [shutil.which("bwrap") or "bwrap", "--unshare-user", "--tmpfs", "/"]

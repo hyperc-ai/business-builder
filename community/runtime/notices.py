@@ -106,7 +106,7 @@ def collect(stage: pathlib.Path, platform: str, lock: dict, got: dict, wheels: l
     root = stage / "licenses"
     root.mkdir(exist_ok=True)
     lines = [HEAD, CHANGES.format(more=CHANGES_ON[platform]), "\nPrograms\n"]
-    for part in ("python", "codex", "dsh", "git"):
+    for part in ("python", "codex", "dsh", "git", "jq"):
         if part not in lock or platform not in lock[part]["platforms"]:
             continue
         facts, folder = lock[part], root / part

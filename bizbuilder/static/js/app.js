@@ -3,9 +3,12 @@ import { $, api, h, md, toast, modal, confirmAction, steerBox, levelPips, badges
   applyTip, ring, orbitLayer, meterBar, popover, closePopover, pctText, spendOf, compact, signedUsd, workBar, bar, syncPhase,
   PAGE, stale, leavePage, busy, guard, safeUrl, attnRise, patchChildren, drafts, restoreDrafts, redrawWhenFree,
   motionPref, setMotionPref, systemReducesMotion, liveUntil, linkQuestions, linkPortfolios, failed, lifecycle } from "./core.js";
+import { stepsEditor, newEntryDialog, testPanel } from "./signinsteps.js";
+import { phoneForm, askRow, openAsk } from "./phonebox.js";
 import { initConsole, onEvent as consoleEvent, onRunsChanged, openRun } from "./console.js";
 import { renderBusiness, onBusinessState, DEFAULT_TAB, failWords } from "./business.js";
 import { solSetting } from "./senior.js";
+import { backToTask } from "./taskact.js";
 import { p34Settings } from "./p34-settings.js";
 import { initItemInvestigations } from "./item-investigations.js";
 import { initAlerts, refreshAlerts } from "./alerts.js";
@@ -1103,7 +1106,7 @@ function bizCard(b, variants = []) {
       cell("Last fit", f ? (f.status === "processing" ? "running" : f.status) : "—", f ? liveAgo(f.submitted_at, { fine: false }) : "none yet",
         f ? `The latest P34 fit: ${f.status}${f.phase ? " · " + f.phase : ""}, submitted ${ago(f.submitted_at)}` : "No P34 fit yet"),
       cell("P&L", isNum(m.pnl) ? signedNum(m.pnl) : "—", m.positions ? `${m.positions} open` : b.positions ? `${b.positions} closed` : "none", "Profit and loss of this business's positions (market money), and how many are open"),
-      cell("Spend", llmCost(b.spent_today, 2, true), "today", `Robot spend on this business today (rolling 24 h); ${llmCost(b.spent_total)} in total`)),
+      cell("Spend", llmCost(b.spent_today, 2, true), "today", `Robot spend on this business today (rolling 24 h); ${llmCost(b.robots_total)} in total`)),
     h("div", { class: "small muted lastact" }, "Last activity ", b.last_event ? liveAgo(b.last_event.ts, { fine: false }) : "—", b.last_event ? ` — ${b.last_event.text.slice(0, 110)}` : ""),
     b.resources ? h("div", { class: "tiny muted bizres", tip: b.resources.tip }, b.resources.line) : null,
     variants.length ? h("div", { class: "wf-variants", role: "list", "aria-label": "Variants of this market" }, variants.map(variantRow)) : null);
@@ -1217,17 +1220,34 @@ async function renderTasks(main, params = new URLSearchParams()) {
       return r;
     }
   };
+  let PW = {}, P = { bid: null, plan: null, failed: false }, asking = null, again = false;
+  const planNow = () => P.bid === F.bid ? { plan: P.plan, failed: P.failed } : { plan: null, loading: true };
+  const readPlan = async () => {
+    if (!timeline()) return;
+    if (asking) { again = true; if (asking.bid !== F.bid) asking.abort.abort(); return; }
+    do {
+      again = false;
+      const bid = F.bid, abort = new AbortController();
+      asking = { bid, abort };
+      const plan = await api(planUrl(bid), { signal: abort.signal }).catch(() => null);
+      asking = null;
+      if (stale(nav)) return;
+      if (abort.signal.aborted || bid !== F.bid) { again = timeline(); continue; }
+      P = { bid, plan, failed: !plan };
+      if (plan && plan.words) PW = plan.words;
+      if (timeline() && list.querySelector(".tl-sec")) T.drawPlan(list, { ...planNow(), words: PW, showBiz: true });
+    } while (again);
+  };
   const load = async limit => {
     const tl = timeline(), asked = F.bid;
-    const [r, pl] = await Promise.all([get(tl ? Math.max(limit, 200) : limit), tl ? api(planUrl(asked)).catch(() => null) : null]);
-    let plan = pl;
-    if (tl && F.bid !== asked) plan = await api(planUrl(F.bid)).catch(() => null);
-    return { r, plan, tl };
+    if (tl) readPlan();
+    const r = await get(tl ? Math.max(limit, 200) : limit);
+    if (tl && F.bid !== asked) readPlan();
+    return { r, tl };
   };
   const [first, { taskItem, searchBar }, T] = await Promise.all([load(50), import("./business.js"), import("./tasks.js")]);
   if (stale(nav)) return;
   const W = first.r.words || {};
-  let PW = (first.plan && first.plan.words) || {};
   main.appendChild(h("div", { class: "pagehead" }, h("div", null, h("h1", null, "Tasks"), h("p", { class: "sub" }, "What needs you now, what the robots are doing, and what comes next — across every business. A glowing card holds up its robot or a trade until you act."))));
   const older = h("button", { class: "btn sm ghost tq-older", tip: W.older_tip });
   main.append(bar, legendBox, goneBox, foundBox, list, h("div", { class: "row tq-more" }, older));
@@ -1256,9 +1276,9 @@ async function renderTasks(main, params = new URLSearchParams()) {
     h("option", { value: "" }, W.business_all || ""), (W.businesses || []).map(x => h("option", { value: x.id, selected: x.id === F.bid || null }, x.label)));
     bar.replaceChildren(searchBar(W, F.q, nq => { F.q = nq; reload(true); }, [chips, sel]));
   };
-  const fill = ({ r, plan, tl }) => {
+  const fill = ({ r, tl }) => {
     if (r.words && r.words.businesses) W.businesses = r.words.businesses;
-    if (plan && plan.words) PW = plan.words;
+    if (r.plan_words) PW = r.plan_words;
     const f = r.found;
     foundBox.replaceChildren(...(f && f.text ? [h("div", { class: "banner " + (f.ok ? "info" : "warn") + " tq-found", role: "status" },
       h("div", { class: "grow" }, f.text), f.link ? h("a", { class: "btn sm", href: f.link.href }, f.link.label, " →") : null)] : []));
@@ -1266,7 +1286,7 @@ async function renderTasks(main, params = new URLSearchParams()) {
     const saved = drafts(list);
     const card = t => taskItem(t, () => redraw(), true, false, { found: !!(f && f.ok && f.id === t.id) });
     if (tl) T.drawTimeline(list, { cards: [...(r.portfolios || []).map(p => T.portfolioCard(p, { showBiz: true })),
-      ...T.urgentFirst(r.tasks).map(card)], plan, words: PW, showBiz: true, failed: !plan });
+      ...T.urgentFirst(r.tasks.filter(t => !T.withAgent(t))).map(card)], agent: r.tasks.filter(T.withAgent).map(card), told: r.tasks.filter(T.onlySays).length, ...planNow(), words: PW, showBiz: true });
     else {
       const empty = F.q ? (f && f.text ? null : String(W.no_match || "").replace("{q}", F.q)) : (W.empty || {})[F.status];
       list.replaceChildren(...(r.tasks.length ? r.tasks.map(card) : empty ? [h("div", { class: "empty" }, empty)] : []));
@@ -1299,15 +1319,21 @@ async function renderTasks(main, params = new URLSearchParams()) {
   fill(first);
 }
 
+let VAULT_AFTER = null;
 async function renderVault(main, params = new URLSearchParams()) {
   const nav = PAGE.nav;
   const ask = new URLSearchParams();
-  for (const k of ["add", "kind", "for", "task", "url"]) if (params.get(k)) ask.set(k, params.get(k));
-  const data = await api("vault" + (ask.toString() ? "?" + ask : ""));
+  const details = params.get("details");
+  for (const k of ["add", "kind", "for", "task", "url", "replace"]) if (!details && params.get(k)) ask.set(k, params.get(k));
+  const draftId = /^\d{1,12}$/.test(params.get("draft") || "") ? params.get("draft") : "";
+  const [data, draft] = await Promise.all([api("vault" + (ask.toString() ? "?" + ask : "")),
+    draftId ? api(`signin-drafts/${draftId}`).catch(err => { failed(err); return null; }) : null]);
   if (stale(nav)) return;
   const req = data.request || null;
   main.appendChild(h("div", { class: "pagehead" }, h("div", null, h("h1", null, (data.words && data.words.title) || "Passwords & Keys"),
     h("p", { class: "sub" }, (data.words && data.words.subtitle) || ""))));
+  const detailsSlot = h("div", { class: "idn-slot" });
+  if (details) main.appendChild(detailsSlot);
   const f = { name: h("input", { type: "text", placeholder: "e.g. ebay-api (the robot asks for it by this name)", "data-f": "name" }),
     kind: h("select", { tip: "What the entry holds: a login (username + password), an API key, a 2FA authenticator, a note or a checkout code" }, (data.kinds || [{ key: "login", label: "login" }, { key: "api_key", label: "API key" }, { key: "note", label: "note" }]).map(k => h("option", { value: k.key, title: k.tip || "" }, k.label))),
     username: h("input", { type: "text", autocomplete: "off", "data-f": "username" }), secret: h("input", { type: "password", autocomplete: "new-password", "data-f": "secret" }),
@@ -1321,13 +1347,83 @@ async function renderVault(main, params = new URLSearchParams()) {
   let keptIds = [];
   const bizList = h("div", { class: "vault-scope-list" }, bizBoxes.map(x => h("label", { class: "vault-check" }, x.box,
     h("span", null, x.o.label, x.o.note ? h("span", { class: "muted" }, ` (${x.o.note})`) : null))));
-  const syncAll = () => { bizList.hidden = allBox.checked; };
+  const MB = data.mailbox || { labels: {}, presets: [], gmail_ready: false };
+  const ML = MB.labels || {};
+  const presets = MB.presets || [];
+  const mbSourceOpts = [h("option", { value: "imap" }, ML.source_imap || ""), h("option", { value: "hyperc_gmail" }, ML.source_gmail || "")];
+  const mb = {
+    source: h("select", { "data-mb": "source" }, mbSourceOpts),
+    preset: h("select", { "data-mb": "preset" }, presets.map(p => h("option", { value: p.key }, p.label))),
+    host: h("input", { type: "text", autocomplete: "off", spellcheck: "false", "data-mb": "host" }),
+    port: h("input", { type: "number", min: "1", max: "65535", "data-mb": "port" }),
+    security: h("select", { "data-mb": "security" }, h("option", { value: "tls" }, ML.security_tls || ""), h("option", { value: "starttls" }, ML.security_starttls || "")),
+    folder: h("input", { type: "text", autocomplete: "off", placeholder: "INBOX", "data-mb": "folder" }),
+    authserv: h("input", { type: "text", autocomplete: "off", spellcheck: "false", "data-mb": "authserv_id", tip: ML.authserv_tip || "" }),
+    smtp: h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: "smtp.example.com:587", "data-mb": "smtp", tip: ML.smtp_tip || "" }),
+  };
+  const mbHow = h("div", { class: "hint vault-mb-how" });
+  const mbField = (label, input, extra, cls) => h("div", { class: "field" + (cls ? " " + cls : "") }, h("label", null, label || ""), input, extra || null);
+  const mbBox = {
+    source: mbField(ML.source, mb.source), preset: mbField(ML.preset, mb.preset, mbHow), host: mbField(ML.server, mb.host, null, "vault-mb-server"),
+    port: mbField(ML.port, mb.port), security: mbField(ML.security, mb.security), folder: mbField(ML.folder, mb.folder),
+    authserv: mbField(ML.authserv_id, mb.authserv, ML.authserv_tip ? h("div", { class: "hint" }, ML.authserv_tip) : null),
+    smtp: mbField(ML.smtp, mb.smtp, ML.smtp_tip ? h("div", { class: "hint" }, ML.smtp_tip) : null),
+  };
+  const mbTestOut = h("div", { class: "hint", role: "status", "data-mb": "test-out" });
+  const mbTest = h("button", { class: "btn sm ghost", type: "button", tip: ML.test_tip || "", "data-mb": "test" }, ML.test || "");
+  const mbRow = h("div", { class: "grid g3 vault-mailbox" }, Object.values(mbBox), h("div", { class: "field vault-mb-test" }, mbTest, mbTestOut));
+  const presetOf = key => presets.find(p => p.key === key) || null;
+  const syncPreset = () => {
+    const p = presetOf(mb.preset.value);
+    mbHow.replaceChildren(...(p && p.how ? [p.how, ...(p.link && safeUrl(p.link) ? [" ", h("a", { href: safeUrl(p.link), target: "_blank", rel: "noopener noreferrer" }, "↗")] : [])] : []));
+    mbBox.authserv.hidden = mbBox.smtp.hidden = !(p && p.key === "other");
+  };
+  const usePreset = () => {
+    const p = presetOf(mb.preset.value);
+    if (!p) return;
+    mb.host.value = p.host || ""; mb.port.value = String(p.port || 993); mb.security.value = p.security || "tls"; mb.authserv.value = p.authserv_id || "";
+    syncPreset();
+  };
+  mb.preset.addEventListener("change", usePreset);
+  mb.host.addEventListener("input", () => {
+    const p = presets.find(x => x.host && x.host === mb.host.value.trim().toLowerCase());
+    if (p && mb.preset.value !== p.key) { mb.preset.value = p.key; mb.authserv.value = p.authserv_id || ""; }
+    else if (!p && mb.preset.value !== "other" && presetOf("other")) { mb.preset.value = "other"; mb.authserv.value = ""; }
+    syncPreset();
+  });
+  const fillMailbox = spec => {
+    const s = spec || {};
+    const gm = s.source === "hyperc_gmail";
+    mbSourceOpts[1].hidden = mbSourceOpts[1].disabled = !(MB.gmail_ready || gm);
+    mb.source.value = gm ? "hyperc_gmail" : "imap";
+    const p = s.host ? (presets.find(x => x.host && x.host === s.host) || presetOf("other")) : presets[0];
+    if (p) mb.preset.value = p.key;
+    if (s.host) { mb.host.value = s.host; mb.port.value = String(s.port || 993); mb.security.value = s.security || "tls"; mb.authserv.value = s.authserv_id || ""; }
+    else usePreset();
+    mb.smtp.value = s.smtp || "";
+    mb.folder.value = s.folder && s.folder !== "INBOX" ? s.folder : "";
+    syncPreset();
+  };
+  const mbSpec = () => mb.source.value === "hyperc_gmail" ? { source: "hyperc_gmail" } : {
+    source: "imap", host: mb.host.value.trim(), port: mb.port.value.trim() || 993, security: mb.security.value,
+    folder: mb.folder.value.trim() || "INBOX", authserv_id: mb.authserv.value.trim(),
+    ...(mb.preset.value === "other" && mb.smtp.value.trim() ? { smtp: mb.smtp.value.trim() } : {}) };
+  const PH = data.phone || { labels: {}, ways: [], mailboxes: [], asks: [], names: [] };
+  const ph = phoneForm({ P: PH, onTested: async () => {
+    if (stale(nav) || !editing) return;
+    const name = editing.name;
+    if (await backToTask(params.get("task"), "phone", () => !stale(nav)) === true || stale(nav)) return;
+    VAULT_AFTER = { name, kind: "phone", test: "" };
+    route();
+  } });
+  const allWarn = h("div", { class: "hint vault-all-warn" }, h("span", { class: "gold" }, MB.scope_all_warn || ""));
+  const syncAll = () => { bizList.hidden = allBox.checked; allWarn.hidden = !(allBox.checked && f.kind.value === "mailbox"); };
   allBox.addEventListener("change", syncAll);
   const scopeBox = h("fieldset", { class: "field vault-scope", tip: U.tip || "" }, h("legend", null, U.label || "Usable by"),
-    h("label", { class: "vault-check" }, allBox, h("span", null, U.all, U.all_hint ? h("span", { class: "muted" }, ` — ${U.all_hint}`) : null)), bizList);
-  const setScope = scope => {
+    h("label", { class: "vault-check" }, allBox, h("span", null, U.all, U.all_hint ? h("span", { class: "muted" }, ` — ${U.all_hint}`) : null)), allWarn, bizList);
+  const setScope = (scope, none = false) => {
     const ids = (Array.isArray(scope) ? scope : String(scope || "*").split(",")).map(x => String(x).trim()).filter(x => x && x !== "*");
-    allBox.checked = !ids.length;
+    allBox.checked = !ids.length && !none;
     for (const x of bizBoxes) x.box.checked = ids.includes(x.id);
     keptIds = ids.filter(id => !bizBoxes.some(x => x.id === id));
     syncAll();
@@ -1349,9 +1445,14 @@ async function renderVault(main, params = new URLSearchParams()) {
       f.kind.value = (e && e.kind) || req.kind;
       setScope(e ? e.scope : (req.business_id || "*"));
       if (e) { f.username.value = e.username || ""; f.url.value = e.url || ""; f.notes.value = e.notes || ""; f.answers.value = (e.answers_to || []).join(", "); }
-      else if (safeUrl(req.url)) f.url.value = req.url;
+      else if (safeUrl(req.url) && !["mailbox", "phone"].includes(f.kind.value)) f.url.value = req.url;
     }
   }
+  const mailboxScope = () => setScope(req && req.business_id ? [req.business_id] : [], true);
+  fillMailbox(req && req.entry && req.entry.kind === "mailbox" ? req.entry.spec : null);
+  if (req && f.kind.value === "mailbox" && !(req.entry && req.entry.kind === "mailbox") && !req.own) mailboxScope();
+  ph.set(req && req.entry && req.entry.kind === "phone" ? data.entries.find(x => x.name === req.entry.name) || null : null);
+  if (req && f.kind.value === "phone" && !(req.entry && req.entry.kind === "phone") && !req.own) mailboxScope();
   function reqChoices() {
     if (!req || !(req.same || req.own || req.use)) return null;
     const useSel = req.use ? h("select", { "aria-label": req.use.label }, req.use.options.map(o => h("option", { value: o.name }, o.label))) : null;
@@ -1371,6 +1472,8 @@ async function renderVault(main, params = new URLSearchParams()) {
     main.appendChild(h("div", { class: "banner " + (req.state === "saved" ? "success" : "info"), id: "vaultreq" }, h("div", { class: "grow" },
       h("div", null, req.banner),
       req.why ? h("div", { class: "small dim", style: { marginTop: ".3rem" } }, "“", req.why, "”") : null,
+      req.how && req.how.text ? h("div", { class: "small dim vault-req-how", style: { marginTop: ".3rem" } }, req.how.text,
+        req.how.link && safeUrl(req.how.link) ? [" ", h("a", { href: safeUrl(req.how.link), target: "_blank", rel: "noopener noreferrer" }, "↗")] : null) : null,
       signup || back || self ? h("div", { class: "row small", style: { marginTop: ".4rem", gap: "1rem", flexWrap: "wrap" } },
         signup ? h("a", { href: signup, target: "_blank", rel: "noopener noreferrer" }, req.signup.title, " ↗") : null,
         self ? h("a", { href: self, tip: req.browser.tip }, req.browser.label, " →") : null,
@@ -1403,15 +1506,86 @@ async function renderVault(main, params = new URLSearchParams()) {
       if (version === qrVersion) qrStatus.textContent = e.message || "Could not read that QR image. Paste the setup key instead.";
     } finally { if (version === qrVersion) { qrFile.value = ""; qrReading = false; } }
   });
+  const lab = { url: h("label", null, "URL"), username: h("label", null, "Username / login"), secret: h("label", null, "Password / key / secret") };
+  const box = (l, i, hint, cls) => h("div", { class: cls ? `field ${cls}` : "field" }, l, i, hint || null);
+  const fieldBox = { name: box(h("label", null, "Name"), f.name, nameHint), kind: box(h("label", null, "Kind"), f.kind),
+    url: box(lab.url, f.url, null, "vault-url"), username: box(lab.username, f.username, null, "vault-user"),
+    secret: box(lab.secret, f.secret, h("div", null, keepHint, totpHint), "vault-pass") };
+  const syncSource = () => {
+    const mbox = f.kind.value === "mailbox", gm = mbox && mb.source.value === "hyperc_gmail";
+    for (const k of ["preset", "host", "port", "security", "folder"]) mbBox[k].hidden = gm;
+    if (!gm) syncPreset();
+    mbBox.authserv.hidden = mbBox.smtp.hidden = gm || !(presetOf(mb.preset.value) || {}).key || mb.preset.value !== "other";
+    fieldBox.username.hidden = fieldBox.secret.hidden = gm;
+    mbTest.parentElement && (mbTest.parentElement.hidden = !(mbox && editing && editing.kind === "mailbox"));
+  };
+  mb.source.addEventListener("change", syncSource);
+  const SK = (data.kinds || []).find(k => k.key === "signin") || null;
+  let dirtyOn = false;
+  const steps = SK ? stepsEditor({ K: SK, entries: data.entries,
+    recipe: () => ({ name: f.name.value, url: f.url.value, scope: scopeValue() }),
+    newEntry: (kind, c) => newEntryDialog({ kind, n: c.n, name: c.name, url: c.url, scope: scopeValue(),
+      forBid: (req && req.business_id) || "", K: SK, kinds: data.kinds, mailbox: MB, phone: PH, usable: U, entries: data.entries }),
+    onChange: () => { if (dirtyOn) syncDirty(); } }) : null;
+  f.steps = steps ? steps.el : null;
+  const verifySlots = new Map();
+  const verifyLabel = v => v && v.label ? h("div", { class: "tiny vault-verify-label " + ({ ok: "pos", failed: "gold", new_step: "gold" }[v.status] || "muted"),
+    "data-verify": v.status || "", title: v.words || "" }, v.label) : null;
+  const testDone = r => {
+    const e = data.entries.find(x => x.name === r.recipe && x.kind === "signin");
+    if (e && e.verify) Object.assign(e.verify, { label: r.label || "", status: r.shown || "", words: r.words || "", business_id: r.business_id || "", run: null });
+    const slot = verifySlots.get(r.recipe);
+    if (slot) slot.replaceChildren(...[verifyLabel({ label: r.label, status: r.shown, words: r.words })].filter(Boolean));
+  };
+  const tp = steps ? testPanel({ W: data.verify, onDone: testDone }) : null;
+  const testFor = () => (draft && draft.business_id) || (req && req.business_id) || "";
+  const savedSignin = e => e && e.kind === "signin" ? (data.entries.find(x => x.name === e.name && x.kind === "signin") || null) : null;
+  let stepsBase = null;
+  const formMark = () => JSON.stringify([steps.value(), f.url.value.trim()]);
+  const syncDirty = () => { if (tp) tp.dirty(stepsBase !== null && f.kind.value === "signin" && formMark() !== stepsBase); };
+  const markClean = () => { stepsBase = tp && tp.entry() ? formMark() : null; syncDirty(); };
+  if (steps) {
+    dirtyOn = true;
+    steps.el.addEventListener("input", syncDirty);
+    steps.el.addEventListener("change", syncDirty);
+    f.url.addEventListener("input", syncDirty);
+  }
+  if (steps) f.url.addEventListener("change", () => { if (f.kind.value === "signin") steps.refresh(); syncDirty(); });
+  if (steps && f.kind.value === "signin") steps.set(req && req.entry && req.entry.kind === "signin" ? ((req.entry.spec || {}).steps || []) : [{ type: "credentials" }]);
+  if (tp && req && !req.own && req.edit !== false && req.entry && req.entry.kind === "signin") { tp.show(savedSignin(req.entry), { forBid: testFor() }); markClean(); }
   const syncKind = () => {
-    const on = f.kind.value === "totp";
+    const on = f.kind.value === "totp", mbox = f.kind.value === "mailbox", sig = f.kind.value === "signin", tel = f.kind.value === "phone";
     qrBox.hidden = totpHint.hidden = !on;
     answersBox.hidden = f.kind.value === "code";
+    const L = ((data.kinds || []).find(k => k.key === f.kind.value) || {}).labels || {};
+    setText(lab.url, L.url || "URL"); setText(lab.username, L.username || "Username / login"); setText(lab.secret, L.secret || "Password / key / secret");
+    mbRow.hidden = !mbox;
+    fieldBox.url.hidden = mbox || tel;
+    if (mbox || tel) f.url.value = "";
+    fieldBox.username.hidden = fieldBox.secret.hidden = false;
+    mbTestOut.textContent = "";
+    syncSource();
+    if (sig) { fieldBox.username.hidden = fieldBox.secret.hidden = true; keepHint.hidden = true; }
+    if (tel) { fieldBox.secret.hidden = true; keepHint.hidden = true; }
+    f.username.placeholder = tel ? PH.labels.number_tip || "" : "";
+    ph.el.hidden = !tel;
+    if (steps) steps.el.hidden = !sig;
+    if (tp) tp.el.hidden = !(sig && tp.entry());
+    syncAll();
     ++qrVersion; qrReading = false; qrFile.value = ""; qrStatus.textContent = "";
   };
-  f.kind.addEventListener("change", () => { f.secret.value = ""; syncKind(); });
-  syncKind();
+  let kindWas = f.kind.value;
+  f.kind.addEventListener("change", () => {
+    f.secret.value = "";
+    if (f.kind.value === "mailbox" && !editing) { fillMailbox(null); mailboxScope(); }
+    else if (f.kind.value === "phone" && !editing) { ph.set(null); mailboxScope(); }
+    else if (["mailbox", "phone"].includes(kindWas) && !editing) setScope(req && req.business_id ? [req.business_id] : "*");
+    if (steps && f.kind.value === "signin" && !steps.count()) steps.set([{ type: "credentials" }]);
+    kindWas = f.kind.value;
+    syncKind();
+  });
   let editing = null;
+  syncKind();
   const editEntry = e => {
     editing = e;
     nameHint.hidden = true;
@@ -1430,12 +1604,25 @@ async function renderVault(main, params = new URLSearchParams()) {
     f.username.value = e ? e.username || "" : "";
     f.url.value = e ? e.url || "" : "";
     f.notes.value = e ? e.notes || "" : "";
+    fillMailbox(e && e.kind === "mailbox" ? e.spec : null);
+    ph.set(e && e.kind === "phone" ? e : null);
+    if (steps) steps.set(e && e.kind === "signin" ? ((e.spec || {}).steps || []) : []);
+    if (tp) { tp.show(savedSignin(e), { forBid: testFor() }); markClean(); }
+    kindWas = f.kind.value;
     syncKind();
     if (e) {
       formCard.scrollIntoView({ block: "start", behavior: "smooth" });
-      (["code", "totp"].includes(e.kind) ? f.secret : f.username).focus({ preventScroll: true });
+      if (e.kind === "signin" && steps) steps.focus();
+      else (["code", "totp"].includes(e.kind) ? f.secret : e.kind === "mailbox" && !(e.spec || {}).host ? mb.source : f.username).focus({ preventScroll: true });
     }
   };
+  mbTest.addEventListener("click", busy(async () => {
+    if (!editing || editing.kind !== "mailbox") return;
+    setText(mbTestOut, "");
+    const r = await api(`vault/${encodeURIComponent(editing.name)}/mailbox-test`, { body: {} });
+    if (stale(nav) || !mbTestOut.isConnected) return;
+    mbTestOut.replaceChildren(h("span", { class: r && r.ok ? "pos" : "gold" }, (r && r.words) || ""));
+  }));
   f.name.addEventListener("input", () => {
     const e = !editing && data.entries.find(x => x.name === f.name.value.trim());
     nameHint.replaceChildren(...(e ? [`“${e.name}” is saved already — Save replaces it, and an empty field erases what it has. `,
@@ -1443,7 +1630,8 @@ async function renderVault(main, params = new URLSearchParams()) {
     nameHint.hidden = !e;
   });
   const formCard = h("div", { class: "card vault-form" }, formTitle,
-    h("div", { class: "grid g3 vault-fields" }, ...[["Name", f.name, nameHint], ["Kind", f.kind], ["URL", f.url, null, "vault-url"], ["Username / login", f.username, null, "vault-user"], ["Password / key / secret", f.secret, h("div", null, keepHint, totpHint), "vault-pass"]].map(([l, i, hint, cls]) => h("div", { class: cls ? `field ${cls}` : "field" }, h("label", null, l), i, hint || null))),
+    h("div", { class: "grid g3 vault-fields" }, fieldBox.name, fieldBox.kind, fieldBox.url, fieldBox.username, fieldBox.secret),
+    mbRow, ph.el, f.steps, tp ? tp.el : null,
     h("div", { class: "field" }, h("label", null, "Notes for the robot"), f.notes),
     answersBox, scopeBox,
     qrBox,
@@ -1452,23 +1640,76 @@ async function renderVault(main, params = new URLSearchParams()) {
         if (qrReading) { toast("Wait for QR recognition before saving.", "info"); return; }
         const scope = scopeValue();
         if (Array.isArray(scope) && !scope.length) { toast(U.none || "Tick at least one business, or All businesses.", "info"); return; }
-        const r = await api("vault", { body: { name: f.name.value, kind: f.kind.value, username: f.username.value, secret: f.secret.value, url: f.url.value, notes: f.notes.value, scope, answers_to: f.kind.value === "code" ? "" : f.answers.value } });
-        toast(r.said || "Saved", "success"); route();
+        const mbox = f.kind.value === "mailbox", gm = mbox && mb.source.value === "hyperc_gmail", sig = f.kind.value === "signin" && !!steps, tel = f.kind.value === "phone";
+        const own = draft ? [draft.name, draft.replaces].filter(Boolean) : [];
+        const ofDraft = sig && draft && draft.status === "open" && (!own.length || own.includes(f.name.value.trim()))
+          && (!editing || editing.name === draft.replaces);
+        const r = await api("vault", { body: { name: f.name.value, kind: f.kind.value, username: gm || sig ? "" : f.username.value, secret: gm || sig || tel ? "" : f.secret.value, url: mbox || tel ? "" : f.url.value, notes: f.notes.value, scope, answers_to: f.kind.value === "code" ? "" : f.answers.value, ...(mbox ? { spec: mbSpec() } : {}), ...(tel ? { spec: ph.spec() } : {}),
+          ...(sig ? { spec: { steps: steps.value() }, ...(ofDraft ? { draft: draft.id } : {}) } : {}) } });
+        if (ofDraft && /[?&]draft=/.test(location.hash))
+          history.replaceState(null, "", location.pathname + location.search + location.hash.replace(/([?&])draft=[^&]*(&|$)/, (m, a, b) => b ? a : ""));
+        if (!params.get("task") && /[?&]replace=/.test(location.hash))
+          history.replaceState(null, "", location.pathname + location.search + location.hash.replace(/([?&])replace=[^&]*(&|$)/, (m, a, b) => b ? a : ""));
+        const back = r && r.name ? await backToTask(params.get("task"), f.kind.value, () => !stale(nav)) : "";
+        if (back === true) return;
+        if (stale(nav)) { toast(r.said || "Saved", "success"); return; }
+        if ((sig || mbox || (tel && !ph.spec().manual)) && r && r.name)
+          VAULT_AFTER = { name: r.name, kind: sig ? "signin" : tel ? "phone" : "mailbox", test: ofDraft ? (draft.business_id || "") : "" };
+        toast(back || r.said || "Saved", back ? "error" : "success", back ? 8000 : undefined); route();
       }) }, "Save"), cancel));
   main.appendChild(formCard);
+  if (draft && steps) {
+    const SW = SK.form || {};
+    if (draft.status !== "open") {
+      const gone = (draft.words && draft.words.gone) || "";
+      const rb = main.querySelector("#vaultreq");
+      if (rb) { rb.className = "banner info"; rb.replaceChildren(h("div", { class: "grow" }, h("div", { "data-req": "gone" }, gone))); }
+      steps.set(steps.value(), { text: gone });
+    } else {
+      const was = draft.replaces ? (data.entries.find(x => x.name === draft.replaces && x.kind === "signin") || draft.recipe) : null;
+      if (was) editEntry(was);
+      else {
+        f.kind.value = kindWas = "signin";
+        if (!f.name.value.trim() && draft.name) f.name.value = draft.name;
+        if (safeUrl(draft.url) && (!f.url.value.trim() || !(req && req.entry))) f.url.value = draft.url;
+        syncKind();
+      }
+      steps.set(draft.steps || [], { text: was ? String(SW.draft_replace || "").replace("{name}", was.name) : SW.draft });
+    }
+  }
   if (req && req.state !== "saved") {
-    const field = req.focus === "username" ? f.username : f.secret;
-    requestAnimationFrame(() => { if (field.isConnected && !stale(nav)) { field.focus(); field.scrollIntoView({ block: "center" }); } });
+    const field = f.kind.value === "signin" && steps ? null : req.focus === "username" ? f.username : req.focus === "server" && f.kind.value === "mailbox" ? mb.preset : f.secret;
+    requestAnimationFrame(() => {
+      if (stale(nav)) return;
+      if (!field) { if (steps && steps.el.isConnected) { steps.focus(); steps.el.scrollIntoView({ block: "center" }); } return; }
+      if (field.isConnected) { field.focus(); field.scrollIntoView({ block: "center" }); }
+    });
+  }
+  const after = VAULT_AFTER;
+  VAULT_AFTER = null;
+  const afterKind = after ? (after.kind || "signin") : "";
+  const afterEntry = after && (tp || afterKind !== "signin")
+    ? data.entries.find(x => x.name === after.name && x.kind === afterKind) : null;
+  if (afterEntry) {
+    editEntry(afterEntry);
+    if (after.test && tp && afterKind === "signin") tp.start(after.test);
   }
   const tbl = h("table", { class: "t" }, h("tr", null, ["Name", "Kind", "Username", "URL", "Usable by", "Last used", ""].map(x => h("th", null, x))));
   const kindLabel = Object.fromEntries((data.kinds || []).map(k => [k.key, k.label]));
   for (const e of data.entries) {
-    tbl.appendChild(h("tr", null, h("td", null, h("b", null, e.name), e.answers_label ? h("div", { class: "tiny muted" }, e.answers_label) : null), h("td", null, kindLabel[e.kind] || e.kind), h("td", null, e.username),
+    tbl.appendChild(h("tr", null, h("td", null, h("b", null, e.name), e.server ? h("div", { class: "tiny muted vault-server" }, e.server) : null,
+      e.steps_label ? h("div", { class: "tiny muted vault-steps-label" }, e.steps_label) : null,
+      e.steps_warn ? h("div", { class: "tiny gold vault-steps-warn" }, e.steps_warn) : null,
+      e.kind === "signin" ? (() => { const s = h("div", { class: "vault-verify-slot" }, verifyLabel(e.verify)); verifySlots.set(e.name, s); return s; })() : null,
+      e.kind === "phone" ? askRow(e.name, PH, () => route()) : null,
+      e.answers_label ? h("div", { class: "tiny muted" }, e.answers_label) : null), h("td", null, kindLabel[e.kind] || e.kind), h("td", null, e.username),
       h("td", { class: "small" }, safeUrl(e.url) ? h("a", { href: safeUrl(e.url), target: "_blank", rel: "noopener noreferrer" }, e.url) : e.url || ""),
       h("td", { class: "small" }, e.usable_by || (e.scope === "*" ? "all" : e.scope)), h("td", { class: "small" }, ago(e.last_used_at)),
       h("td", null, h("div", { class: "row" },
         h("button", { class: "btn sm", tip: "Change this entry — its username, password, URL, notes or who may use it (a password left empty stays as it is)", "data-edit": e.name, onclick: () => editEntry(e) }, "Edit"),
-        e.has_secret ? h("button", { class: "btn sm ghost", tip: e.kind === "totp" ? "Generate current authenticator digits (the read is logged)" : "Show the stored secret on screen (the read is logged)", onclick: busy(async ev => {
+        tp && e.kind === "signin" && e.verify && (e.verify.ready || []).length ? h("button", { class: "btn sm ghost", type: "button",
+          "data-test": e.name, tip: (data.verify || {}).verify_test_tip || "", onclick: () => { editEntry(e); tp.focus(); } }, (data.verify || {}).verify_test_link || "") : null,
+        e.has_secret && e.kind !== "mailbox" ? h("button", { class: "btn sm ghost", tip: e.kind === "totp" ? "Generate current authenticator digits (the read is logged)" : "Show the stored secret on screen (the read is logged)", onclick: busy(async ev => {
           const btn = ev.currentTarget, requestedAt = performance.now();
           const r = await api(`vault/${encodeURIComponent(e.name)}/reveal`, { body: {} });
           if (stale(nav) || !btn.isConnected) return;
@@ -1487,10 +1728,13 @@ async function renderVault(main, params = new URLSearchParams()) {
         h("button", { class: "btn sm danger", tip: "Delete this entry — robots can no longer use it; asks to confirm", onclick: busy(async () => { if (await confirmAction({ title: `Delete “${e.name}”?`, extra: e.delete_note ? h("p", { class: "dim" }, e.delete_note) : null, okText: "Delete", okTip: "Delete the entry for good", danger: true, steer: false })) { const r = await api(`vault/${encodeURIComponent(e.name)}`, { method: "DELETE" }); if (r && r.said) toast(r.said, "info"); route(); } }) }, "Delete")))));
   }
   main.appendChild(h("div", { class: "card" }, h("h3", null, "Entries"), data.entries.length ? h("div", { class: "tablewrap vault-tbl" }, tbl) : h("p", { class: "muted" }, "No entries yet. Robots add a checklist item when they need one.")));
+  if (!details) main.appendChild(detailsSlot);
   main.appendChild(h("div", { class: "card" }, h("h3", null, "Access log"),
     data.audit.length ? h("table", { class: "t" }, h("tr", null, ["When", "Entry", "Action", "Business", "Run"].map(x => h("th", null, x))),
       data.audit.map(a => h("tr", null, h("td", { class: "small" }, when(a.ts)), h("td", null, a.entry_label || a.name), h("td", null, a.action), h("td", { class: "small" }, (G.businesses.find(b => b.id === a.business_id) || {}).name || a.business_id || ""), h("td", { class: "small" }, a.run_id ? h("a", { href: "#", title: "Open that robot run in the console", onclick: e => { e.preventDefault(); openRun(a.run_id); } }, "open") : "")))) : h("p", { class: "muted" }, "No reads yet.")));
+  if (/^[0-9a-f]{8,64}$/.test(params.get("text") || "")) openAsk(params.get("text"), PH, () => route());
   import("./groupvault.js").then(m => m.decorateVault(main, data, nav)).catch(() => {});
+  import("./identity.js").then(m => m.detailsCard(detailsSlot, params, nav)).catch(err => { if (details) failed(err); });
 }
 
 function attestationCard(a) {
@@ -1663,14 +1907,25 @@ async function renderSettings(main, params = new URLSearchParams()) {
     h("div", { class: "grid g3" }, numField("process_profit_target", t.label, t.hint, "any", t.tip)))); })((s.tips || {}).process_profit_target);
   if (params.get("s") === "scalable") requestAnimationFrame(() => { const el = document.getElementById("set-scalable"); if (el) el.scrollIntoView({ block: "center" }); });
   if (s.browser) main.appendChild(browserCard(s.browser));
+  let blDrawn = null;
   if (s.browser && s.browser.link && s.browser.link.title) {
     const blSlot = main.appendChild(h("div", { class: "bl-slot" }));
-    import("./browserlink.js").then(m => {
+    blDrawn = import("./browserlink.js").then(m => {
       if (stale(nav) || !blSlot.isConnected) return;
       const card = m.linkCard(s.browser.link);
       blSlot.replaceWith(card);
       if (params.get("s") === "browser-link") card.scrollIntoView({ block: "start" });
     }).catch(e => blSlot.replaceChildren(h("div", { class: "banner error" }, String((e && e.message) || e))));
+  }
+  if (s.pictures && s.pictures.title) {
+    const pcSlot = main.appendChild(h("div", { class: "pc-slot" }));
+    import("./picturesettings.js").then(async m => {
+      const card = m.picturesCard();
+      await Promise.all([card.ready, blDrawn]);
+      if (stale(nav) || !pcSlot.isConnected) return;
+      pcSlot.replaceWith(card);
+      if (params.get("s") === "pictures") card.scrollIntoView({ block: "start" });
+    }).catch(e => pcSlot.replaceChildren(h("div", { class: "banner error" }, String((e && e.message) || e))));
   }
   const agBox = main.appendChild(h("section", { class: "set-agents", id: "set-agents", "aria-label": "Agents" }));
   import("./agents.js").then(m => m.renderAgents(agBox, params, { embedded: true })).then(() => {
@@ -1732,6 +1987,7 @@ function robotModelsBox(save) {
 
 async function showNotifications() {
   const rows = await api("notifications");
+  const { actBtn } = rows.some(n => (n.actions || []).length) ? await import("./taskact.js") : {};
   api("notifications/read", { body: {} }).catch(() => {  });
   $("#belldot").hidden = true;
   const body = h("div", null, h("h2", null, "Notifications"),
@@ -1739,7 +1995,8 @@ async function showNotifications() {
       linkPortfolios(linkQuestions(h("span", null, n.text), { clipped: true }), n.business_id, { clipped: true }), h("div", { class: "tiny muted" }, when(n.ts),
         n.task ? h("a", { class: "qlink", href: n.task.href, style: { marginLeft: ".5rem" }, title: n.task.open }, n.task.label) : null,
         n.business_id ? h("a", { href: `#/b/${n.business_id}`, style: { marginLeft: ".5rem" }, title: "Open that business" }, "open") : null,
-        safeUrl(n.link) ? h("a", { href: safeUrl(n.link), target: "_blank", rel: "noopener noreferrer", style: { marginLeft: ".5rem" }, title: "Open it on HyperC" }, "open ↗") : null))) : h("p", { class: "muted" }, "Nothing yet."));
+        safeUrl(n.link) ? h("a", { href: safeUrl(n.link), target: "_blank", rel: "noopener noreferrer", style: { marginLeft: ".5rem" }, title: "Open it on HyperC" }, "open ↗") : null),
+      (n.actions || []).length ? h("div", { class: "row", style: { marginTop: ".35rem" } }, n.actions.map(a => actBtn(a, () => close()))) : null)) : h("p", { class: "muted" }, "Nothing yet."));
   const close = modal(body);
   body.addEventListener("click", e => { const a = e.target.closest && e.target.closest("a[href^='#/']"); if (a) close(); }, true);
 }

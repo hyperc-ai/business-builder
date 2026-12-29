@@ -169,9 +169,9 @@ def usage_summary() -> dict:
     week = time.time() - 7 * 86400
     unit = "usd" if llm_provider() == "byok" else "credits"
     rows = db.q("SELECT source, SUM(tokens_in) ti, SUM(tokens_cached) tc, SUM(tokens_out) tout, "
-                "SUM(cost_usd) usd FROM usage WHERE ts>? AND source NOT LIKE 'bot.%' AND (unit IS NULL OR unit=?) "
+                "SUM(cost_usd) usd FROM usage WHERE ts>? AND source!='image' AND source NOT LIKE 'bot.%' AND (unit IS NULL OR unit=?) "
                 "GROUP BY source", (week, unit))
-    today = db.q1("SELECT SUM(cost_usd) usd, SUM(tokens_in+tokens_out) tok FROM usage WHERE ts>? AND source!='senior' "
+    today = db.q1("SELECT SUM(cost_usd) usd, SUM(tokens_in+tokens_out) tok FROM usage WHERE ts>? AND source NOT IN ('senior', 'image') "
                   "AND source NOT LIKE 'bot.%' AND (unit IS NULL OR unit=?)", (day, unit)) or {}
     return {
         "today_usd": round(today.get("usd") or 0.0, 4),

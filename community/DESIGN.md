@@ -32,7 +32,7 @@ python -m hcb_community                     one process
 |---|---|
 | `community/hcb_community/` | the Python package (never a name starting with `bizbuilder`: the hosted wheel would pick it up) |
 | `community/hcb_community/models/` | providers, wire adapters, router, tests of a model, spend ledger |
-| `community/hcb_community/web/` | the page's additions: `community.js`, `models.js`, `setup.js`, `welcome.js`, `community.css` |
+| `community/hcb_community/web/` | the page's additions: `community.js`, `models.js`, `setup.js`, `welcome.js`, `effects.js`, `community.css` |
 | `community/winposix/` | the POSIX layer for Windows; its own package, installed in the bundled Python through a `.pth` |
 | `community/runtime/` | builds one self-contained runtime per platform from a lock file |
 | `community/desktop/` | the Electron app and its packaging |
@@ -115,10 +115,16 @@ wrote against. All checks run before any replacement.
 | `ram_cgroup.robots_wrap`, `ram.run_process`, `execution.subprocess`, `runtimes.subprocess`, `runtimes.terminal_command` | robots, their scripts, the exit service and the agents' own programs start inside the jail where there is one (section 8) |
 | `ugs.jail_roots` | a jailed robot may use the robots' commands, never the member's routes |
 | `events._no_cart_links`, `codex_runner.claim_run`, `cloud_browser.secret_values` | the gateway's address and keys are in no console line, error or diagnostics |
+| `identity.closed_space` | the "Company details & documents" card says it when robots on this computer can read what the member's account can (no jail) |
+| `browser.local_installed` | an account registration waits, and says why, until the robots' browser was downloaded |
 | `app.SETTINGS_TIPS` | the telemetry tip: HyperC asks about a market's license with a command, and this edition takes none, so it says that |
 | `resources.read_meminfo`, `resources.memory` | the memory counts what the system can take back from idle programs as available, on Windows and Linux (`memory.py` says how much, and where the hosted app's rule stays). The hosted app counts it as used, and a personal computer is nearly always full of it: robots stopped at 97 % although nothing was short |
+| `robot_models.search_model` | signed out, the console does not say that HyperC took the web search's model away |
+| `ugs.WORDS` | who has no account and only looks at other members' services is told to sign in, not that publishing needs an account |
+| `line_items.KIT_SRC` | the grouping tool of a business works on a table without rows: a mended copy in `<home>/kits` (`kits.py`), until the app has the fix itself |
+| `sizing.cart_view`, `sizing.next_step`, `sizing.after_change`, `sizing.op_size_cart`, `sizing._browser_cart_text`, `placing.browser_action`, `placing.block`, `orchestrator.queue_subtask` | a portfolio's button is "Prepare the cart", and its words say that a robot takes the market's API where it has one and the website otherwise (`cart_words.py`). Next to "Ask the robot to build the cart" it keeps its old name. Until the app has the fix itself |
 | `resources.OPTIONS` | no offer of a bigger plan when the disk or the memory is full: it gives this computer neither (the page's part is in `web/fixes.js`) |
-| `browser.LAUNCH_ARGS`, `browser.DESKTOP_UA_FORM`, Playwright's `launch_persistent_context` | Chromium's sandbox stays on; the user agent names the real system |
+| `browser.LAUNCH_ARGS`, `browser.DESKTOP_UA_FORM`, Playwright's `launch_persistent_context` and `launch` (the browser that tests a sign-in's steps) | Chromium's sandbox stays on; the user agent names the real system |
 
 The table in `seams.py` also lists what is only looked at (`_keep`): names the seams call or read.
 
@@ -279,6 +285,14 @@ On a workspace a robot may do anything, since the container holds nothing else. 
 
 Other users of the same computer: on Linux and Windows the gateway and the app refuse loopback connections from another user.
 
+**Signs of another system** (`systems.py`). The app reads some of Linux's own signs. On a Mac a browser that hangs is found with `ps`. On Windows a
+picture's name cannot lead out of the business's folder, and the review of files gives no alarm about Unix file modes, which Windows does not have.
+Not solved: Windows does not say when a file's data was last written over, so a picture that was replaced by one of the same size and date is not noticed.
+
+**Accounts on websites.** The app's own registration runs unchanged. When it ends, the working folder and the conversations of its robot go with it
+(`agents_own.remove_conversations`),
+also those that Claude Code keeps in the agent's one folder.
+
 ## 9. Data gateway
 
 Every call is paid by the account behind the member's key: app → bridge → `https://api.hyperc.com/hub/v1/datagw/v1/…`. The hub checks
@@ -344,7 +358,7 @@ description and the code of a business are held as soon as one such robot worked
 it was copied or merged from count too, and so do the Business chat's runs about it. `community/authors.json` notes what the member made on their own
 page: for that `share.router` stands in front of the app's calls that make a market, a business or a variant, or change a description, a summary or a
 collector. A business without that note is held: one an agent made, one from an idea of the Market Store, one from before this version. A prompt that
-quotes an agent is left out. The texts of the Business chat, of HyperC Bot and of businesses on another member's market are never read. `share_mask.py` takes out secrets, addresses and folder names, and fails
+quotes an agent is left out. The texts of the Business chat, of HyperC Bot, of a registration's robot and of businesses on another member's market are never read (`PRIVATE_ROLES`; a test compares them with the app's own list). `share_mask.py` takes out secrets, addresses and folder names, and fails
 closed: when the Vault cannot be read, nothing is made. Each item is masked again just before it is sent. The state is `community/share.json`, the
 outbox `community/share.sqlite`. HyperC says in `/health` (`features.community_data`) whether it takes the data; until then the choice is kept and
 nothing is built. The page's text promises what the server does: one year (`BIZHUB_COMMUNITY_DATA_KEEP_DAYS`, 350, so that the storage server has two weeks to follow), a web server's log of two weeks, copies in

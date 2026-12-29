@@ -61,6 +61,7 @@ NOT_RESUMED_WORDS = {
     **{role: "its round starts again by itself when the app is back" for role in business_repair.ROLES},
     "maint_job": NOT_RESUMED,
     "cart_pay": "a pay robot is never continued by itself — the app queues a new pay robot when it may",
+    "register": "the registration decides what follows and starts its next robot itself",
     "market_merge": "a market merge is never continued by itself — an update merge is asked about again (the market "
                     "update's question), the app's own data-pack merge is started again by the app (at most 3 times)",
     "data_cleanup": "a clean-up robot is never continued by itself — the next data pass starts a new one when it is "
@@ -74,8 +75,12 @@ def resumable(run: dict) -> bool:
     return (run.get("role") or "").partition(":")[0] not in NOT_RESUMABLE_ROLES
 
 
+def ends_here(run: dict) -> bool:
+    return not resumable(run) or (run.get("role") or "").partition(":")[0] == "register"
+
+
 def not_resumed(run: dict) -> str:
-    """Why a run of NOT_RESUMABLE_ROLES is not continued — the words the events and the restart tail use."""
+    """Why a run that `ends_here` is not continued — the words the events and the restart tail use."""
     return NOT_RESUMED_WORDS.get((run.get("role") or "").partition(":")[0], NOT_RESUMED)
 
 db.ensure_column("fits", "handled_at", "REAL")
@@ -329,10 +334,16 @@ STOPPING_QUESTIONS = (("instrument", "instrument:%"), ("instrument", "regroup-ac
 STOPPING_QUESTIONS = (*STOPPING_QUESTIONS, ("risk", "ladder-first:%"))
 
 
+SIDE_BROWSER_CATEGORIES = ("browser_session", "browser_handoff")
+SIDE_BROWSER_SQL = ("(COALESCE(category,'') IN ('browser_session', 'browser_handoff') AND EXISTS (SELECT 1 FROM runs r "
+                    "WHERE r.id=tasks.run_id AND r.kind IN ('subtask', 'publish')))")
+
+
 def own_question_sql() -> tuple[str, tuple]:
     marks = ",".join("?" for _ in LOCAL_QUESTION_CATEGORIES)
     stop = " OR ".join("(COALESCE(category,'')=? AND COALESCE(ref,'') LIKE ?)" for _ in STOPPING_QUESTIONS)
-    return (f"((COALESCE(ref,'')='' AND COALESCE(category,'') NOT IN ({marks})){' OR ' + stop if stop else ''})",
+    return (f"((COALESCE(ref,'')='' AND COALESCE(category,'') NOT IN ({marks}) AND NOT {SIDE_BROWSER_SQL})"
+            f"{' OR ' + stop if stop else ''})",
             (*LOCAL_QUESTION_CATEGORIES, *(x for pair in STOPPING_QUESTIONS for x in pair)))
 
 
@@ -344,7 +355,48 @@ SETTING_QUESTION_CATEGORIES = (*SETTING_QUESTION_CATEGORIES, *member_tasks.CATEG
 def open_main_question(bid: str) -> dict | None:
     own, args = own_question_sql()
     return db.q1(f"SELECT * FROM tasks WHERE business_id=? AND list='question' AND status='open' AND {own} "
-                 "ORDER BY id DESC LIMIT 1", (bid, *args))
+                 "ORDER BY id DESC LIMIT 1", (bid, *args)) or side_browser_question(bid)
+
+
+BROWSER_WAIT = "waiting for the member in the browser"
+BROWSER_FREE = ("The browser you waited for is free again: the member finished the page another robot of this business "
+                "had handed to them (“{title}”). That robot goes on with it; continue your own task where you left off.")
+
+
+SIDE_GOES_ON = ("The question this business waited for (“{title}”) is answered: the robot that asked it goes on with it. Continue "
+                "your own task where you left off.")
+
+
+def waits_for_browser(run: dict | None) -> bool:
+    return bool(run) and run.get("signal") == "blocked" and \
+        str(run.get("signal_reason") or "").split(":", 1)[0].strip() == "need_user" and \
+        BROWSER_WAIT in f"{run.get('signal_reason')} {run.get('summary') or ''}".lower()
+
+
+def parked_on(b: dict | None, title: str) -> bool:
+    return bool(b) and b["status"] == "needs_user" and bool(title) and b.get("status_reason") == reason_words(
+        reason_words(_reason_safe(f"waiting for your answer: {title}"), STATUS_REASON_FULL_MAX))
+
+
+def side_browser_question(bid: str) -> dict | None:
+    rows = db.q("SELECT * FROM tasks WHERE business_id=? AND list='question' AND status='open' AND "
+                f"{SIDE_BROWSER_SQL} ORDER BY id DESC", (bid,))
+    if not rows:
+        return None
+    b = db.business(bid)
+    dw = diagnosis_wait(b) or {}
+    return next((t for t in rows if t["id"] == dw.get("question")), None) or \
+        next((t for t in rows if parked_on(b, t["title"])), None) or \
+        (next((t for t in rows if t["category"] == "browser_handoff"), None)
+         if waits_for_browser(last_main(bid)) else None)
+
+
+def browser_free_again(bid: str, since: float) -> dict | None:
+    """The page of a side robot the member gave back since `since` (its question, answered) while no other one is with them: a main robot that ends waiting for the browser has nothing left to wait for."""
+    rows = db.q("SELECT * FROM tasks WHERE business_id=? AND list='question' AND category='browser_handoff' AND "
+                f"(status='open' OR (status='answered' AND updated_at>=?)) AND {SIDE_BROWSER_SQL} "
+                "ORDER BY status='open' DESC, updated_at DESC, id DESC LIMIT 1", (bid, since))
+    return rows[0] if rows and rows[0]["status"] == "answered" else None
 
 
 def run_question(bid: str, run_id: str | None) -> dict | None:
@@ -424,6 +476,9 @@ WAIT_WORDS = {
     "portfolio": "{what} cannot be placed until you answer",
     "menu": "{what} cannot reach a trade until you answer",
     "checklist": "Needed now — the business waits on you",
+    "agent": "The agent is opening this account. The card says when it needs you",
+    "account": "The agent that opens the account waits for your answer. Everything else goes on",
+    "code": "The agent waits for the code the website sent you. Type it on this card: it is good for a few minutes only",
     "exit_price": "Set this price on the venue — the exit system computed it (Execute tab)",
     "earlier_menu": "From an earlier menu — may no longer apply",
     "before_menus": "From before the first menu — may no longer apply",
@@ -434,8 +489,8 @@ WAIT_WORDS = {
     "archived": "The business is archived — nothing waits for this; an answer is kept until you unarchive it",
 }
 WAIT_BLOCKING = ("handoff", "session", "stopped", "no_next_menu", "monitoring", "resources", "portfolio", "menu",
-                 "checklist", "exit_price")
-CHECKLIST_NOW = ("registration", "execution")
+                 "checklist", "exit_price", "code")
+CHECKLIST_NOW = ("registration", "register_need", "execution")
 STALE_ITEM = ("earlier_menu", "before_menus")
 PLACING_STAGES = ("execute", "monitor")
 VAULT_CATEGORY = "vault"
@@ -625,13 +680,21 @@ def question_waits(b: dict | None, rows: list[dict], facts: dict | None = None) 
             r["id"] for r in rows if r.get("list") == "question" and not r.get("ref") and not r.get("category")
             and not col(r, "vault_name")])).get(tid)
 
+    def by_agent():
+        from . import registration
+        return registration.card_waits(t["id"] for t in rows if t.get("id"))
+
     out: dict[int, dict] = {}
     for t in rows:
         lst, cat, ref = t.get("list"), t.get("category") or "", t.get("ref") or ""
         kind, what, held = "", "", []
-        if lst == "checklist":
+        if b and b["status"] != "archived" and t["id"] in fact("by_agent", by_agent):
+            kind = fact("by_agent", by_agent)[t["id"]]
+        elif lst == "checklist":
             if b and b["status"] != "archived" and cat == "execution" and ref.startswith("exit:"):
                 kind = "exit_price"
+            elif cat == "execution" and ref.startswith("exit-content:"):
+                pass
             elif b and b["status"] != "archived" and cat in CHECKLIST_NOW and not optional_item(t.get("title")) \
                     and not col(t, "vault_name"):
                 old = item_menu(col(t, "created_at"), fact("ready", ready), fact("menu_times", times)) \
@@ -658,6 +721,8 @@ def question_waits(b: dict | None, rows: list[dict], facts: dict | None = None) 
             kind = rest()
         elif cat == "agent_runtime":
             kind = "stopped" if b["status"] == "needs_user" else rest()
+        elif cat == "register_ask":
+            kind = "account"
         elif cat in member_tasks.CATEGORIES and not ref.startswith("portfolio:"):
             kind = "stopped" if b["status"] == member_tasks.STOPS.get(cat) else rest()
         elif cat == schedule.CATEGORY:
@@ -1284,6 +1349,21 @@ def _on_run_finished(run: dict, *, replay: bool) -> None:
             from . import robot_limits
             robot_limits.hold_business(b["id"], reason)
         return
+    if run["kind"] == "subtask" and (run.get("role") or "").partition(":")[0] == "register":
+        from . import registration
+        registration.after_run(b, run)
+        if rmeta.get("budget_error") and not replay:
+            enter_budget_pause(f"the LLM provider refused for budget: {(run.get('error') or '')[:200]}")
+        elif rmeta.get("plan_error") and not replay:
+            from . import robot_models
+            robot_models.plan_hold(b["id"], run.get("model"))
+        elif rmeta.get("paced_error") and not replay:
+            from . import pacing
+            pacing.hold(b["id"])
+        elif run["status"] != "stopped" and (reason := safety.run_limit(run)):
+            from . import robot_limits
+            robot_limits.hold_business(b["id"], reason)
+        return
     if rmeta.get("budget_error") and not replay:
         _decide_later(b, run)
         enter_budget_pause(f"the LLM provider refused for budget: {(run.get('error') or '')[:200]}")
@@ -1612,7 +1692,7 @@ def side_outage_backoff(b: dict, run: dict) -> bool:
     role = run.get("role") or ""
     if not role or senior.fix_of(run) or role == "senior_review":
         return False
-    if not resumable(run):
+    if ends_here(run):
         events.emit("supervisor", f"model provider unavailable — the “{_side_title(run)}” robot is not retried: "
                                   f"{not_resumed(run)}", business_id=b["id"], run_id=run["id"])
         return False
@@ -1676,7 +1756,7 @@ def side_retries_due(b: dict) -> list[str]:
             role = e.get("role") or key
             run = db.q1("SELECT * FROM runs WHERE id=?", (e.get("run") or "",))
             if not run or _side_replaced(b, run, e) or (role == "diagnosis" and b["stage"] != "fit") \
-                    or not resumable({"role": role}):
+                    or ends_here({"role": role}):
                 side.pop(key, None)
                 changed = True
                 continue
@@ -1757,11 +1837,13 @@ SUBTASK_QUESTION_ROLES = (*SUBTASK_QUESTION_ROLES, "exit")
 SUBTASK_QUESTION_ROLES = (*SUBTASK_QUESTION_ROLES, "costs")
 PROCESS_ROLES = ("process", "process_fix", "process_talk")
 SUBTASK_QUESTION_ROLES = (*SUBTASK_QUESTION_ROLES, *PROCESS_ROLES)
+SUBTASK_QUESTION_ROLES = (*SUBTASK_QUESTION_ROLES, "register")
+SUBTASK_QUESTION_ROLES = (*SUBTASK_QUESTION_ROLES, "listings")
 
 
 RESTART_RESUMED_ROLES = ("diagnosis", "research_execution", "refresh_status", "improve", "memory", "scheme",
                          "data_request", "schedule", "positions", "portfolio_monitor", "portfolio_cancel",
-                         "cart_resize", "investigation", "instrument", "exit", "costs", *PROCESS_ROLES)
+                         "cart_resize", "investigation", "instrument", "exit", "costs", *PROCESS_ROLES, "listings")
 RESTART_RESUMES_MAX = 2
 RESTART_RESUME_PROMPT = "You were interrupted by an app restart; continue exactly where you left off."
 
@@ -2021,6 +2103,9 @@ def _after_subtask(b: dict, run: dict) -> None:
     role = run["role"] or ""
     if role in business_repair.ROLES:
         return
+    if role.partition(":")[0] == "register":
+        from . import registration; registration.after_run(b, run)
+        return
     if resume_side(b, run):
         return
     if role.startswith("cart_resize:"):
@@ -2072,6 +2157,8 @@ def subtask_question(b: dict, run: dict) -> int | None:
     if db.q1("SELECT id FROM tasks WHERE business_id=? AND run_id=? AND list='question' AND status='open'",
              (bid, run["id"])):
         return None
+    if any(t["run_id"] == run["id"] for t in _kept_side_answers(bid, role)):
+        return None
     if base == "exit":
         from . import execution
         try:
@@ -2122,15 +2209,45 @@ def subtask_question(b: dict, run: dict) -> int | None:
     return tq
 
 
+SIDE_ANSWER_CATEGORIES = (SUBTASK_CATEGORY, *SIDE_BROWSER_CATEGORIES)
+
+
+def _kept_side_answers(bid: str, role: str = "") -> list[dict]:
+    marks = ",".join("?" * len(SIDE_ANSWER_CATEGORIES))
+    return db.q("SELECT t.*, r.role side_role, r.kind side_kind FROM tasks t JOIN runs r ON r.id=t.run_id WHERE "
+                "t.business_id=? AND t.list='question' AND t.status='answered' AND t.answer_seen=0 AND "
+                f"t.category IN ({marks}) AND t.routed IS NOT NULL AND json_valid(t.routed) AND "
+                "json_extract(t.routed, '$.kept')" + (" AND r.role=?" if role else "") + " ORDER BY t.updated_at, t.id",
+                (bid, *SIDE_ANSWER_CATEGORIES, *([role] if role else [])))
+
+
 def _subtask_answer_hook(task: dict, answer: str) -> bool | dict:
-    """The member answered a side robot's question (subtask_question): that robot continues in its own conversation with the answer (a fresh one gets its task again)."""
-    if task.get("category") not in (SUBTASK_CATEGORY, "browser_session") or not task.get("run_id") or \
+    """The member's answer to a side robot's question goes back to that robot (_side_answer)."""
+    took = _side_answer(task, answer)
+    bid = task.get("business_id")
+    b = db.business(bid) or {}
+    free = task.get("category") == "browser_handoff" and b.get("status") == "needs_user" and waits_for_browser(last_main(bid))
+    if took and (free or task.get("category") in SIDE_BROWSER_CATEGORIES and parked_on(b, task["title"])) and \
+            not waited_question(bid):
+        if isinstance(took, dict):
+            from . import answer_router
+            answer_router.record_hook(task, "hook", kept=took)
+        resume(bid, (BROWSER_FREE if free else SIDE_GOES_ON).format(title=task["title"]),
+               who=task.get("answered_by") or caller.MEMBER)
+    return took
+
+
+def _side_answer(task: dict, answer: str) -> bool | dict:
+    if task.get("category") not in SIDE_ANSWER_CATEGORIES or not task.get("run_id") or \
             not task.get("business_id"):
         return False
     run = db.q1("SELECT * FROM runs WHERE id=?", (task["run_id"],))
-    if task.get("category") == "browser_session" and (not run or run["kind"] not in ("subtask", "publish")):
-        return False
     b = db.business(task["business_id"])
+    if task.get("category") in SIDE_BROWSER_CATEGORIES:
+        if not run or run["kind"] not in ("subtask", "publish"):
+            return False
+        if b and b["status"] == "needs_user" and (diagnosis_wait(b) or {}).get("question") == task.get("id"):
+            return False
     if not run or not b:
         return True
     if not resumable(run):
@@ -2139,6 +2256,11 @@ def _subtask_answer_hook(task: dict, answer: str) -> bool | dict:
                                   f"{not_resumed(run)}",
                     business_id=b["id"], run_id=run["id"])
         return True
+    if (run.get("role") or "").partition(":")[0] == "register":
+        from . import registration
+        if registration.is_over(run["role"]):
+            db.x("UPDATE tasks SET answer_seen=1 WHERE id=?", (task["id"],))
+            return True
     busy = next((r for r in active_runs(b["id"], ("subtask", "publish")) if r["role"] == run["role"]), None)
     if busy:
         events.emit("supervisor", f"answer kept — a “{busy['title']}” robot is already at work; the "
@@ -2173,16 +2295,15 @@ def replay_kept_answers(run: dict) -> int:
         if not b or b["status"] in HELD:
             return 0
         from . import answer_router
-        rows = db.q("SELECT t.* FROM tasks t JOIN runs r ON r.id=t.run_id WHERE t.business_id=? AND "
-                    "t.list='question' AND t.status='answered' AND t.answer_seen=0 AND t.category IN (?, ?) AND "
-                    "r.role=? AND t.routed IS NOT NULL AND json_valid(t.routed) AND json_extract(t.routed, '$.kept') "
-                    "ORDER BY t.updated_at, t.id",
-                    (bid, SUBTASK_CATEGORY, "browser_session", role))
+        rows = _kept_side_answers(bid, role)
         n = 0
         for t in rows:
+            asked = db.q1("SELECT title, signal FROM runs WHERE id=?", (t["run_id"],)) or {}
+            if t["category"] in SIDE_BROWSER_CATEGORIES and asked.get("signal") == "done":
+                answer_router.record_hook(t, "hook")
+                continue
             if _subtask_answer_hook(t, t["answer"] or "") is not True:
                 break
-            asked = db.q1("SELECT title FROM runs WHERE id=?", (t["run_id"],)) or {}
             answer_router.record_hook(t, "hook", resumed=asked.get("title") or "")
             n += 1
         return n
@@ -2194,10 +2315,11 @@ def replay_kept_answers(run: dict) -> int:
 
 def kept_roles(bid: str) -> list[dict]:
     """The robot roles (role, kind) with member's answers kept for them (replay_kept_answers' rows: a side robot's question answered while a robot of its role worked), oldest answer first."""
-    return db.q("SELECT r.role, r.kind, MIN(t.updated_at) at FROM tasks t JOIN runs r ON r.id=t.run_id WHERE "
-                "t.business_id=? AND t.list='question' AND t.status='answered' AND t.answer_seen=0 AND t.category=? "
-                "AND t.routed IS NOT NULL AND json_valid(t.routed) AND json_extract(t.routed, '$.kept') "
-                "GROUP BY r.role, r.kind ORDER BY at", (bid, SUBTASK_CATEGORY))
+    out: dict[tuple, dict] = {}
+    for t in _kept_side_answers(bid):
+        out.setdefault((t["side_role"], t["side_kind"]), {"role": t["side_role"], "kind": t["side_kind"],
+                                                          "at": t["updated_at"]})
+    return list(out.values())
 
 
 def replay_kept(bid: str) -> int:
@@ -2740,6 +2862,19 @@ def handle_blocked(b: dict, run: dict, reason: str, forced: str | None = None) -
             queue_main(b, f"{prompts.answered(ans.get('answered_by'), ans['title'], already=True)}: {ans['answer']}. "
                        "Continue." + (f"\n{check}" if check else ""),
                        title=f"{prompts.STAGE_TITLES[b['stage']]} · answered", resume=True)
+            return
+        free = browser_free_again(b["id"], run.get("started_at") or 0) if waits_for_browser(run) and not own and \
+            not open_main_question(b["id"]) else None
+        if free:
+            set_status(b["id"], "running")
+            queue_main(b, BROWSER_FREE.format(title=free["title"]),
+                       title=f"{prompts.STAGE_TITLES[b['stage']]} · answered", resume=True)
+            return
+        from . import vault_waits
+        saved = "" if own or open_main_question(b["id"]) else vault_waits.saved_meanwhile(b["id"], run)
+        if saved:
+            set_status(b["id"], "running")
+            queue_main(b, saved, title=f"{prompts.STAGE_TITLES[b['stage']]} · answered", resume=True)
             return
         set_status(b["id"], "needs_user", explain or f"waiting for your answer: {(own or {}).get('title', '')}")
         from . import browser_link
@@ -6627,7 +6762,7 @@ def resume_side_runs(b: dict, *, stopped: str, since: float, prompt: str) -> lis
             title = re.sub(r"( · resumed)+$", "", r["title"] or "") or "A side robot"
             why = ""
             busy = next((x for x in active_runs(bid, ("subtask", "publish")) if x["role"] == r["role"]), None)
-            if not resumable(r):
+            if ends_here(r):
                 why = not_resumed(r)
             elif r["role"] == senior.REVIEW_ROLE or (meta.get("senior") or {}).get("kind") == "review":
                 why = "a senior review ends with what it wrote"
@@ -6846,7 +6981,7 @@ def check_stalls() -> None:
             if fix.get("kind") == "review":
                 senior.review_stalled(b, run, int(quiet // 60))
                 continue
-            if not resumable(run):
+            if ends_here(run):
                 events.emit("supervisor", f"the “{run['title']}” robot stalled ({int(quiet // 60)} min silent) — "
                                           f"ended: {not_resumed(run)}", business_id=b["id"], run_id=r["id"])
                 continue
@@ -7000,7 +7135,7 @@ def handoff_words(run: dict, why: str) -> dict:
 
 
 def hand_off(b: dict, run: dict, why: str = "", *, stop: bool = True) -> str | None:
-    if not resumable(run):
+    if ends_here(run):
         if stop and codex_runner.stop_if_active(run["id"], f"conversation too long — {not_resumed(run)}"):
             events.emit("supervisor", f"the “{run['title']}” robot's conversation grew too long — ended: "
                                       f"{not_resumed(run)}", business_id=b["id"], run_id=run["id"])

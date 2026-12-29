@@ -176,6 +176,7 @@ def inputs(b, *, model, cc, window, policy, blank, risk, base, cap):
     before = files()
     sig = p34.request_sig(b["folder"], window, policy, base, blank, risk, grouping=p34._grouping_fp(b),
                           horizon=writeoff_horizon.weeks_of(b), bounds=outcome_bounds.parameters(b))
+    sig.pop(p34.PROFIT_SOURCE, None)
     if before["current_menu"][3] > 128 * 1024 * 1024 or not path.is_file():
         return None
     digest = hashlib.sha256()

@@ -777,7 +777,7 @@ def _menus_stamp(folder: Any) -> tuple | None:
     return (str(pathlib.Path(folder)), p34.file_sig(p)) if p else None
 
 
-def _named_cheaply(b: dict) -> bool:
+def _ranked(b: dict) -> bool:
     try:
         if p34.history_ranked(b["folder"]):
             return True
@@ -789,6 +789,17 @@ def _named_cheaply(b: dict) -> bool:
         return bool(st and st["done"].is_set() and st["stamp"] == stamp)
     except Exception:
         return False
+
+
+def _named_cheaply(b: dict) -> bool:
+    try:
+        return _ranked(b) and p34.profit_source_known()
+    except Exception:
+        return False
+
+
+def _named_in_time(b: dict) -> bool:
+    return _named_cheaply(b) or (_ranked(b) and _name_soon(b, NAME_WAIT_S) and _named_cheaply(b))
 
 
 def _name_run(bid: str, st: dict) -> None:
@@ -1934,7 +1945,7 @@ def _elsewhere(b: dict, mid: str, T: Any, skip: str | None, state: str) -> tuple
     from . import p34_request
     bid = b["id"]
     cands = []
-    if _named_cheaply(b):
+    if _named_in_time(b):
         try:
             nxt = p34_request.next_(b)
         except Exception:
@@ -2253,7 +2264,7 @@ def _dossier(b: dict, mid: str, key: str, T: Any) -> tuple[dict, dict, int, dict
     if now is None:
         return None
     for view in ("in_use", "next"):
-        if view == "next" and not _named_cheaply(b):
+        if view == "next" and not _named_in_time(b):
             break
         try:
             sel = _choose(b, view=view)

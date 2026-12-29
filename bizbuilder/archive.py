@@ -442,8 +442,7 @@ def _browser_words(bid: str, kind: str) -> list[str]:
 
 def _close_browser(bid: str) -> list[str]:
     from . import browser, cloud_browser
-    browser._control.pop(bid, None)
-    browser._viewers.pop(bid, None)
+    browser.drop_control(bid)
     st = browser.open_state(bid)
     held = st["open"] and browser._thread is not None and browser._thread.is_alive()
     said = []
@@ -456,6 +455,14 @@ def _close_browser(bid: str) -> list[str]:
 
         threading.Thread(target=close, daemon=True, name=f"archive-browser-{bid}").start()
         said.append(BROWSER_WORDS["stopped_cloud" if st["where"] == "cloud" else "stopped"])
+    if bid in browser.probes and browser._thread is not None and browser._thread.is_alive():
+        def close_probe():
+            try:
+                browser.call("verify_close", business_id=bid, timeout=30)
+            except Exception:
+                pass
+
+        threading.Thread(target=close_probe, daemon=True, name=f"archive-verify-{bid}").start()
     if not (held and st["where"] == "cloud"):
         left = [r["id"] for r in _cloud_left(bid) if float(r["started_at"] or 0) < time.time() - CLOUD_YOUNG_S]
         for sid in left:

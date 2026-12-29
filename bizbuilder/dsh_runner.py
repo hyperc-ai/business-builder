@@ -9,7 +9,7 @@ import subprocess
 import threading
 from collections.abc import Iterator
 
-from . import codex_runner, config, robot_models, runtimes, tier_wait
+from . import codex_runner, config, registration_records, robot_models, runtimes, tier_wait
 
 PROFILE = pathlib.Path(__file__).resolve().parent / "data" / "dsh-profile.yml"
 INSTRUCTIONS = (codex_runner.DEVELOPER_INSTRUCTIONS +
@@ -30,10 +30,11 @@ def prepare(run: dict, model: str, effort: str | None, base: str, key: str, head
     if not available():
         raise runtimes.NotReady("DeepSeek Harness is unavailable. Restore DSH or choose Codex in Settings → Agents.")
     instructions = INSTRUCTIONS
-    if run.get("role") == "ugs_builder":
-        from . import ugs_builder
+    registering = registration_records.is_role(run.get("role"))
+    if run.get("role") == "ugs_builder" or registering:
+        from . import registration_run, ugs_builder
         instructions = instructions.replace("`hcb ask` / ", "")
-        home = ugs_builder.dsh_home(run)
+        home = ugs_builder.dsh_home(run, space=registration_run.space(run) if registering else None)
         base, key, headers = ugs_builder.llm_proxy_url(), "", {}
     else:
         bid = run.get("business_id")

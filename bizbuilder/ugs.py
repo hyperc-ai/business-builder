@@ -88,7 +88,10 @@ ENV_REFUSED = re.compile(r"^(?:P34_|HCB_|LD_|HYPERC_)|^PYTHONPATH$", re.I)
 REQUEST_ID_RE = re.compile(r"^ugr_[0-9a-f]{24}$")
 GRP_RE = re.compile(r"^grp_[A-Za-z0-9]{1,40}$")
 RESERVED = {"builder", "catalog", "spend", "setup", "charges", "templates", "inbox", "mine"}
-VAULT_CODES = ("vault_code", "vault_shared", "vault_unapproved", "vault_missing")
+VAULT_CODES = ("vault_code", "vault_mailbox", "vault_signin", "vault_phone", "vault_sso", "vault_shared",
+               "vault_unapproved", "vault_missing")
+_NEVER_GIVEN = ("vault_code", "vault_mailbox", "vault_signin", "vault_phone", "vault_sso", "vault_shared")
+_NEVER_KINDS = {"code": "vault_code", "mailbox": "vault_mailbox", "signin": "vault_signin", "phone": "vault_phone"}
 SETTING_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SETTING_TYPES = ("integer", "number", "boolean", "text", "choice")
 SETTINGS_MAX = 30
@@ -251,6 +254,13 @@ WORDS = {
     "not_running": "{local} is not running — Start it first.",
     "vault_missing": "{env} needs the Vault entry “{name}” — enter it in Passwords & Keys, then Start again.",
     "vault_code": "“{name}” is a checkout code: it is never given to a service.",
+    "vault_mailbox": "“{name}” is a mailbox: the app reads its sign-in codes for your robots — it is never given to a "
+                     "service.",
+    "vault_signin": "“{name}” is sign-in steps: they hold no value (each step uses another entry) — never given to a "
+                    "service.",
+    "vault_phone": "“{name}” is a phone number: the app reads the codes texted to it — it is never given to a service.",
+    "vault_sso": "“{name}” is a Google, Apple, GitHub or Microsoft sign-in: the robot types it only on that provider's "
+                 "sign-in page — never given to a service.",
     "vault_shared": "“{name}” was shared with you by a group member: only your robots use it (`hcb vault get`), "
                     "never a service — bind an entry of your own in Passwords & Keys.",
     "vault_unapproved": "service.json asks for Passwords & Keys you have not approved for this service ({pairs}) — "
@@ -267,11 +277,23 @@ WORDS = {
     "vault_none_saved": "{local} gets no Passwords & Keys now.",
     "vault_bad": "{env}: {why}",
     "vault_chip": {"vault_missing": "not in Passwords & Keys yet", "vault_code": "a checkout code — never given",
+                   "vault_mailbox": "a mailbox — never given",
+                   "vault_signin": "sign-in steps — never given",
+                   "vault_phone": "a phone number — never given",
+                   "vault_sso": "a provider sign-in — never given",
                    "vault_shared": "shared with you — never given"},
     "vault_todo": {"vault_unapproved": "approve the Passwords & Keys ({pairs}) under the service",
                    "vault_missing": "enter {names} in Passwords & Keys",
                    "vault_code": "{names}: a checkout code is never given to a service — ask the builder to bind "
                                  "another entry",
+                   "vault_mailbox": "{names}: a mailbox is never given to a service — ask the builder to bind "
+                                    "another entry",
+                   "vault_signin": "{names}: sign-in steps are never given to a service — ask the builder to bind "
+                                   "another entry",
+                   "vault_phone": "{names}: a phone number is never given to a service — ask the builder to bind "
+                                  "another entry",
+                   "vault_sso": "{names}: a Google, Apple, GitHub or Microsoft sign-in is never given to a service — "
+                                "ask the builder to bind another entry",
                    "vault_shared": "{names}: an entry a group member shared with you is never given to a service — "
                                    "ask the builder to bind an entry of your own"},
     "vault_then_check": " The app now applies the builder's change and checks it.",
@@ -1025,6 +1047,9 @@ def write_in(folder: pathlib.Path, rel: str, data: bytes | str, *, only_new: boo
 
 def real_dirs(folder: pathlib.Path, rel: str) -> pathlib.Path:
     """`folder/rel` as real directories (a link or a file the jail put in the way replaced) — the path."""
+    if not hasattr(os, "O_DIRECTORY"):
+        (folder / rel).mkdir(parents=True, exist_ok=True)
+        return folder / rel
     os.close(_dir_fd(folder, _parts(rel), make=True))
     return folder / rel
 
@@ -1569,6 +1594,13 @@ def _pairs(pairs: list[tuple[str, str]]) -> str:
     return ", ".join(f"{k} ← “{n}”" for k, n in pairs)
 
 
+def _never_code(held: dict) -> str:
+    if held.get("kind") in _NEVER_KINDS:
+        return _NEVER_KINDS[held["kind"]]
+    from . import agent_api
+    return "vault_sso" if held.get("name") and agent_api._sso_provider(held, None, site=False) else ""
+
+
 def service_env(local: str, r: dict, doc: dict, *, secret: str, gen: int) -> dict[str, str]:
     d = service_dir(local)
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(d / STATE_DIR / "home"),
@@ -1587,6 +1619,14 @@ def service_env(local: str, r: dict, doc: dict, *, secret: str, gen: int) -> dic
         held = db.q1("SELECT * FROM vault WHERE name=?", (name,)) or {}
         if held.get("kind") == "code":
             raise Refused(409, "vault_code", WORDS["vault_code"].format(name=name))
+        if held.get("kind") == "mailbox":
+            raise Refused(409, "vault_mailbox", WORDS["vault_mailbox"].format(name=name))
+        if held.get("kind") == "signin":
+            raise Refused(409, "vault_signin", WORDS["vault_signin"].format(name=name))
+        if held.get("kind") == "phone":
+            raise Refused(409, "vault_phone", WORDS["vault_phone"].format(name=name))
+        if _never_code(held) == "vault_sso":
+            raise Refused(409, "vault_sso", WORDS["vault_sso"].format(name=name))
         if vault.is_shared(held) or held.get("readonly"):
             raise Refused(409, "vault_shared", WORDS["vault_shared"].format(name=name))
     ok = r.get("vault_approved") or {}
@@ -1610,9 +1650,11 @@ def vault_waits(local: str, r: dict | None = None, doc: dict | None = None) -> l
     ok = r.get("vault_approved") or {}
     out = []
     for k, name in want:
-        held = db.q1("SELECT kind, origin, readonly, secret FROM vault WHERE name=?", (name,)) or {}
+        held = db.q1("SELECT name, kind, url, origin, readonly, secret FROM vault WHERE name=?", (name,)) or {}
         if held.get("kind") == "code":
             code = "vault_code"
+        elif _never_code(held):
+            code = _never_code(held)
         elif vault.is_shared(held) or held.get("readonly"):
             code = "vault_shared"
         elif ok.get(k) != name:
@@ -1662,6 +1704,8 @@ def _clean_bindings(bindings: Any) -> dict[str, str]:
         held = db.q1("SELECT * FROM vault WHERE name=?", (n,)) or {}
         if held.get("kind") == "code":
             errs.append(WORDS["vault_code"].format(name=n))
+        elif _never_code(held):
+            errs.append(WORDS[_never_code(held)].format(name=n))
         elif vault.is_shared(held) or held.get("readonly"):
             errs.append(WORDS["vault_shared"].format(name=n))
         else:
@@ -3781,7 +3825,7 @@ def view_one(local: str, *, mine: list[dict] | None = None) -> dict:
             "vault": [{"env": k, "name": n, "approved": r["vault_approved"].get(k) == n,
                        "problem": waits.get(k) if waits.get(k) != "vault_unapproved" else None}
                       for k, n in sorted(bound.items())]
-            + [{"env": k, "name": n, "approved": wwaits.get(k) not in ("vault_unapproved", "vault_code", "vault_shared"),
+            + [{"env": k, "name": n, "approved": wwaits.get(k) not in ("vault_unapproved", *_NEVER_GIVEN),
                 "problem": wwaits.get(k) if wwaits.get(k) != "vault_unapproved" else None, "waiting": True}
                for k, n in sorted(wbound.items())],
             "vault_approved": r["vault_approved"],

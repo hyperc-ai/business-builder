@@ -84,7 +84,7 @@ def resume_stopped() -> None:
                 existing = any(db.jload(r["meta"], {}).get("limit_resume_of") == run["id"]
                                for r in db.q("SELECT meta FROM runs WHERE parent_run=?", (run["id"],)))
                 review = (meta.get("senior") or {}).get("kind") == "review"
-                held = not orchestrator.resumable(run)
+                held = orchestrator.ends_here(run)
                 if not superseded and not existing and not review and not held:
                     keep = {k: meta[k] for k in ("member", "initiated_by", "compacted", "senior", "backfill", "correction",
                                                  "model_pin", "risk_step", "cap_credits",

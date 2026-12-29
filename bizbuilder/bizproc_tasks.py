@@ -5,18 +5,19 @@ import re
 import time
 from typing import Any, Callable
 
-from . import bizproc as P, db, events
+from . import bizproc as P, bizproc_variant, db, events
 
 TERMS, ONCE, REPLY, JOB, SWITCH = "process-terms:", "process-once:", "mail:reply:", "process-job:", "process-switch:"
-GATE = "process-gate:"
+GATE, VARIANT = "process-gate:", bizproc_variant.REF
 PARTNER, PAY, ACTION, MAIL, ISSUE, EXIT = "partner:", "process-pay:", "process-action:", "mail:", "process:", "exit:"
-MEMBER_REFS = (PARTNER, PAY, ACTION, MAIL, TERMS, ONCE, JOB, SWITCH, GATE)
+CONTENT = "exit-content:"
+MEMBER_REFS = (PARTNER, PAY, ACTION, MAIL, TERMS, ONCE, JOB, SWITCH, GATE, VARIANT)
 DECIDED = ("action", "dispute", "statement")
 MEMBER_ISSUES = (*DECIDED, "receivable")
 TITLE_CUT = 90
 LOG_EVERY_S = 600.0
-ORDER = ("request", "mail", "setup", "approve", "answer", "login", "test", "exit", "selling", "gate", "pay", "once", "issue", "reply",
-         "job", "switch")
+ORDER = ("request", "mail", "setup", "approve", "answer", "login", "test", "exit", "selling", "gate", "pay", "variant", "once",
+         "issue", "reply", "job", "content", "switch")
 
 WORDS = {
     "terms": {
@@ -108,6 +109,7 @@ WORDS = {
         "gate_later": ("Not now", "Not asked again until another check fails"),
         "job_later": ("Not now", "Not asked again until the robot tried once more and stopped"),
         "reply_away": ("Put away", "Not asked again for this message"),
+        "keep": ("Keep it as it is", "Make no copy. Not asked again until another step blocks this business"),
     },
     "once_ask": {"title": "“{title}” is done", "label": "How do you know? (you can leave this empty)",
                  "hint": "For example: the account is open since today.", "ok": "It is done"},
@@ -117,7 +119,8 @@ WORDS = {
               "later": "When they answer"},
 }
 WAITS = {"request": "partner", "mail": "partner", "reply": "later", "pay": "partner", "setup": "robot", "answer": "robot",
-         "login": "robot", "test": "robot", "approve": "orders", "exit": "sale", "selling": "sale", "gate": "sale", "switch": "optional"}
+         "login": "robot", "test": "robot", "approve": "orders", "exit": "sale", "selling": "sale", "gate": "sale", "switch": "optional",
+         "content": "optional"}
 
 _logged: dict[tuple[str, str], float] = {}
 _mending: set[str] = set()
@@ -165,7 +168,7 @@ def mend(b: dict) -> None:
     _mending.add(bid)
     try:
         for what, part in (("letters", mailplug), ("requests", bizproc_code), ("accounts", bizproc_money),
-                           ("set-ups", bizproc_partner), ("issues", None)):
+                           ("set-ups", bizproc_partner), ("variants", bizproc_variant), ("issues", None)):
             try:
                 part.mend(b) if part else _mend_issues(b)
             except Exception as e:
@@ -330,7 +333,7 @@ def _gates(b: dict, ev: dict) -> dict[str, dict]:
 
 KINDS: dict[str, Callable[[dict, dict], dict[str, dict]]] = {
     TERMS: _terms, ONCE: _once, REPLY: _replies, JOB: _jobs, SWITCH: _switches,
-    GATE: _gates}
+    GATE: _gates, VARIANT: bizproc_variant.items}
 
 
 def _over(b: dict, ref: str) -> str:
@@ -352,6 +355,8 @@ def _over(b: dict, ref: str) -> str:
         plan = execution.plan_by_id(int(rest)) if rest.isdigit() else None
         g = execution.gate_of(b, plan) if plan and plan.get("gate") else {}
         return "done" if g.get("accepted") or g.get("result") == "pass" else "dismissed"
+    if kind == VARIANT:
+        return "done" if rest.isdigit() and bizproc_variant.taken(bid, int(rest)) else "dismissed"
     return "done"
 
 
@@ -439,6 +444,8 @@ def _moving(b: dict, ref: str) -> bool:
     if ref.startswith(ONCE):
         r = P.step_rows(b["id"]).get(ref[len(ONCE):])
         return bool(r) and not r.get("done_at") and not r.get("verdict") and bizproc_robot.busy(b)
+    if ref.startswith(VARIANT) and ref[len(VARIANT):].isdigit():
+        return bizproc_variant.waits(b["id"], int(ref[len(VARIANT):])) and bizproc_robot.busy(b)
     return False
 
 
@@ -562,6 +569,9 @@ def refusal(b: dict, t: dict, op: str, body: Any) -> str:
         return "" if s and s["per"] == "once" else WORDS["over"]
     if ref.startswith(GATE) and op == "done" and (left := _to_accept(b)[1]):
         return press(_accept(left[0])[0], _button("gate_later"))
+    if ref.startswith(VARIANT) and op == "done" and ref[len(VARIANT):].isdigit():
+        ways = bizproc_variant.buttons(b, int(ref[len(VARIANT):]))
+        return press(ways[0]["label"], _button("keep")) if ways else WORDS["busy"] if _moving(b, ref) else ""
     if ref.startswith((JOB, SWITCH)) and op == "done":
         return press(_button("job")) if ref.startswith(JOB) else press(_switch_words(ref)[0], _button("not_now"))
     return ""
@@ -861,6 +871,10 @@ def _actions(b: dict, t: dict) -> list[dict]:
     if kind == SWITCH:
         return [_act("switch", _switch_words(ref), main=True, dialog="buy" if rest == "buy" else "sell"),
                 _done(t, "not_now", "dismiss", quiet=True)]
+    if kind == VARIANT:
+        ways = bizproc_variant.buttons(b, n)
+        return [*(_act(f"try{x['n']}", (x["label"], x["tip"]), main=not x["n"], path=x["path"], body=x["body"])
+                  for x in ways), *([_done(t, "keep", "dismiss", quiet=True)] if ways else [])]
     return []
 
 
@@ -870,8 +884,8 @@ def _kind(t: dict, tests: set[int]) -> str:
     if _selling(t):
         return "selling"
     for prefix, kind in ((REPLY, "reply"), (MAIL, "mail"), (PARTNER, "setup"), (TERMS, "approve"), (PAY, "pay"),
-                         (ACTION, "request"), (ONCE, "once"), (JOB, "job"), (SWITCH, "switch"), (GATE, "gate"), (ISSUE, "issue"),
-                         (EXIT, "exit")):
+                         (ACTION, "request"), (ONCE, "once"), (JOB, "job"), (SWITCH, "switch"), (GATE, "gate"), (VARIANT, "variant"),
+                         (ISSUE, "issue"), (EXIT, "exit"), (CONTENT, "content")):
         if ref.startswith(prefix):
             return kind
     return "login" if t["vault_name"] else "test" if t["id"] in tests else "answer"
@@ -887,7 +901,7 @@ def shortlist(b: dict) -> list[dict]:
     out = []
     for t in db.q("SELECT id, list, ref, title, vault_name, category, created_by FROM tasks WHERE business_id=? AND status='open' AND "
                   "(list='checklist' AND (ref LIKE 'partner:%' OR ref LIKE 'process-%' OR ref LIKE 'process:%' OR ref LIKE "
-                  "'mail:%' OR ref LIKE 'exit:%') OR list='question' AND category IN (?,?) AND created_by='supervisor' OR "
+                  "'mail:%' OR ref LIKE 'exit:%' OR ref LIKE 'exit-content:%') OR list='question' AND category IN (?,?) AND created_by='supervisor' OR "
                   f"id IN ({marks})) ORDER BY id", (bid, *SELLING, *others)):
         kind = _kind(t, tests)
         i = level.get(int(t["ref"][len(ISSUE):])) if kind == "issue" and t["ref"][len(ISSUE):].isdigit() else None

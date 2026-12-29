@@ -44,6 +44,7 @@ WORDS = {
     "retry": "Try again",
     "started": "An AI agent is writing the explanation — it appears on this card when it is ready.",
     "already": "An explanation of this {what} is being written already.",
+    "said_already": "No agent explains this task. The app wrote it itself, and everything it knows is on the card.",
     "what": {"question": "question", "checklist": "checklist item", "todo": "to-do", "": "item"},
 }
 FOOTER = {"text": "If still unclear, you can discuss this with your external agent. Connect your external agent in "
@@ -174,10 +175,13 @@ def footer_text(t: dict) -> str:
 
 def start(tid: int, who: str = caller.MEMBER, guest: Any = None) -> dict:
     """Mark the task's explanation as being written and write it in the background."""
+    from . import registration
     with _lock:
         t = db.q1("SELECT * FROM tasks WHERE id=?", (int(tid),))
         if not t:
             raise LookupError(tid)
+        if (t.get("category") or "") in registration.PART_CATEGORIES:
+            raise ValueError(WORDS["said_already"])
         what = WORDS["what"].get(t.get("list") or "") or WORDS["what"][""]
         if int(tid) in _live:
             return {"ok": True, "said": WORDS["already"].format(what=what), "explanation": view(t)}
@@ -351,6 +355,8 @@ def explain_route(tid: int, request: Request = None):
         return start(tid, caller.label(request), guest)
     except LookupError:
         raise HTTPException(404, "no such task")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
 
 @router.get("/api/tasks/{tid}/explanation")

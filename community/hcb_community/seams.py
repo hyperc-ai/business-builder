@@ -9,6 +9,7 @@ import functools
 import importlib
 import inspect
 import os
+import pathlib
 import shlex
 import sys
 import threading
@@ -16,7 +17,7 @@ import types
 from dataclasses import replace
 from typing import Any, Callable
 
-from . import seams_agents, seams_chat, seams_engine, signedout
+from . import seams_agents, seams_chat, seams_engine, signedout, systems
 from .seam import Instead, Seam, SeamError, keep as _keep
 
 
@@ -116,6 +117,21 @@ def _deliver(app: Callable) -> Callable:
             return row if row["status"] != "queued" else improvements._set(iid, status="draft", hold="review", error=None)
         return app(iid, member_saw=member_saw, **more)
     return deliver
+
+
+def _search_model(app: Callable) -> Callable:
+    def search_model() -> str:
+        """Signed out, HyperC's search model is not there, and is not needed (websearch.search below). The app would write into
+        the console that HyperC does not offer it any more."""
+        from bizbuilder import db, robot_models
+        if not _without_account():
+            return app()
+        want = str(db.get_setting("search_model", robot_models.DEFAULT_MAIN) or robot_models.DEFAULT_MAIN)
+        return want if robot_models.is_offered(want, "any") else robot_models.default_model("main")
+    return search_model
+
+
+NO_ACCOUNT = "This needs a HyperC account, and nobody is signed in here. Sign in to HyperC in Settings first."
 
 
 def _hub_usage(app: Callable) -> Callable:
@@ -521,9 +537,25 @@ def _secret_values(app: Callable) -> Callable:
     return secret_values
 
 
+def _closed_space(app: Callable) -> Callable:
+    def closed_space() -> bool:
+        """The company details' card says it when this computer has no closed space for the robots."""
+        from . import isolation
+        return isolation.jailed()
+    return closed_space
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # the browser
 # ---------------------------------------------------------------------------------------------------------------------
+
+def _local_installed(app: Callable) -> Callable:
+    def local_installed() -> bool:
+        """A registration waits, and says why, until the robots' browser was downloaded."""
+        from . import browser_setup
+        return browser_setup.installed() is not None
+    return local_installed
+
 
 def _options(app: list) -> list:
     return [o for o in app if not o.startswith("Upgrade")]
@@ -548,6 +580,14 @@ def _launch_context(app: Callable) -> Callable:
         from . import browser_setup
         return browser_setup.launch(lambda **more: app(self, user_data_dir, **{**kw, **more}), kw)
     return launch_persistent_context
+
+
+def _launch_browser(app: Callable) -> Callable:
+    """A browser without a profile (a sign-in's test browser): the same sandbox, the same words when it is missing."""
+    def launch(self: Any, **kw: Any) -> Any:
+        from . import browser_setup
+        return browser_setup.launch(lambda **more: app(self, **{**kw, **more}), kw)
+    return launch
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -580,10 +620,11 @@ def _process_kinds(now: Any) -> str | None:
     return None if hasattr(now, "values") else "is not a table of processes any more"
 
 
-def _launch_like(now: Any) -> str | None:
-    names = inspect.signature(now).parameters
-    missing = {"user_data_dir", "headless", "args", "chromium_sandbox"} - set(names)
-    return f"no longer takes {', '.join(sorted(missing))}" if missing else None
+def _launch_like(*more: str) -> Callable[[Any], str | None]:
+    def like(now: Any) -> str | None:
+        missing = {"headless", "args", "chromium_sandbox", *more} - set(inspect.signature(now).parameters)
+        return f"no longer takes {', '.join(sorted(missing))}" if missing else None
+    return like
 
 
 def _one_start(_app: Any) -> Any:
@@ -593,6 +634,7 @@ def _one_start(_app: Any) -> Any:
 
 
 BROWSER = "playwright.sync_api._generated.BrowserType.launch_persistent_context"
+TEST_BROWSER = "playwright.sync_api._generated.BrowserType.launch"
 CORE = (
     Seam("heap.objects_on_malloc", "", _one_start, "the process is loaded already and starts only once"),
     Seam("config.DEFAULT_SETTINGS", dict, _defaults, "privacy off by default; the harness the bundle has"),
@@ -609,10 +651,12 @@ CORE = (
          signedout.signed_in_only(signedout.store_refusal, free=("/health", "/v1/community-data/")), "nor anything about markets and their data packs"),
     Seam("ugs.gateway_call", "sid, method, path, *, json_body, params, max_charge, idempotency_key, timeout",
          signedout.signed_in_only(signedout.service_refusal), "nor a robot's call to another member's service"),
+    Seam("ugs.WORDS", dict, lambda words: {**words, "no_key": NO_ACCOUNT}, "the app speaks of publishing also to a robot that only looks"),
     Seam("improvements.deliver", "iid, *, member_saw, min_gap, tell_sent", _deliver, "a robot's idea is not sent once the switch is off"),
     Seam("robot_models.hub_usage", "since", _hub_usage, "signed out, nothing is asked of HyperC"),
     Seam("robot_models.install_model", "", _install_model, "signed out is not: HyperC removed the model"),
     Seam("robot_models.small_model", "", _small_model, "the supervisor stays on the member's choice as well"),
+    Seam("robot_models.search_model", "", _search_model, "the same for the web search's model"),
     Seam("robot_models.resolve", "b", _resolve, "a business waits for its model, and is never moved to one that costs money"),
     Seam("runtimes.hyperc_model", "run, b", _hyperc_model, "steps the app pins to HyperC's model follow the member's choice"),
     Seam("runtimes._REGISTRY[hyperc].prepare", "run", _prepare_hyperc, "the same at the start of such a run"),
@@ -634,6 +678,16 @@ CORE = (
     Seam("codex_runner._stop", "run_id, reason, *, meta", _stop, "a stopped robot leaves nothing running, jail or not"),
     Seam("runtimes.subprocess", types.ModuleType, _agent_tools, "agents' own programs run in the jail as well"),
     Seam("runtimes.terminal_command", "rid, purpose", _terminal_command, "so do their sign-in and their test"),
+    Seam("line_items.KIT_SRC", pathlib.Path, _in("kits", "grouping"), "the grouping tool works on a table without rows"),
+    Seam("sizing.cart_view", "t, b, cs", _in("cart_words", "cart_view"), "“Prepare the cart” promises no browser where a robot takes the API"),
+    Seam("sizing.next_step", "t, b, cs, cx", _in("cart_words", "next_step"), "the same words in the next step"),
+    Seam("sizing.after_change", "b, t", _in("cart_words", "after_change"), "and after another size was chosen"),
+    Seam("sizing.op_size_cart", "b, t, body, who", _in("cart_words", "op_size_cart"), "and in the answer to the button"),
+    Seam("sizing._browser_cart_text", "b, t, *, tid, sel, label, n, shown, more, links, vu, budget, first, item_title, para, wrap",
+         _in("cart_words", "task"), "the robot names the button as the member sees it"),
+    Seam("placing.browser_action", "t, b, cx, site, cs", _in("cart_words", "browser_action"), "the button's question"),
+    Seam("placing.block", "t, b, cx, sz", _in("cart_words", "block"), "and the steps to place a portfolio"),
+    Seam("orchestrator.queue_subtask", "b, role, title, prompt, *, kind, member, meta", _in("cart_words", "queue_subtask"), "and the run's title"),
     Seam("scheduler_scripts._env", "b", _script_env, "so do the scripts they write"),
     Seam("ram_cgroup.robots_wrap", "cmd", _robots_wrap, "robots start in the jail"),
     Seam("ram.run_process", "op, args, *, shell, cwd, env, timeout, input_text, stderr_apart, keep", _run_process,
@@ -643,14 +697,27 @@ CORE = (
     Seam("events._no_cart_links", "s", _stored, "the console shows no address of the gateway"),
     Seam("codex_runner.claim_run", "run_id, frm, to, *, meta, **fields", _claim_run, "nor does a run's error"),
     Seam("cloud_browser.secret_values", "", _secret_values, "the gateway's keys are masked everywhere"),
+    Seam("identity.closed_space", "", _closed_space, "the company details' card says what robots can read here"),
+    Seam("browser.local_installed", "", _local_installed, "nothing starts in a browser that was not downloaded yet"),
+    Seam("browser._chromium", "bid, tag", systems.chromium, "a browser that hangs is found on a Mac as well"),
+    Seam("browser.storage_review", "bid, apply", systems.storage_review, "no false alarm about file modes on Windows"),
+    Seam("identity.review", "now, fix", systems.details_review, "the same for the owner's documents"),
+    Seam("images.read_inside", "b, path, most", systems.read_inside, "a name on Windows cannot lead out of the folder"),
+    Seam("signin.WORDS", dict, systems.signin_words, "the robots' browser is not on HyperC's server"),
+    Seam("identity.WORDS", dict, systems.here_words, "the owner's details are kept on this computer"),
+    Seam("registration_consent.WORDS", dict, systems.here_words, "so says the question before a sign-up"),
+    Seam("registration_run.WORDS", dict, systems.here_words, "a sign-up stops when this computer is off"),
     Seam("app.SETTINGS_TIPS", _tips_like, _tips, "what this edition does about licenses"),
     Seam("browser.LAUNCH_ARGS", list, _launch_args, "Chromium's own sandbox stays on"),
     Seam("browser.DESKTOP_UA_FORM", _ua_like, _ua_form, "the user agent names the real system"),
-    Seam(BROWSER, _launch_like, _launch_context, "Playwright turns the sandbox off unless it is asked not to"),
+    Seam(BROWSER, _launch_like("user_data_dir"), _launch_context,
+         "Playwright turns the sandbox off unless it is asked not to"),
+    Seam(TEST_BROWSER, _launch_like(), _launch_browser, "the same for the browser that tests a sign-in's steps"),
     Seam("resources.OPTIONS", list, _options, "a bigger plan of HyperC's gives this computer no memory and no disk"),
     Seam("resources.read_meminfo", "proc", _in("memory", "read_meminfo"), "what the system can take back from idle programs is not used up"),
     Seam("resources.memory", "proc, cgroot", _in("memory", "memory"), "why the figure is lower than the system's own"),
     # looked at, not replaced: what the seams above read
+    Seam("sizing.builds_carts", "b, *, execution", _keep, "cart_words.py asks which button stands beside it"),
     Seam("app.byom", "body", _keep, "share.py calls it and notes who made the market"),
     Seam("app.create_business", "body, request", _keep, "share.py calls it and notes who made the business"),
     Seam("app.put_description", "bid, body, request", _keep, "share.py calls it and notes an agent's words"),
@@ -680,8 +747,11 @@ CORE = (
     Seam("app.login", "body", _keep, "signin.py calls it"),
     Seam("app.logout", "", _keep, "signin.py calls it"),
     Seam("app.index", "", _keep, "routes.py adds the page's own files to it"),
-    Seam("support._secret_values", "", _keep, "share_mask.py takes them out of what is shared"),
+    Seam("support._secret_values", "short_codes", _keep, "share_mask.py takes them out of what is shared"),
     Seam("secretscan.find", "text, *, values", _keep, "share_mask.py looks for keys with it"),
+    Seam("identity._stored", "pid", _keep, "share_mask.py takes the company's and the owner's details out of what is shared"),
+    Seam("identity.secret_values", "pid", _keep, "the same, in every spelling"),
+    Seam("identity.birth_values", "", _keep, "the same"),
     Seam("vault.secret", "name", _keep, "share_mask.py reads what to take out"),
     Seam("app_access.known_owner_name", "", _keep, "share_mask.py takes it out"),
     Seam("earnings_report._state", "", _keep, "share.py says that totals still wait to be deleted"),

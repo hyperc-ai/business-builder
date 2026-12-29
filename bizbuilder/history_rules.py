@@ -432,7 +432,7 @@ def _app_limits(b: dict, view: dict, counts: dict | None, horizon: int | None) -
     win = (counts or {}).get("_window") or p34.norm_window(view.get("window"))
     left = view.get("settled_left_out") or {}
     if isinstance(win, dict) and win.get("cap"):
-        out.append({"layer": "app", "kind": "app_limit", "where": f"the app's cap ({p34.AUTO_CAP_ROWS:,} history rows)",
+        out.append({"layer": "app", "kind": "app_limit", "where": f"the app's cap ({win['rows']:,} history rows)",
                     "quote": "a history over the cap is sent as its whole menus up to it — "
                              + ("the menus P34 keeps first" if win.get("horizon") else "the newest first"),
                     "by": "the app", "at": None,

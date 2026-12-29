@@ -32,6 +32,9 @@ DSH = "0.2.3a3"
 GIT = "2.56.1.windows.2"
 # A commit of Git for Windows' own SDK from the days of that release: its package database says which package a file is from.
 GIT_SDK = "9ee1ecbcc06de581bff25e523c903131aee12615"
+JQ = "1.8.2"
+ONIGURUMA = "4ef89209a239c1aea328cf13c05a2807e5c146d1"      # the commit in jq's vendor folder
+MINGW = "v13.0.0"                          # of mingw-w64, whose winpthreads is inside jq for Windows; only its licence is fetched
 RIPGREP = "15.2.0"                           # the one inside Codex's package; only its licence is fetched
 # Every file of a bundle is given this date, so that two builds are the same: midnight UTC of the Python release's day.
 EPOCH = int(datetime.datetime.strptime(PYTHON_RELEASE + "+0000", "%Y%m%d%z").timestamp())
@@ -51,6 +54,8 @@ _TRIPLE = {"linux-x64": "x86_64-unknown-linux-gnu", "win-x64": "x86_64-pc-window
            "mac-arm64": "aarch64-apple-darwin"}
 _CODEX = {"linux-x64": "x86_64-unknown-linux-musl", "win-x64": "x86_64-pc-windows-msvc",
           "mac-arm64": "aarch64-apple-darwin"}
+# Not for Linux: that build has glibc inside, whose licence asks for more than its text, and distributions have a jq.
+_JQ = {"win-x64": "windows-amd64.exe", "mac-arm64": "macos-arm64"}
 _DSH = {"linux-x64": "manylinux_2_28_x86_64", "win-x64": "win_amd64", "mac-arm64": "macosx_14_0_arm64"}
 _UV = {"linux-x64": "x86_64-manylinux_2_28", "win-x64": "x86_64-pc-windows-msvc", "mac-arm64": "aarch64-apple-darwin"}
 LOCAL_MODEL = "local-model"
@@ -201,6 +206,7 @@ def lock_components() -> dict:
 
     codex = github("openai/codex", f"rust-v{CODEX}")
     git = github("git-for-windows/git", f"v{GIT}")
+    jq = github("jqlang/jq", f"jq-{JQ}")
     dsh = {f["filename"]: f for f in json.loads(get(f"https://pypi.org/pypi/deepseek-harness-runtime-bin/{DSH}/json"))["urls"]}
 
     def wheel(wheels: dict) -> dict:
@@ -245,6 +251,16 @@ def lock_components() -> dict:
             # The .tar.bz2 and not PortableGit: the same files, in a format Python can open.
             "platforms": {"win-x64": pick(git, f"Git-{short}-64-bit.tar.bz2")},
             "texts": {"COPYING": text_file(f"{raw}/git-for-windows/git/v{GIT}/COPYING")},
+        },
+        "jq": {
+            "name": "jq", "version": JQ, "license": "MIT, and the licences of the parts inside",
+            "home": f"https://github.com/jqlang/jq/releases/tag/jq-{JQ}",
+            "platforms": {p: pick(jq, f"jq-{t}") for p, t in _JQ.items()},
+            "texts": {
+                "COPYING": text_file(f"{raw}/jqlang/jq/jq-{JQ}/COPYING"),
+                "oniguruma-COPYING": text_file(f"{raw}/kkos/oniguruma/{ONIGURUMA}/COPYING"),
+                "winpthreads-COPYING": text_file(f"{raw}/mingw-w64/mingw-w64/{MINGW}/mingw-w64-libraries/winpthreads/COPYING"),
+            },
         },
         # Inside PyTorch. These downloads are only the licence texts.
         "mkl": {

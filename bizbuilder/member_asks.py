@@ -1,6 +1,7 @@
 """What waits for the member outside the Execute tab, each as one task of the Tasks page (member_tasks.py)."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import time
 from typing import Any
@@ -8,7 +9,8 @@ from typing import Any
 from . import caller, config, db, events, flags, member_tasks
 
 PAID, PLACED, ESCALATED, BUDGET = "paid_check", "placed_check", "escalation", "token_budget"
-DOUBT = (PAID, PLACED)
+SHORT = "cart_short"
+DOUBT = (PAID, PLACED, SHORT)
 EXIT, SCHEDULE = "exit_build", "schedule_proposal"
 SERVICE, HEALTH, STORAGE, KEY = "service_change", "service_health", "data_full", "vault_key"
 SITE, FRONT = "link_site", "link_front"
@@ -260,15 +262,17 @@ def _pf_link(b: dict, t: dict) -> dict:
 
 
 def portfolios(b: dict | None, *, bell: bool = True) -> None:
-    """The two questions about this business's portfolios as they should be now."""
-    from . import portfolio, sizing
+    """The three questions about this business's portfolios as they should be now."""
+    from . import cart_avail, portfolio, sizing
     if not b:
         return
     paid: dict[str, dict] = {}
     placed: dict[str, dict] = {}
+    short: dict[str, dict] = {}
     marks = ",".join("?" for _ in portfolio.NOT_PLACED)
     rows = db.q(f"SELECT t.* FROM trades t WHERE t.business_id=? AND t.status IN ({marks}) AND "
-                f"(json_type({sizing._meta_json()}, '$.robot_commit_refused')='object' OR EXISTS (SELECT 1 FROM "
+                f"(json_type({sizing._meta_json()}, '$.robot_commit_refused')='object' OR "
+                f"json_type({sizing._meta_json()}, '$.{cart_avail.KEY}')='object' OR EXISTS (SELECT 1 FROM "
                 "positions p WHERE p.trade_id=t.id AND p.status IN ('open','pending','stale') AND p.gone_at IS NULL)) "
                 "ORDER BY t.id", (b["id"], *portfolio.NOT_PLACED)) if _alive(b) else []
     for r in rows:
@@ -282,14 +286,24 @@ def portfolios(b: dict | None, *, bell: bool = True) -> None:
             elif held := may_be_paid(t):
                 paid[ref] = {**_paid(b, t, held), "bell": WORDS["paid_bell"].format(name=_name(b), id=t["id"])
                              if bell else ""}
+            elif rec := cart_avail.asks(t):
+                short[ref] = {**_short(b, t, rec), "bell": cart_avail.WORDS["bell"].format(name=_name(b), id=t["id"])
+                              if bell else ""}
         except Exception as e:
             events.emit("error", f"portfolio #{r['id']}: its question could not be written: {type(e).__name__}: "
                                  f"{str(e)[:200]}", business_id=b["id"])
-            for cat, wanted in ((PAID, paid), (PLACED, placed)):
+            for cat, wanted in ((PAID, paid), (PLACED, placed), (SHORT, short)):
                 if old := member_tasks.find(cat, f"portfolio:{r['id']}", b["id"]):
                     wanted[old["ref"]] = _as_is(old)
     member_tasks.sync(PLACED, b["id"], placed)
     member_tasks.sync(PAID, b["id"], paid)
+    member_tasks.sync(SHORT, b["id"], short)
+
+
+def _short(b: dict, t: dict, rec: dict) -> dict:
+    from . import cart_avail, portfolio
+    return {**cart_avail.question(b, t, rec), "links": [_pf_link(b, t)], "level": "warn",
+            "still": lambda: cart_avail.asks(portfolio._row(t["id"])) is not None}
 
 
 def _as_is(t: dict) -> dict:
@@ -313,9 +327,10 @@ def placed_asked(t: dict) -> bool:
 
 
 def asked_ids() -> set[int]:
-    """The portfolios an open question of these two is about (one read)."""
+    """The portfolios an open question of these three is about (one read)."""
     return {int(r["ref"].split(":", 1)[1]) for r in db.q(
-        "SELECT ref FROM tasks WHERE list='question' AND status='open' AND category IN (?,?) AND created_by=? AND ref "
+        f"SELECT ref FROM tasks WHERE list='question' AND status='open' AND category IN ({','.join('?' * len(DOUBT))}) "
+        "AND created_by=? AND ref "
         "GLOB 'portfolio:[0-9]*'", (*DOUBT, member_tasks.BY))}
 
 
@@ -347,6 +362,33 @@ def _paid_answer(task: dict, answer: str) -> str:
         return WORDS["paid_said_yes"].format(id=t["id"])
     r = portfolio.apply_op(t["id"], "size_cart", {"how": "not_paid"}, who="member", bid=t["business_id"])
     return str(r.get("said") or "")
+
+
+def _short_refuse(task: dict, op: str, answer: str) -> str | None:
+    from . import cart_avail
+    t = _pf_of(task)
+    rec = cart_avail.asks(t)
+    if not rec or member_tasks.about_of(cart_avail.about(rec)) != (task.get("about") or ""):
+        _refresh(task)
+        return member_tasks.WORDS["over" if not rec else "changed"]
+    return cart_avail.WORDS["dismiss"].format(drop=cart_avail.WORDS["drop"]) if op in ("dismiss", "done") else None
+
+
+def _short_answer(task: dict, answer: str) -> str:
+    from . import cart_avail, portfolio
+    t = _pf_of(task)
+    b = db.business(t["business_id"])
+    said = member_tasks.pick(task, answer)
+    if said == cart_avail.WORDS["drop"]:
+        portfolio.apply_op(t["id"], "discard", {}, who="member", bid=t["business_id"])
+        return cart_avail.WORDS["said_drop"].format(id=t["id"])
+    acts = {words: act for act, words in cart_avail.options(b, t, cart_avail.asks(t), cart_avail._point(b, t)[0]).items()}
+    if acts.get(said) == "keep":
+        return cart_avail.keep_available(b, t)
+    if acts.get(said) == "all":
+        return cart_avail.keep_all(b, t, task.get("about") or "")
+    from fastapi import HTTPException
+    raise HTTPException(409, cart_avail.WORDS["changed"])
 
 
 def _placed_refuse(task: dict, op: str, answer: str) -> str | None:
@@ -600,10 +642,11 @@ def proposals(b: dict) -> None:
                 events.state(b["id"], "tasks")
         if not p:
             continue
-        if business_change.overtaken(b["id"], p.get("at")):
+        if business_change.overtaken(b["id"], p.get("at")) or mod is descriptions and descriptions.in_force(b):
             if not (b["status"] in ("needs_user", "budget", "resources") and db.q1(
                     "SELECT 1 FROM tasks WHERE id=? AND status='open' AND ref!=?", (asked, APP_REF))):
-                mod.decide_proposal(b["id"], False, who=mod.APP)
+                with contextlib.suppress(LookupError):
+                    mod.decide_proposal(b["id"], False, who=mod.APP)
                 continue
         if asked:
             _unanswered(b, mod, key, asked)
@@ -938,6 +981,7 @@ member_tasks.register(KEY, source=_source("#/vault", "key_source"),
 member_tasks.register(SITE, **_links_only("site_how", lambda t: t["id"] if _site_waits(t) else link_sites(t["business_id"])))
 member_tasks.register(FRONT, refuse=_front_refuse, answer=_front_said)
 member_tasks.register(PAID, refuse=_paid_refuse, answer=_paid_answer)
+member_tasks.register(SHORT, refuse=_short_refuse, answer=_short_answer, stays=True)
 member_tasks.register(PLACED, refuse=_placed_refuse, answer=_placed_answer)
 member_tasks.register(ESCALATED, refuse=_esc_refuse, answer=_esc_answer)
 member_tasks.register(EXIT, refuse=_exit_refuse, answer=_exit_answer, typed=True)
@@ -961,13 +1005,14 @@ def tick(now: float | None = None) -> None:
 
 
 def run() -> None:
-    from . import bizproc_tasks
+    from . import bizproc_tasks, registration_consent
     _guard("the balance", budget)
     _guard("the services", services)
     _guard("the storage", storage)
     _guard("a key", vault_keys)
     _guard("a site on the member's computer", link_sites)
     _guard("a tab on the member's computer", link_fronts)
+    _guard("a registration on a website", registration_consent.sync)
     for b in db.businesses(include_archived=True):
         _guard("a portfolio", portfolios, b, bid=b["id"])
         _guard("a case with the HyperC team", escalation, b["id"], bid=b["id"])

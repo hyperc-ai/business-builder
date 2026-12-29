@@ -1,6 +1,7 @@
 """SQLite state: businesses, robot runs and their event streams, tasks (questions + checklist), fits, trades/positions, monitors, collectors, usage, notifications, settings and the encrypted vault."""
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -371,11 +372,67 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:10]}"
 
 
+class _Reads:
+    """What one_read keeps: each read's rows, until this thread's connection writes."""
+
+    def __init__(self) -> None:
+        self.kept: dict[tuple, list] = {}
+        self.changes = -1
+
+    def _now(self) -> sqlite3.Connection:
+        conn = connect()
+        if conn.total_changes != self.changes:
+            self.kept.clear()
+            self.changes = conn.total_changes
+        return conn
+
+    def ahead(self, sql: str, column: str, values: list, args: tuple, one: bool) -> None:
+        conn, got = self._now(), {v: [] for v in values}
+        for r in conn.execute(sql.replace(f"{column}=?", f"{column} IN ({','.join('?' * len(values))})", 1), (*values, *args)):
+            got.setdefault(r[column], []).append(r)
+        for v, rows in got.items():
+            a = (v, *args)
+            self.kept[(one, sql, a, tuple(map(type, a)))] = rows[:1] if one else rows
+
+    def rows(self, sql: str, args: tuple, one: bool) -> list:
+        conn = self._now()
+        key = (one, sql, args, tuple(map(type, args)))
+        if key not in self.kept:
+            cur = conn.execute(sql, args)
+            self.kept[key] = [r for r in (cur.fetchone(),) if r is not None] if one else cur.fetchall()
+        return self.kept[key]
+
+
+@contextlib.contextmanager
+def one_read():
+    if getattr(_local, "reads", None) is not None:
+        yield
+        return
+    _local.reads = _Reads()
+    try:
+        yield
+    finally:
+        _local.reads = None
+
+
+def read_ahead(sql: str, column: str, values: Iterable[Any], args: Iterable[Any] = (), *, one: bool = False) -> None:
+    """Inside one_read: what `sql` answers for each of `values`, read with one statement; the code that asks for them one by one (q, or q1 with `one`) stays as it is."""
+    reads, todo = getattr(_local, "reads", None), list(dict.fromkeys(v for v in values if v is not None))
+    for i in range(0, len(todo) if reads is not None else 0, 500):
+        reads.ahead(sql, column, todo[i:i + 500], tuple(args), one)
+
+
 def q(sql: str, args: Iterable[Any] = ()) -> list[dict]:
+    reads = getattr(_local, "reads", None)
+    if reads is not None:
+        return [dict(r) for r in reads.rows(sql, tuple(args), False)]
     return [dict(r) for r in connect().execute(sql, tuple(args)).fetchall()]
 
 
 def q1(sql: str, args: Iterable[Any] = ()) -> dict | None:
+    reads = getattr(_local, "reads", None)
+    if reads is not None:
+        return next((dict(r) for r in reads.rows(sql, tuple(args), True)), None)
     r = connect().execute(sql, tuple(args)).fetchone()
     return dict(r) if r else None
 

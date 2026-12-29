@@ -95,7 +95,7 @@ RISK_EXECUTE = ("ORDER SIZE RULE: {rule} (the member's; Risk tab). Propose EVERY
                 "usual — never lower a quantity for it yourself: the app sizes the proposal. Propose BEFORE you build "
                 "the market's cart (no `--checkout-url`), read the reply's `sizing`, build the cart for exactly "
                 "`sizing.selection.lines` (the full selection when it is null) and report it with `hcb trade cart --id "
-                "N --size <sizing.sig> --checkout-url URL`. Give each line `qty_options` when the market sells it only "
+                "N --size <sizing.sig> --checkout-url URL --availability FILE`. Give each line `qty_options` when the market sells it only "
                 "in lots, and `expected_units` — how many units of it you expect to sell while you hold it — when the "
                 "market's data says: the app caps the size by it.")
 RISK_NOTHING = "nothing in this portfolio fits it"
@@ -111,13 +111,15 @@ MEMBER_PAYS = "you pay it once its new checkout link appears"
 FIRST_PAYS = "you pay it once its checkout link appears"
 BROWSER_PAYS = "you pay it once it is ready, in the robot's browser (Browser tab) or at the market"
 SELF_PAY = "keep only your size's lines at checkout (the card lists them)"
+PREPARE_LABEL = "Prepare the cart"
 BROWSER_LABEL = "Prepare the cart in the browser"
-BROWSER_TIP = ("A robot opens the market in this business's browser, logs in with your Vault login for its site, puts "
-               "exactly these lines in the cart and stops before paying — watch it in the Browser tab.")
+BROWSER_TIP = ("A robot puts exactly these lines in the market's cart — through the market's API if it has one, else "
+               "on its website in this business's browser (Browser tab) with your Vault login — and stops before "
+               "paying.")
 BUILD_LABEL = "Ask the robot to build the cart"
 NO_CART_YET = "The market's cart is not built yet"
-BROWSER_ASKED = ("You asked: a robot prepares it in this business's browser as soon as no other robot uses that "
-                 f"browser — {BROWSER_PAYS}.")
+BROWSER_ASKED = ("You asked: a robot prepares it as soon as no other robot uses this business's browser — "
+                 f"{BROWSER_PAYS}.")
 BUDGET_WORDS = {"title": "Portfolio budget", "label": "Portfolio budget ($)",
                 "text": "The most one portfolio should cost. Blank: no budget.", "placeholder": "none",
                 "text_required": "The most one portfolio should cost. It is also autopilot's limit, so it cannot be "
@@ -496,7 +498,7 @@ def _risk_comp(order: list, budget: float | None, risk: dict) -> tuple[dict, dic
                   "shaped": shaped, "scaled": scaled}
 
 
-def _build(pr: dict, budget: float | None, risk: dict | None = None) -> dict:
+def _build(pr: dict, budget: float | None, risk: dict | None = None, keep: dict | None = None) -> dict:
     L, order, T = pr["lines"], pr["order"], pr["tiers"]
     tid, kind = pr["tid"], pr["kind"]
     known = pr["fee_source"] is not None
@@ -736,6 +738,10 @@ def _build(pr: dict, budget: float | None, risk: dict | None = None) -> dict:
                             budget if how["cut"] else None, bool(how["scaled"])))
             rk = {"state": "point" if carrier.get("rk") is not None else "full" if comp else "empty",
                   "below": how["below"], "capped": how["capped"], "cut": how["cut"]}
+    if keep:
+        from . import cart_avail
+        add(cart_avail.POINT, "both", cart_avail.SERIES, {k: q for k, q in keep.items() if k in by}, {},
+            cart_avail.WORDS["point"])
     for p in pts:
         p["on_curve"] = p["id"] == "full" or bool(_CURVE & set(p["in"]))
     for pid in reps:
@@ -760,12 +766,12 @@ def points(t: dict, *, budget: float | None = None, fit_info: dict | None = None
     return {**_points_of(pr, budget, risk), "prep": pr}
 
 
-def _points_of(pr: dict, budget: float | None, risk: dict | None = None) -> dict:
+def _points_of(pr: dict, budget: float | None, risk: dict | None = None, keep: dict | None = None) -> dict:
     """points()' answer for a prepared portfolio: built when its lines can be priced (one line at one unit still has its full point), never offered when nothing smaller than the full portfolio exists."""
     out = {"offered": pr["offered"], "why": pr["why"], "kind": pr["kind"], "points": [], "full": None, "fsig": "",
            "ladder": [], "cheapest": 0.0, "titles_repeat": False}
     if pr["lines"] and pr["why"] in (None, ONE_UNIT):
-        out.update(_build(pr, budget, risk))
+        out.update(_build(pr, budget, risk, keep))
     if out["offered"] and len(out["points"]) <= 1:
         out.update(offered=False, why=ONE_UNIT)
     return out
@@ -926,6 +932,12 @@ def _risk_key(risk: dict | None, pr: dict | None = None) -> list | None:
             part("lots"), part("depth"), *(["scale"] if risk.get("scale") is True else [])]
 
 
+def _keep_sig(t: dict) -> str | None:
+    from . import cart_avail
+    keep = cart_avail.keep_of(t)
+    return sig_of(keep) if keep else None
+
+
 def version_of(t: dict, pr: dict, budget: float | None, sel: str, risk: dict | None = None) -> str:
     lines_hash = hashlib.sha256(json.dumps(t.get("lines") or [], sort_keys=True, default=str).encode()).hexdigest()
     tiers = sorted([x.key, x.tier] for x in pr["lines"])
@@ -933,6 +945,9 @@ def version_of(t: dict, pr: dict, budget: float | None, sel: str, risk: dict | N
     payload = [ALGO, lines_hash, t.get("fit_id") or "", pr["kind"], tiers, pr["fee_source"], fees, budget, sel]
     if risk is not None:
         payload.append(_risk_key(risk, pr))
+    keep = _keep_sig(t)
+    if keep:
+        payload.append(["av", keep])
     return hashlib.sha256(json.dumps(payload, separators=(",", ":"), default=str).encode()).hexdigest()[:16]
 
 
@@ -1022,13 +1037,14 @@ def _risk_manual(cx: dict) -> bool:
 def built(cx: dict) -> dict:
     risk = _risk_full(cx)
     rk = _risk_key(risk, cx["pr"])
-    key = (cx["t"]["id"], cx["version"], json.dumps(rk, default=str) if rk is not None else None)
+    from . import cart_avail
+    key = (cx["t"]["id"], cx["version"], json.dumps(rk, default=str) if rk is not None else None, _keep_sig(cx["t"]))
     with _cache_lock:
         hit = _pts_cache.get(key)
         if hit is not None:
             _pts_cache.move_to_end(key)
             return hit
-    out = _points_of(cx["pr"], cx["budget"], risk)
+    out = _points_of(cx["pr"], cx["budget"], risk, cart_avail.keep_of(cx["t"]))
     with _cache_lock:
         _pts_cache[key] = out
         while len(_pts_cache) > CACHE_N:
@@ -1240,7 +1256,8 @@ def annotate(bt: dict, b: dict, t: dict, budget: float | None, *, held: set | No
         rec = next(p for p in pts if p["id"] == rk["id"])
         rec["recommended"] = True
     elif budget is not None and pts:
-        cand = [p for p in pts if p["in_budget"] and p["expected_profit"] > 0 and p["held"] == 0]
+        cand = [p for p in pts if p["in_budget"] and p["expected_profit"] > 0 and p["held"] == 0
+                and p["series"] != "available"]
         if cand:
             rec = max(cand, key=lambda p: (p["expected_profit"], p["n_lines"], p["exact"], -p["total"], -p["order"]))
             for p in pts:
@@ -1418,6 +1435,11 @@ def sizing_view(t: dict, b: dict | None = None) -> dict:
     if rule_rec:
         plots["volume"]["marks"] = [*plots["volume"]["marks"], "risk"]
         legend.insert(-1, {"id": "risk", "label": RISK_LEGEND})
+    from . import cart_avail
+    if any(p["series"] == cart_avail.SERIES for p in pts):
+        for name in ("volume", "variety"):
+            plots[name]["marks"] = [*plots[name]["marks"], cart_avail.SERIES]
+        legend.insert(-1, {"id": cart_avail.SERIES, "label": cart_avail.WORDS["legend"]})
     cart = None
     if t.get("cart_url") or t.get("checkout_url") or size:
         cart = cart_view(t, b, cart_state(t, b))
@@ -1886,13 +1908,18 @@ def _unknown_words(run: dict | None, first: bool = False) -> str:
     return "The robot ended without reporting what the cart holds."
 
 
+def prepare_label(builds: Any) -> str:
+    return BROWSER_LABEL if builds else PREPARE_LABEL
+
+
 def first_again(t: dict, cs: dict) -> str:
     builds = bool(cs.get("builds"))
+    prepare = prepare_label(builds)
     if cart_how(t) == "browser":
-        return f"press “{BROWSER_LABEL}” again" + (f", or “{BUILD_LABEL}”" if builds else "")
+        return f"press “{prepare}” again" + (f", or “{BUILD_LABEL}”" if builds else "")
     if builds:
-        return f"ask it again (“Ask the robot again”), or “{BROWSER_LABEL}”"
-    return f"press “{BROWSER_LABEL}”"
+        return f"ask it again (“Ask the robot again”), or “{prepare}”"
+    return f"press “{prepare}”"
 
 
 def _carry_on(cs: dict) -> str:
@@ -1951,11 +1978,12 @@ def cart_view(t: dict, b: dict, cs: dict) -> dict:
              "danger": False}
     if how == "browser":
         robot = {**robot, "body": {"how": "browser"},
-                 "tip": "A robot changes the cart in this business's browser — logged in with your Vault login for the "
-                        "market's site — to hold exactly the size in use, and stops before paying — you pay it.",
-                 "confirm": f"Ask a robot to change the market's cart of portfolio #{tid} in this business's browser "
-                            f"to the size in use ({what})? It changes only this portfolio's lines and stops before "
-                            f"paying — {BROWSER_PAYS}."}
+                 "tip": "A robot changes the cart to hold exactly the size in use — through the market's API if it has "
+                        "one, else in this business's browser with your Vault login for the market's site — and stops "
+                        "before paying — you pay it.",
+                 "confirm": f"Ask a robot to change the market's cart of portfolio #{tid} to the size in use ({what})? "
+                            "It works through the market's API if it has one, else in this business's browser, "
+                            f"changes only this portfolio's lines and stops before paying — {BROWSER_PAYS}."}
     myself = {"op": "size_cart", "body": {"how": "myself"}, "label": "I'll adjust the cart myself",
               "tip": "You keep only your size's lines and quantities at checkout (the card lists them); no robot "
                      "changes the cart.",
@@ -1968,11 +1996,12 @@ def cart_view(t: dict, b: dict, cs: dict) -> dict:
                     "reports its checkout link — you pay it.",
              "confirm": f"Ask a robot to build the market's cart of portfolio #{tid} with {lines_w}? It puts in only "
                         f"this portfolio's lines and never pays it — {FIRST_PAYS}.", "danger": False}
-    browser = {"op": "size_cart", "body": {"how": "browser"}, "label": BROWSER_LABEL, "tip": BROWSER_TIP,
-               "confirm": f"Ask a robot to prepare the market's cart of portfolio #{tid} in this business's browser "
-                          f"with {lines_w}? It logs in with your Vault login for the market's site (none is needed "
-                          "where the market builds carts through its API), puts exactly these lines in the cart and "
-                          f"stops before paying — {BROWSER_PAYS}.", "danger": False}
+    browser = {"op": "size_cart", "body": {"how": "browser"}, "label": prepare_label(builds),
+               "tip": BROWSER_TIP,
+               "confirm": f"Ask a robot to prepare the market's cart of portfolio #{tid} with {lines_w}? It works "
+                          "through the market's API if it has one, else on the market's website in this business's "
+                          "browser with your Vault login for it, puts exactly these lines in the cart and stops before "
+                          f"paying — {BROWSER_PAYS}.", "danger": False}
     actions: list[dict] = []
     in_browser = browser_asked(t, cs["sel"])
     if st == "none" and builds:
@@ -2007,8 +2036,9 @@ def cart_view(t: dict, b: dict, cs: dict) -> dict:
                 "quantities (this card lists them).") if size else ""
         actions = [browser] if cs.get("wait") != "blocked" else []
     elif st == "rebuilding" and how == "browser" and not cs.get("exempt"):
-        label = "A robot is preparing the market's cart in this business's browser"
-        text = f"Watch it in the Browser tab. The robot never pays it: {BROWSER_PAYS}."
+        label = "A robot is preparing the market's cart"
+        text = ("It works through the market's API if it has one, else on the market's website — watch that in the "
+                f"Browser tab. The robot never pays it: {BROWSER_PAYS}.")
     elif st == "rebuilding" and not link:
         label = ("A robot is building the market's cart for your size" if size else
                  "A robot is building the market's cart for this portfolio")
@@ -2074,8 +2104,8 @@ def cart_view(t: dict, b: dict, cs: dict) -> dict:
         out["link_tip"] = ("A robot may already have paid this portfolio: check the market's orders before you pay "
                            "anything." if held else
                            f"Do not pay it before the cart holds your size: it still holds {holds_w}.")
-    from . import autopay
-    return autopay.cart_words(b, t, cs, out)
+    from . import autopay, cart_avail
+    return cart_avail.cart_words(b, t, cs, autopay.cart_words(b, t, cs, out))
 
 
 def _meta_json() -> str:
@@ -2149,8 +2179,8 @@ def _queue_cart_robot(b: dict, t: dict, *, asked: bool = False, clear_pay: bool 
             if q:
                 _put_away_cart_questions(b["id"], tid, again)
             if how == "browser":
-                return "deferred", (f"A robot prepares the cart in the browser once the robots now using this "
-                                    f"business's browser finish — {BROWSER_PAYS}.")
+                return "deferred", ("A robot prepares the cart once the robots now using this business's browser "
+                                    f"finish — {BROWSER_PAYS}.")
             if first:
                 return "deferred", (f"A robot builds the cart once the robot now working on this business finishes — "
                                     f"{FIRST_PAYS}.")
@@ -2160,7 +2190,7 @@ def _queue_cart_robot(b: dict, t: dict, *, asked: bool = False, clear_pay: bool 
                            "once the robot now working on this business finishes")
     if (n >= SIZE_CART_TRIES or (same and isinstance(sc.get("by_hand"), dict))) and not asked:
         return "tried", ""
-    title = (f"Prepare the cart of portfolio #{tid} in the browser" if how == "browser" else
+    title = (f"Prepare the cart of portfolio #{tid}" if how == "browser" else
              f"Build the cart of portfolio #{tid}" if first else f"Rebuild the cart of portfolio #{tid}")
     told = held_in(view, b)["keys"][:HELD_KEYS_MAX]
     rid = orchestrator.queue_subtask(b, f"{CART_ROLE}:{tid}", title, cart_prompt(b, view, how),
@@ -2187,15 +2217,15 @@ def _queue_cart_robot(b: dict, t: dict, *, asked: bool = False, clear_pay: bool 
         db.x(f"UPDATE trades SET meta=json_set(json_set({_meta_json()}, '$.size_cart', json(?)), '$.cart', json(?)), "
              "updated_at=? WHERE id=?", (db.jdump(rec), db.jdump(cart), now, tid))
     what = "the size in use" if active(t) else "the full portfolio"
-    events.emit("supervisor", (f"a robot was asked to prepare the market's cart of portfolio #{tid} in the business's "
-                               f"browser ({what})" if how == "browser" else
+    events.emit("supervisor", (f"a robot was asked to prepare the market's cart of portfolio #{tid} ({what})" if
+                               how == "browser" else
                                f"a robot was asked to build the market's cart of portfolio #{tid} ({what})" if first else
                                f"a robot was asked to rebuild the market's cart of portfolio #{tid} for the size in use"),
                 business_id=b["id"], run_id=rid)
     events.state(b["id"], "portfolios")
     if how == "browser":
-        return "queued", (f"A robot is preparing the market's cart in this business's browser — watch it in the "
-                          f"Browser tab; it stops before paying: {BROWSER_PAYS}.")
+        return "queued", ("A robot is preparing the market's cart — if it works on the market's website, watch it in "
+                          f"the Browser tab; it stops before paying: {BROWSER_PAYS}.")
     if first:
         return "queued", (f"A robot is building the market's cart {'at your size' if active(t) else 'for this portfolio'}"
                           f" — {FIRST_PAYS}.")
@@ -2225,6 +2255,20 @@ def cart_question_of(t: dict) -> int | None:
     r = db.q1("SELECT role FROM runs WHERE id=?", (t["run_id"],))
     m = re.match(rf"^{CART_ROLE}:(\d+)$", (r or {}).get("role") or "")
     return int(m.group(1)) if m else None
+
+
+SHORT_CART = ("An item the market does not sell (sold out, limited, “unavailable”) never stops you: put EVERY line of "
+              "`lines` (the size in use) in the cart at its quantity there and leave it in even when the market does not "
+              "sell it: never drop, swap or lower one of those, ask nothing. (Any other line of this portfolio still in "
+              "the cart is not part of the size: take it out.) Then read what the market will "
+              "sell of each line NOW (its cart, read again after adding; on t5market `available_qty` of each item of "
+              "`GET /api/v1/carts/ID`) and add `--availability FILE` to the report: a "
+              "script writes FILE as `[{\"key\": KEY, \"available_qty\": N}, …]` with every line of `lines` — 0 for one "
+              "the market sells none of or refused to add. The app then asks the member itself. Only a market that "
+              "shows nothing about it: report without the option.")
+CART_PROGRESS = ("Say how far you are — the member watches it on the card: `hcb progress 10 'Checking the account' --step "
+                 "access`, then `hcb progress PCT 'Adding items' --step items --done N --of M` every few lines (from your "
+                 "script too), then `hcb progress 90 'Checking what can be bought' --step availability`.")
 
 
 def cart_prompt(b: dict, t: dict, how: str | None = None) -> str:
@@ -2318,6 +2362,7 @@ def cart_prompt(b: dict, t: dict, how: str | None = None) -> str:
                  "member's checkout code (autopilot).")
         step6 = wrap("6. No pay checklist item: the app's pay robot pays this cart (autopilot) — only `hcb checklist "
                      "done ID` an older item that links the old cart (`hcb checklist list`).")
+    step5 = f"{step5}\n   {SHORT_CART}"
     step5, step7 = wrap(step5), wrap(step7)
     if first:
         head = para(f"The member asked for the market's cart of portfolio #{tid} (“{label}”) — it has no cart yet: make "
@@ -2330,6 +2375,7 @@ def cart_prompt(b: dict, t: dict, how: str | None = None) -> str:
                     f"exactly these lines and quantities — {n} line{'s' if n != 1 else ''}, selection SIG `{sel}`:")
         step3 = ("3. Change the cart through the market's own API: remove the left-out lines, lower the quantities, or "
                  "make a new cart with exactly these lines.")
+    step3 = f"{step3} {CART_PROGRESS}"
     text = f"""{head}
 {chr(10).join(shown)}{more}{links}
 {f'valid until: {vu}' if vu else ''}
@@ -2337,7 +2383,7 @@ def cart_prompt(b: dict, t: dict, how: str | None = None) -> str:
 {budget}
 
 1. `hcb trade size --id {tid}` first, and again before you report — the member may have changed the size: build what
-   it shows (`selection`, or the full portfolio when it is null — then its SIG is `full_sig`).
+   it shows (`selection`, or the full portfolio when it is null — then its SIG is `full_sig`; `lines` is every line).
 2. Another portfolio's items may share this account's cart: change only this portfolio's lines.
 {wrap(step3)}
 4. Scripts that change this market's cart (`hcb monitor list`, `monitors/`, `collectors/` — e.g. a cart keeper): make
@@ -2348,7 +2394,7 @@ def cart_prompt(b: dict, t: dict, how: str | None = None) -> str:
 {step6}
 {step7}
 8. Cannot be done → `hcb blocked --reason cant --explain '…'` (the member reads it on the card) and end your turn —
-   no `hcb done` after it."""
+   no `hcb done` after it. An item the market does not sell is never a reason (step 5)."""
     return prompts.action_prompt(text, None)
 
 
@@ -2378,11 +2424,11 @@ def _browser_cart_text(b: dict, t: dict, *, tid: int, sel: str, label: str, n: i
              "workspace's agent identity), ")
     ename = str(entry["name"]) if entry else ""
     blocked = (f"No login for {host or 'the market'} in the Vault — add one (with the site's address), then press "
-               f"“{BROWSER_LABEL}” again")
+               f"“{prepare_label(builds_carts(b, execution=ex))}” again")
     steps = [
         f"1. `hcb trade size --id {tid}` first, and again before you report — the member may have changed the size: "
         "put in the cart what it shows (`selection`, or the full portfolio when it is null — then its SIG is "
-        "`full_sig`).",
+        "`full_sig`; `lines` is every line).",
         f"2. Through the API first. {api_w}build the cart through the API exactly as the market's API cart robot does "
         "(skills/execution.md, skills/market/) — no Vault login is needed; then you may open its checkout page in the "
         "browser (`hcb browser open URL`, `hcb browser shot`) so the member can watch. Then go to step 6 (without "
@@ -2394,7 +2440,7 @@ def _browser_cart_text(b: dict, t: dict, *, tid: int, sel: str, label: str, n: i
         "your turn.",
         "4. Another portfolio's items may share this account's cart: change only this portfolio's lines. Open each "
         "line's link (or search the site for its title), set its quantity, add it to the cart; `hcb browser shot` "
-        "after every few lines — the member watches in the Browser tab.",
+        f"after every few lines — the member watches in the Browser tab. {CART_PROGRESS}",
         "5. Stop at the cart or checkout page: never press pay, never confirm an order, never type payment details (a "
         "payment form is the member's — hard rule 4). Right before you report, check the cart page against `hcb trade "
         "size` again: every line and every quantity.",
@@ -2404,12 +2450,12 @@ def _browser_cart_text(b: dict, t: dict, *, tid: int, sel: str, label: str, n: i
         f"was — `hcb trade cart --id {tid} --size SIG --member-picks --note '<exactly what to untick at checkout>'`. "
         f"Then this cart's checklist item: `hcb checklist add --title '{item_title}' --link LINK --category "
         f"execution` — LINK `#/b/{b['id']}/browser` for a cart in the browser, its checkout link for one built "
-        "through the API (`hcb checklist done ID` an older item that links another cart).",
+        f"through the API (`hcb checklist done ID` an older item that links another cart). {SHORT_CART}",
         "7. Never pay, never commit — the member pays the cart you prepared. Never hand the browser to the member in "
-        "this task (no `hcb browser handoff`: nobody resumes you after it) — what only the member can do goes into "
+        "this task (no `hcb browser handoff`: the member pays the cart, not a page) — what only they can do goes into "
         "`hcb blocked`.",
         "8. Cannot be done → `hcb blocked --reason cant --explain '…'` (the member reads it on the card) and end your "
-        "turn — no `hcb done` after it."]
+        "turn — no `hcb done` after it. An item the market does not sell is never a reason (step 6)."]
     return (f"{head}\n{chr(10).join(shown)}{more}{links}\n{f'valid until: {vu}' if vu else ''}\n\n{budget}\n\n"
             f"{para(where)}" + (f"\n{para(login)}" if login else "") + "\n\n" + "\n".join(wrap(x) for x in steps))
 
@@ -2510,7 +2556,7 @@ def _after_change(b: dict, t: dict) -> str:
     cs = cart_state(t, b)
     link = bool(t.get("cart_url") or t.get("checkout_url"))
     browser = cart_how(t) == "browser"
-    rebuilt = (f" A robot prepares the market's cart at this size in this business's browser — {BROWSER_PAYS}."
+    rebuilt = (f" A robot prepares the market's cart at this size — {BROWSER_PAYS}."
                if browser else f" A robot rebuilds the market's cart at this size — {MEMBER_PAYS}." if link else
                f" A robot builds the market's cart at this size — {FIRST_PAYS}.")
 
@@ -2840,7 +2886,7 @@ def op_size_cart(b: dict, t: dict, body: dict, who: str) -> dict:
         raise HTTPException(409, f"Portfolio #{tid} has no cart yet: ask a robot to build it (“{BUILD_LABEL}”) or "
                                  f"“{BROWSER_LABEL}”." if builds else
                             f"Portfolio #{tid} has no cart link: place only your size's lines at the market "
-                            f"(the card lists them) — or “{BROWSER_LABEL}”.")
+                            f"(the card lists them) — or “{PREPARE_LABEL}”.")
     if st == "matches":
         raise HTTPException(409, f"The market's cart of portfolio #{tid} already holds the size in use.")
     if st == "rebuilding":
@@ -2898,6 +2944,9 @@ def apply_recommended(b: dict, t: dict, *, run_id: str | None = None) -> dict | 
         return None
     budget = budget_of(b)
     if budget is None or isinstance(t["meta"].get("size_reset"), dict) or robot_refused(t):
+        return None
+    from . import cart_avail
+    if cart_avail.held(t) or cart_avail.kept_refusal(t):
         return None
     size = active(t)
     if size and not (size.get("by_kind") == "app" and float(size.get("total") or 0) > budget + EPS):
@@ -3179,6 +3228,8 @@ def _refused_why(reason: str, budget: float | None) -> str:
             "risk_size_cap": "the size your order size rule gives costs more than the app's robot pays without a "
                              "budget or a limit from you: you pay it",
             "confidence": "model confidence needs review before you place this portfolio",
+            "cart_short": "the market will not sell all of its cart, and you had not chosen yet what to do",
+            "cart_kept": "the market will not sell all of its cart and you chose to keep all of it: you pay it, not a robot",
             "risk_first": "it is the first portfolio since the app loosened your risk strategy by itself: you pay "
                           "it or close it, never a robot",
             "browser_pay": "the app's pay robot pays it in its browser, not this robot",
@@ -3303,6 +3354,10 @@ def payer_refusal(b: dict, t: dict | None, run_id: str | None, *, role: str | No
         crit = _review_critical(t)
         if crit:
             return "review_critical", crit
+        from . import cart_avail
+        short = cart_avail.refusal(t)
+        if short:
+            return "cart_short", short
         from . import portfolio_confidence
         if portfolio_confidence.review(t):
             return "confidence", portfolio_confidence.HOLD
@@ -3342,6 +3397,11 @@ def payer_refusal(b: dict, t: dict | None, run_id: str | None, *, role: str | No
         if autopay.gave_up(t):
             return "browser_gave_up", ("the app's pay robot could not pay this portfolio and the member's checklist says "
                                        "to pay it: the member pays it — never pay, never commit")
+    if t:
+        from . import cart_avail
+        whole = cart_avail.kept_refusal(t)
+        if whole:
+            return "cart_kept", whole
     size = active(t) if t else None
     if t and (isinstance(t["meta"].get("size_reset"), dict) or (size and size.get("by_kind") != "app")):
         return "member_size", "the member chose this portfolio's size: the member pays it — never pay, never commit"
@@ -3393,6 +3453,12 @@ def commit_refusal(b: dict, tid: Any, run_id: str | None, sig: Any = None) -> st
     t = portfolio._row(tid) if isinstance(tid, int) else None
     t = t if t and t["business_id"] == b["id"] else None
     r = payer_refusal(b, t, run_id)
+    if r and r[0] == "cart_short":
+        from . import autopay, cart_avail
+        check = t["meta"].get("pay_check")
+        if isinstance(check, dict) and run_id and check.get("run_id") == run_id and \
+                check.get("sig") == selection_sig(t) and _role(run_id) == f"{autopay.ROLE}:{t['id']}":
+            r = payer_refusal(b, {**t, "meta": {k: v for k, v in t["meta"].items() if k != cart_avail.KEY}}, run_id)
     sig = sig.strip() if isinstance(sig, str) else None
     if not r or (r[0] in ("member_size", "app_size") and sig and re.fullmatch(r"[0-9a-f]{12}", sig)
                  and sig != selection_sig(t)):
@@ -3707,13 +3773,16 @@ def _next_step(t: dict, b: dict, cs: dict | None, cx: dict | None = None) -> str
     if cs is not None:
         st = cs["state"]
         link = bool(t.get("cart_url") or t.get("checkout_url"))
+        from . import cart_avail
+        if short := cart_avail.next_step(t, cs):
+            return short
         if st == "rebuilding":
             if cs.get("exempt"):
                 return (f"The robot is building the market's cart for the size the app chose for your "
                         f"{money(budget) if budget else ''} budget (autopilot).")
             if cart_how(t) == "browser":
-                return (f"A robot is preparing the market's cart in this business's browser (watch it in the Browser "
-                        f"tab) — {BROWSER_PAYS}, then press “I placed this order”.")
+                return ("A robot is preparing the market's cart (if it works on the market's website, watch it in the "
+                        f"Browser tab) — {BROWSER_PAYS}, then press “I placed this order”.")
             if not link:
                 return (f"A robot is building the market's cart for {'your size' if size else 'this portfolio'} — "
                         f"{FIRST_PAYS}, then press “I placed this order”.")
@@ -3727,8 +3796,8 @@ def _next_step(t: dict, b: dict, cs: dict | None, cx: dict | None = None) -> str
             return (f"{_unknown_words(cs.get('run'), first=True)} {again[:1].upper()}{again[1:]} — you pay the cart "
                     "once it is ready, then press “I placed this order”.")
         if st == "none" and browser_asked(t, cs["sel"]) and cs.get("wait") != "blocked":
-            return (f"You asked: a robot prepares the market's cart in this business's browser as soon as no other "
-                    f"robot uses that browser — {BROWSER_PAYS}, then press “I placed this order”.")
+            return ("You asked: a robot prepares the market's cart as soon as no other robot uses this business's "
+                    f"browser — {BROWSER_PAYS}, then press “I placed this order”.")
         over = False
         if st == "none" and cs.get("builds") and not size and budget is not None:
             cx = cx or context(t, b)
@@ -3928,14 +3997,17 @@ def on_proposed(b: dict, tid: int, *, run_id: str | None = None, applied: bool =
             why_member = ("Autopilot is OFF" if builds else "It costs more than the app's robot pays without a portfolio "
                           "budget or a limit from the member")
             return (f"{head} {why_member}: the member pays it. Build the market's cart for exactly these lines and "
-                    f"quantities and report it with `hcb trade cart --id {tid} --size {sel} --checkout-url URL` — "
+                    f"quantities and report it with `hcb trade cart --id {tid} --size {sel} --checkout-url URL "
+                    "--availability FILE` — "
                     "never pay, never commit." + lines_txt)
         return (f"{head} Build the market's cart for exactly these lines and quantities and report it with `hcb trade "
-                f"cart --id {tid} --size {sel} --checkout-url URL` — then stop: the app's pay robot pays it in the "
+                f"cart --id {tid} --size {sel} --checkout-url URL --availability FILE` — then stop: the "
+                "app's pay robot pays it in the "
                 "business's browser with the member's checkout code (never pay, never commit)." if pays and
                 browser_pays else
                 f"{head} Build the market's cart for exactly these lines and quantities, report it with `hcb trade "
-                f"cart --id {tid} --size {sel} --checkout-url URL`, check `hcb trade size --id {tid}` → ready_to_pay, "
+                f"cart --id {tid} --size {sel} --checkout-url URL --availability FILE`, check "
+                f"`hcb trade size --id {tid}` → ready_to_pay, "
                 f"then pay and `hcb trade commit {tid} --size {sel}`." if pays else
                 f"{head} Only an Execute run pays the size the app applied in its own propose: the member pays this "
                 "one — never pay, never commit" + ("; a cart robot rebuilds the market's cart for it, so leave the "
@@ -3955,8 +4027,8 @@ def on_proposed(b: dict, tid: int, *, run_id: str | None = None, applied: bool =
         note = risk_ladder.WORDS["hold_note"].format(tid=tid) + (
             f" The app sized it to {_n(size['n_lines'], 'item')} ({money(size['total'])}): build the market's cart "
             f"for exactly these lines and quantities and report it with `hcb trade cart --id {tid} --size {sel} "
-            "--checkout-url URL`." + lines_txt if size else
-            " Build the market's cart for the full selection and report it with `hcb trade cart`.")
+            "--checkout-url URL --availability FILE`." + lines_txt if size else
+            " Build the market's cart for the full selection and report it with `hcb trade cart … --availability FILE`.")
     elif by_risk(sized):
         note = sized_note(f"The member's order size rule (Risk tab): the app sized portfolio #{tid} to "
                           f"{_n(sized['n_lines'], 'item')} ({money(sized['total'])}).")
@@ -4067,7 +4139,7 @@ def size_reply(t: dict, b: dict, run_id: str | None = None, *, pay_robot: bool =
     unpriced = cx["pr"]["unpriced"] if budget is not None else []
     dups = cx["pr"]["dups"] if budget is not None else []
     within = budget is None or (total <= budget + EPS and not unpriced and not dups)
-    from . import autopay
+    from . import autopay, cart_avail
     payer = payer_refusal(b, t, run_id, role=f"{autopay.ROLE}:{tid}" if pay_robot else None) or \
         (None if pay_robot or not ready else _their_browser(b, t))
     hin = held_in(t, b) if ready else {"keys": [], "n": 0, "where": ""}
@@ -4094,12 +4166,13 @@ def size_reply(t: dict, b: dict, run_id: str | None = None, *, pay_robot: bool =
     elif cs["state"] == "stale":
         why = (f"the cart holds {_holds_words(t, cs['holds'])}, not the size in use: rebuild the market's cart for "
                "exactly `selection.lines` (all lines when it is null), report it with `hcb trade cart --id "
-               f"{tid} --size SIG --checkout-url URL`, then check again — never pay it as it is")
+               f"{tid} --size SIG --checkout-url URL --availability FILE`, then check again — never pay it as it is")
     elif cs["state"] == "unknown":
         why = "a robot changed the cart without saying what it holds: rebuild it for the selection and report it"
     elif builder:
         why = ("you build this cart: the app sized this portfolio in your propose — build the market's cart for "
-               f"exactly `selection.lines`, report it with `hcb trade cart --id {tid} --size SIG --checkout-url URL`, "
+               f"exactly `selection.lines`, report it with `hcb trade cart --id {tid} --size SIG --checkout-url URL "
+               "--availability FILE`, "
                "then check again — never pay it before")
     elif cs["state"] == "rebuilding":
         why = "a robot is rebuilding the cart: wait for it — never pay meanwhile"
@@ -4118,8 +4191,8 @@ def size_reply(t: dict, b: dict, run_id: str | None = None, *, pay_robot: bool =
     elif held_in_cart:
         why = (f"{_n(len(held_in_cart), 'item')} of the selection {'is' if len(held_in_cart) == 1 else 'are'} held now "
                f"on this market account ({hin['where']}): the cart must leave them out (`held.keys`) — rebuild it "
-               f"without them and report it with `hcb trade cart --id {tid} --size SIG … --held-out`; never pay them "
-               "twice")
+               f"without them and report it with `hcb trade cart --id {tid} --size SIG … --held-out --availability FILE`; "
+               "never pay them twice")
     elif payer:
         why = payer[1]
     placed = None
@@ -4134,6 +4207,8 @@ def size_reply(t: dict, b: dict, run_id: str | None = None, *, pay_robot: bool =
                      "left_out": sorted(left_out & set(hin["keys"]))[:200],
                      "text": (f"leave these {_n(hin['n'], 'item')} out of the cart: this market account already holds "
                               f"them ({hin['where']}); report the cart with --held-out") if hin["n"] else ""},
+            **({"lines": [{"key": k, "qty": int(q) if q == int(q) else q}
+                          for k, q in cart_avail.wanted(t, set(hin["keys"])).items()]} if ready else {}),
             "ready_to_pay": ready_to_pay, "why": why, "placed": placed}
 
 
@@ -4198,11 +4273,11 @@ def _cmd_trade_size(ctx: dict, body: dict) -> dict:
 
 
 CART_FIELDS = ("id", "size", "checkout_url", "cart_url", "member_picks", "note", "valid_until", "in_browser",
-               "held_out")
+               "held_out", "availability")
 
 
 def _cmd_trade_cart(ctx: dict, body: dict) -> dict:
-    from . import portfolio, secretscan
+    from . import cart_avail, portfolio, secretscan
     from .agent_api import Bad, _b, _emit, _http_url
     from .cleanup import parse_ts
     b = _b(ctx)
@@ -4243,6 +4318,11 @@ def _cmd_trade_cart(ctx: dict, body: dict) -> dict:
     if held_out not in (None, True, False):
         errs.append("held_out: true or false (--held-out: the cart leaves out every item `hcb trade size` lists under "
                     "`held`)")
+    got = None
+    if "availability" in body:
+        if picks:
+            errs.append("availability: not with --member-picks (it says what the market sells of a cart you built)")
+        got = cart_avail.rows_of(body["availability"], errs)
     if errs:
         raise Bad(errs)
     tid = t["id"]
@@ -4290,6 +4370,12 @@ def _cmd_trade_cart(ctx: dict, body: dict) -> dict:
             cart.pop("held_out", None)
         sets = f"json_set({_meta_json()}, '$.cart', json(?))"
         args: list = [db.jdump(cart)]
+        if got is not None:
+            avail, bad = cart_avail.build(fresh, b, got, set(hin["keys"]), ctx.get("run_id"), now)
+            if bad:
+                raise Bad(bad)
+            sets = f"json_set({sets}, '$.{cart_avail.KEY}', json(?))"
+            args.append(db.jdump(avail))
         if vu not in (None, ""):
             sets = f"json_set({sets}, '$.valid_until', ?)"
             args.append(vu)
@@ -4313,6 +4399,10 @@ def _cmd_trade_cart(ctx: dict, body: dict) -> dict:
     from . import autopay
     autopay.cart_changed(b, f"a cart was reported for portfolio #{tid}")
     t2 = portfolio._row(tid)
+    if cart_avail.held(t2):
+        autopay.unqueue(b, tid, "the market will not sell all of its cart: the member chooses first")
+    from . import member_asks
+    member_asks._guard("a portfolio", member_asks.portfolios, b, bid=b["id"])
     cs = cart_state(t2, b)
     cv = cart_view(t2, b, cs)
     reply = {"ok": True, "id": tid, "cart": {"state": cs["state"], "text": cv["text"] or cv["label"]},
@@ -4323,6 +4413,9 @@ def _cmd_trade_cart(ctx: dict, body: dict) -> dict:
                          "(autopilot): never pay it, never commit, never call the market's checkout API, add no pay "
                          "or grant checklist item — end your turn.")
         autopay.on_cart(b, t2)
+    short = cart_avail.reply_note(t2)
+    if short:
+        reply["note"] = short
     return reply
 
 
@@ -4366,14 +4459,18 @@ def execute_lines(b: dict) -> str:
                 "it, never ask the member how to size a portfolio. With autopilot ON: propose BEFORE you build the "
                 "market's cart (no `--checkout-url`), read the reply's `sizing` (no `sizing` in the reply → `hcb trade "
                 "size --id N`), build the cart for exactly `sizing.selection.lines` (the full selection when it is "
-                "null), report it with `hcb trade cart --id N --size <sizing.sig> --checkout-url URL`. With autopilot "
+                "null), report it with `hcb trade cart --id N --size <sizing.sig> --checkout-url URL --availability "
+                "FILE`. With autopilot "
                 "OFF: build the cart as usual; the member chooses a size and a robot then rebuilds the cart.")
     else:
         head = ("The member may size the portfolio in the app (Portfolios tab); never drop lines for its size "
                 "yourself.")
     out = [head, "Give each line `unit_fee` when the market charges a fee per ordered unit, and `qty_options` when not "
                  "every whole quantity 1..qty can be ordered. A script that builds or refreshes a cart (a monitor, a "
-                 "collector) builds the size in use: it reads `hcb trade size --id N`."]
+                 "collector) builds the size in use: it reads `hcb trade size --id N`. An item the market marks sold "
+                 "out, limited or unavailable is not `gone`: propose it, leave it in the cart and report `hcb trade "
+                 "cart … --availability FILE` (skills/execution.md) — the app asks the member. `gone` is only a listing "
+                 "that no longer exists."]
     try:
         from . import risk, risk_size
         rule = risk_size.rule_of(b)
@@ -4664,7 +4761,8 @@ def _review_browser_logins(b: dict, runs: list[dict] | None = None) -> list[dict
                     "the market's site", "evidence": f"portfolio #{t['id']}: the last 2 browser cart robots ended "
                     f"blocked — “{said}”",
                     "fix": f"none — add the site's login to the Vault (with the site's address), then press "
-                           f"“{BROWSER_LABEL}” again on portfolio #{t['id']}'s card", "applied": False})
+                           f"“{prepare_label(builds_carts(b))}” again on portfolio #{t['id']}'s card",
+                    "applied": False})
     return out
 
 
@@ -4758,7 +4856,8 @@ def review_carts(b: dict, now: float, apply: bool, may_run: tuple[bool, str]) ->
         told = sc.get("told_at")
         if apply and not told:
             db.notify(b["id"], "warn", (f"“{b['name']}”: the robot could not build the cart of portfolio #{tid} — ask "
-                                        f"the robot again, or “{BROWSER_LABEL}” on its card") if not link else
+                                        f"the robot again, or “{prepare_label(builds_carts(b))}” on its card") if not
+                      link else
                       f"“{b['name']}”: the robot could not rebuild the cart of portfolio #{tid} at your size — adjust "
                       "it at checkout yourself (the card lists your size's lines), ask the robot again, or go back to "
                       "the full portfolio")

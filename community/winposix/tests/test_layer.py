@@ -36,6 +36,48 @@ def test_the_apps_stop_handler_finds_every_signal_function(monkeypatch):
     assert "siginterrupt" in used and [n for n in sorted(used) if not hasattr(m, n)] == []
 
 
+def test_every_robot_on_codex_hears_that_its_shell_is_bash():
+    """Codex says "powershell" in every conversation on Windows. These are the app's instructions of its Codex robots."""
+    from winposix import hooks
+    app = pathlib.Path(__file__).resolve().parents[3] / "bizbuilder"
+    if not app.is_dir():                                                     # (a built bundle: the app is beside the layer)
+        app = HERE.parent / "bizbuilder"
+    text = {n: (app / f"{n}.py").read_text(encoding="utf-8") for n in ("codex_runner", "senior", "bot/codex", "bizchat_harness")}
+    assert re.search(r"^WAIT_RULE = ", text["codex_runner"], re.M) and re.search(r"else \[\]\), WAIT_RULE\]", text["codex_runner"])
+    assert "codex_runner.WAIT_RULE])" in text["bizchat_harness"]
+    assert re.search(r"^REVIEW_DEVELOPER = ", text["senior"], re.M) and "_toml(codex_runner.DEVELOPER_INSTRUCTIONS)" in text["senior"]
+    assert re.search(r"^DEVELOPER_INSTRUCTIONS = ", text["bot/codex"], re.M)
+    assert not {"codex_runner", "senior", "bot.codex"} - {n.partition(".")[2] for n in hooks._AFTER if n.startswith("bizbuilder.")}
+
+    runner = types.SimpleNamespace(_strip_shell=lambda cmd: cmd, WAIT_RULE="Wait.", DEVELOPER_INSTRUCTIONS="Go on.", other=5)
+    senior = types.SimpleNamespace(codex_runner=runner, REVIEW_DEVELOPER="Review.")
+    bot = types.SimpleNamespace(DEVELOPER_INSTRUCTIONS="Answer.")
+    hooks._codex_runner(runner), hooks._senior(senior), hooks._bot_codex(bot)
+    assert runner.WAIT_RULE == "Wait. " + pwsh.RULE and "commands run in bash" in pwsh.RULE
+    assert senior.REVIEW_DEVELOPER == "Review. " + pwsh.RULE and bot.DEVELOPER_INSTRUCTIONS == "Answer. " + pwsh.RULE
+    assert senior.codex_runner.DEVELOPER_INSTRUCTIONS == "Go on. " + pwsh.RULE and senior.codex_runner.other == 5
+    assert runner.DEVELOPER_INSTRUCTIONS == "Go on."                         # (Claude Code and DSH get this one too)
+
+
+def test_a_mail_servers_root_is_known_before_windows_needed_it():
+    import ssl
+
+    from winposix import hooks
+    certifi = pytest.importorskip("certifi")
+    asked = []
+
+    class Context:
+        def load_default_certs(self, purpose=ssl.Purpose.SERVER_AUTH):
+            asked.append("the system's")
+
+        def load_verify_locations(self, cafile):
+            asked.append(cafile)
+    hooks._ssl(types.SimpleNamespace(SSLContext=Context, Purpose=ssl.Purpose))
+    Context().load_default_certs()
+    Context().load_default_certs(ssl.Purpose.CLIENT_AUTH)
+    assert asked == ["the system's", certifi.where(), "the system's"]
+
+
 def test_the_pth_starts_it():
     # in the source tree inside the package; in a built bundle beside it (community/runtime/build.py puts it there)
     pth = next(p for p in (HERE / "hcb_winposix.pth", HERE.parent / "hcb_winposix.pth") if p.is_file())
@@ -79,6 +121,7 @@ def test_the_programs_are_what_the_source_gives():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-def test_the_hcb_script_has_unix_line_ends():
-    data = (HERE / "bin/hcb").read_bytes()
+@pytest.mark.parametrize("name", ["hcb", "jq"])
+def test_a_script_for_bash_has_unix_line_ends(name):
+    data = (HERE / "bin" / name).read_bytes()
     assert data.startswith(b"#!/usr/bin/bash\n") and b"\r" not in data

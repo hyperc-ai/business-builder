@@ -415,6 +415,8 @@ def upsert(b: dict, rows: list, *, source: str = "hcb", complete: bool = False, 
             opened = _ts(p["opened_at"] if p.get("opened_at") not in (None, "") else (old or {}).get("opened_at"))
             key, tid = _link(p, raw, key, tid, detail, in_scope, live, warnings, opened,
                              quiet=bool(old) and old["status"] not in LIVE, tcache=tcache)
+            if _another_lot(old, key, detail):
+                detail.pop("qty_down_at", None)
             hold = (old or {}).get("hold") or ""
             if hold == "released" and p["status"] in ("open", "pending") and float(od.get("released_at") or 0) < now:
                 hold = ""
@@ -502,9 +504,20 @@ def upsert(b: dict, rows: list, *, source: str = "hcb", complete: bool = False, 
             "warnings": warnings}
 
 
+def _another_lot(old: dict | None, key: str, detail: dict) -> bool:
+    """The id the market reports stands for other goods than before: a page that numbers its rows gave them new numbers."""
+    if not old or not key or not old.get("key") or str(old["key"]) == key:
+        return False
+    from . import own_lines
+    was = {i["venue_item_id"] for i in own_lines.reported_items({"detail": _detail(old)})}
+    is_ = {i["venue_item_id"] for i in own_lines.reported_items({"detail": detail})}
+    return bool(was and is_) and not was & is_
+
+
 def _own_event(pid: str, tid: int, key: str, p: dict, old: dict | None, detail: dict, qty: Any,
                now: float) -> tuple[dict, dict | None]:
     pos = {"id": pid, "trade_id": tid, "key": key, "qty": qty, "status": p.get("status"), "detail": detail}
+    old = None if _another_lot(old, key, detail) else old
     sale: dict | None = None
     try:
         was = float(old["qty"]) if old and old.get("qty") is not None else None

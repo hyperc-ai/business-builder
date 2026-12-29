@@ -1,4 +1,4 @@
-import { h, api, busy, toast, confirmAction, PAGE, stale, liveAgo, liveUntil, isNum, num, usd, safeUrl, md, modal } from "./core.js";
+import { h, api, busy, toast, confirmAction, PAGE, stale, liveAgo, liveUntil, isNum, num, usd, safeUrl, md, modal, bus, lifecycle, meterBar, workBar } from "./core.js";
 import * as core from "./core.js";
 import { confidenceAttrs, confidenceLabel, confidenceTone } from "./confidence.js";
 import { taskItem } from "./business.js";
@@ -83,7 +83,7 @@ function lazyDetails(attrs, summary, build) {
   return det;
 }
 
-const CSS_V = "2";
+const CSS_V = "3";
 function stylesheet() {
   if (typeof document === "undefined") return;
   sheet("cycle", CSS_V);
@@ -91,6 +91,38 @@ function stylesheet() {
     document.head.appendChild(h("link", { rel: "stylesheet", href: "static/css/placing.css" }));
   if (!document.querySelector('link[href$="css/autopilot.css"]'))
     document.head.appendChild(h("link", { rel: "stylesheet", href: "static/css/autopilot.css" }));
+}
+
+function progressEl(p, el = null) {
+  const known = isNum(p.frac), kind = known ? "share" : "open";
+  if (!el) el = h("div", { class: "cy-prog" }, h("div", { class: "cy-prog-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }),
+    h("ol", { class: "cy-prog-steps" }), h("div", { class: "cy-prog-sub tiny dim" }));
+  const [box, steps, sub] = el.children;
+  const bar = known ? meterBar({ label: p.label, frac: p.frac, right: p.right, live: true, cls: "lg" }) :
+    h("div", { class: "mtr lg" }, h("div", { class: "mtr-top" }, h("span", { class: "mtr-l" }, p.label), p.right ? h("span", { class: "mtr-r" }, p.right) : null), workBar(null));
+  const old = box.dataset.kind === kind ? box.firstElementChild : null;
+  if (!old) box.replaceChildren(bar);
+  else {
+    old.querySelector(".mtr-top").replaceWith(bar.querySelector(".mtr-top"));
+    if (known) old.querySelector(".mtr-bar > i").style.width = bar.querySelector(".mtr-bar > i").style.width;
+  }
+  box.dataset.kind = kind;
+  box.setAttribute("aria-label", p.label);
+  box.setAttribute("aria-valuetext", p.right || p.label);
+  if (known) box.setAttribute("aria-valuenow", String(Math.round(p.frac * 100)));
+  else box.removeAttribute("aria-valuenow");
+  const sig = JSON.stringify(p.steps || []);
+  if (steps.dataset.sig !== sig) {
+    steps.dataset.sig = sig;
+    steps.replaceChildren(...(p.steps || []).map(s => h("li", { class: `cy-prog-${s.state}`, "aria-current": s.state === "now" ? "step" : null },
+      s.label, h("span", { class: "cy-prog-sr" }, ` (${s.state})`))));
+  }
+  const at = `${p.since || ""}|${p.since_label || ""}|${p.message || ""}`;
+  if (sub.dataset.sig !== at || !p.since) {
+    sub.dataset.sig = at;
+    put(sub, p.since && p.since_label ? h("span", null, `${p.since_label} `, liveAgo(p.since, { fine: false })) : p.sub, p.message ? ` · ${p.message}` : null);
+  }
+  return el;
 }
 
 function syncUrl(bid, V) {
@@ -104,6 +136,30 @@ export async function renderPortfolios(box, b, V) {
   stylesheet();
   box.classList.add("cy", "cy-pfs");
   const params = (V && V.params) || new URLSearchParams();
+  if (box._cartLife) box._cartLife.dispose();
+  const life = box._cartLife = lifecycle(box);
+  const cartProgress = (tid, p) => {
+    const el = box.querySelector(`#pf-${Number(tid)}[data-ready]`);
+    if (!el) return;
+    const now = el.querySelector(":scope > .cy-prog");
+    if (!p) { if (now) now.remove(); }
+    else if (now) progressEl(p, now);
+    else (el.querySelector(":scope > .cy-pnext") || el.querySelector(":scope > p")).after(progressEl(p));
+  };
+  let again = null;
+  const onCart = e => {
+    const ev = e.detail || {}, d = ev.data || {};
+    if (ev.business_id !== b.id || !life.alive()) return;
+    if (ev.text === "cart_progress") cartProgress(d.portfolio, d.progress);
+    else if (ev.text === "runs" && !again && box.querySelector(".cy-prog")) again = setTimeout(async () => {
+      again = null;
+      if (!life.alive()) return;
+      const fresh = await api(`businesses/${b.id}/portfolios`).catch(() => null);
+      if (fresh && life.alive()) (fresh.portfolios || []).forEach(t => cartProgress(t.id, t.cart_progress));
+    }, 600);
+  };
+  bus.addEventListener("state", onCart);
+  life.on(() => bus.removeEventListener("state", onCart));
   let data = await api(`businesses/${b.id}/portfolios`);
   if (stale(nav)) return;
   let sel = Number(params.get("p")) || null;
@@ -159,7 +215,7 @@ export async function renderPortfolios(box, b, V) {
     const payer = t.pay_myself || t.pay_robot;
     const notSync = !!(t.size && t.size.cart && !t.size.cart.in_sync);
     const bp = ready && !notSync && t.browser_pay && safeUrl(t.browser_pay.href, { hash: true }) ? t.browser_pay : null;
-    return h("div", { class: `cy-pf s-${t.state}` + (t.id === sel ? " sel" : ""), "data-id": String(t.id), id: `pf-${t.id}` },
+    return h("div", { class: `cy-pf s-${t.state}` + (t.id === sel ? " sel" : ""), "data-id": String(t.id), "data-ready": ready || null, id: `pf-${t.id}` },
       h("div", { class: "row spread" },
         h("div", { class: "grow" }, h("a", { class: "ttl", href: `#/b/${b.id}/portfolios?p=${t.id}`, tip: "A link to this portfolio", onclick: e => { e.preventDefault(); pick(t.id); } }, name),
           " ", stChip(t.state, word),
@@ -174,6 +230,7 @@ export async function renderPortfolios(box, b, V) {
       t.overlap ? h("div", { class: "banner warn cy-overlap" }, h("div", { class: "grow small" }, t.overlap)) : null,
       h("p", { class: "small dim", style: { margin: ".5rem 0 0" } }, t.text),
       t.next_step ? linkQ(h("div", { class: "cy-pnext" }, t.next_step)) : null,
+      ready && t.cart_progress ? progressEl(t.cart_progress) : null,
       t.autopilot_line ? h("div", { class: "apo-line small", "data-k": t.autopilot_line.kind || "" }, h("span", null, t.autopilot_line.text),
         t.autopilot_line.button ? h("button", { class: "btn sm", tip: t.autopilot_line.button.tip, onclick: busy(async () => {
           const ap = await import("./autopilot.js");
@@ -182,6 +239,8 @@ export async function renderPortfolios(box, b, V) {
       t.paid ? h("div", { class: "small cy-paid" }, t.paid.label,
         t.paid.shot && /^api\/screenshots\/\d+$/.test(t.paid.shot.url) ? [" · ", h("a", { href: t.paid.shot.url, target: "_blank", rel: "noopener noreferrer" }, t.paid.shot.label, " ↗")] : null) : null,
       heldQs.length ? h("div", { class: "cy-pqs" }, heldQs.map(q => taskItem(q, () => reload()))) : null,
+      t.cart_choice ? h("div", { class: `banner ${t.cart_choice.level === "warn" ? "warn" : "info"} cy-conflict cy-choice` }, h("div", { class: "grow" },
+        h("b", null, t.cart_choice.label), t.cart_choice.text ? h("div", { class: "small" }, t.cart_choice.text) : null)) : null,
       h("div", { class: "cy-pacts" },
         ready && (checkout || cart) && notSync ? h("a", { class: "btn sm ghost", href: go, target: "_blank", rel: "noopener noreferrer", tip: t.size.cart.link_tip }, t.size.cart.link_label) : null,
         bp ? h("a", { class: (t.robot_pays ? "btn sm ghost" : "btn sm primary") + " pl-pay", href: safeUrl(bp.href, { hash: true }), tip: bp.tip }, bp.label) : null,

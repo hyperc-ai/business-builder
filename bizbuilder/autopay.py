@@ -48,8 +48,9 @@ _POLICY_KEYS = {"login_path", "account_path", "cart_path_re", "pay_path_re", "co
                 "code_selector", "login_user_selector", "login_pass_selector", "pay_selector", "method_selector",
                 "success_text"}
 
-EXECUTE_LINE = ("THE APP'S PAY ROBOT PAYS (autopilot, the member's consent): build the market's cart through its API, "
-                "propose it / report it with `hcb trade cart --id N --size SIG --checkout-url URL`, then stop — never "
+EXECUTE_LINE = ("THE APP'S PAY ROBOT PAYS (autopilot, the member's consent): propose WITHOUT `--checkout-url`, build "
+                "the market's cart through its API with every line of the size in use (`hcb trade size --id N` → `lines`), read what the market sells of each, report both with "
+                "`hcb trade cart --id N --size SIG --checkout-url URL --availability FILE`, then stop — never "
                 "pay, never commit, never call the market's checkout API, add no pay or grant checklist item; the app "
                 "pays it in the business's browser with the member's checkout code.")
 AGENTS_LINE = ("- Payments (autopilot, the member's consent): the app's pay robot pays ready {market} carts in the "
@@ -1240,9 +1241,9 @@ def _gave_up_words(t: dict) -> str:
 
 
 def may_pay(b: dict, t: dict, cs: dict | None = None) -> str:
-    from . import portfolio, sizing, test_trades
+    from . import cart_avail, portfolio, sizing, test_trades
     if not on(b) or t.get("status") not in portfolio.READY or sizing.robot_refused(t) or pay_by(t) or \
-            test_trades.is_test(t):
+            test_trades.is_test(t) or cart_avail.held(t):
         return "member"
     if cs is not None and cs.get("state") == "member_picks":
         return "member"
@@ -1326,7 +1327,7 @@ def entries(b: dict, pol: dict | None = None) -> tuple[dict | None, dict | None]
     rows = vault.list_entries(business_id=b["id"])
     logins = [e for e in rows if e.get("kind") == "login" and e.get("url")
               and browser.same_site(browser.host_of(e["url"]), pol["host"])]
-    logins.sort(key=lambda e: (not login_ok(e), str(e.get("name") or "")))
+    logins.sort(key=lambda e: (not login_ok(e), placing.other_host(e, pol["host"]), str(e.get("name") or "")))
     return (logins[0] if logins else None), placing.vault_code(b, pol["site"], rows)
 
 
@@ -1387,7 +1388,7 @@ def use_login(b: dict, name: str, who: str) -> dict:
 
 
 def cart_words(b: dict, t: dict, cs: dict, out: dict) -> dict:
-    from . import portfolio, sizing
+    from . import cart_avail, portfolio, sizing
     try:
         if not on(b) or t.get("status") not in portfolio.READY or out.get("held"):
             return out
@@ -1399,7 +1400,8 @@ def cart_words(b: dict, t: dict, cs: dict, out: dict) -> dict:
             if cs.get("state") in ("matches", "none", "stale", "unknown"):
                 out["text"] = " ".join(x for x in (out.get("text"), _gave_up_words(t), WORDS[
                     "text_opened" if _meta(t).get("cart_opened") else "text_mine"]) if x)
-                out["actions"] = [*out["actions"], _robot_pays_action(tid)]
+                if not cart_avail.held(t):
+                    out["actions"] = [*out["actions"], _robot_pays_action(tid)]
             return out
         robot = may_pay(b, t, cs) == "robot_browser"
         if robot and (why := stands(b, t, cs)) and why != WORDS["stands_cart"]:
@@ -1486,7 +1488,7 @@ def open_cart(b: dict, t: dict, *, as_member: bool, who: str) -> str:
 
 
 def op_pay_by(b: dict, t: dict, how: str, *, who: str = caller.MEMBER) -> dict:
-    from . import portfolio, sizing
+    from . import cart_avail, portfolio, sizing
     tid = t["id"]
     if how == "robot_pays" and not on(b):
         raise HTTPException(409, f"The robot does not pay carts in its browser for “{b['name']}”: autopilot and your "
@@ -1497,6 +1499,8 @@ def op_pay_by(b: dict, t: dict, how: str, *, who: str = caller.MEMBER) -> dict:
             portfolio._lost(tid)
         if how == "robot_pays" and sizing.robot_refused(fresh):
             raise HTTPException(409, WORDS["not_robots"].format(tid=tid, why=WORDS["not_robots_doubt"]))
+        if how == "robot_pays" and cart_avail.held(fresh):
+            raise HTTPException(409, cart_avail.WORDS["first"])
         holds, cart = sizing._holds(fresh)
         cart = dict(cart or {"holds": holds, "pay": None, "changing": None, "by": "robot", "run_id": None, "at": None})
         if how in ("pay_myself", "opened"):
@@ -1739,9 +1743,11 @@ member_tasks.register(NEEDS, refuse=_needs_refuse, page=True, away=True)
 
 
 def _browser_busy(b: dict) -> str | None:
-    from . import browser, sizing
+    from . import browser, registration_run, sizing
     if browser.control(b["id"])["who"] == "human":
         return "the member drives the business's browser"
+    if registration_run.browser_lock(b["id"], None):
+        return "a registration is using the business's browser"
     if browser.robot_used(b["id"], sizing.BROWSER_BUSY_S, skip=lambda rid: sizing._role(rid).startswith(ROLE + ":")):
         return "another robot used the business's browser lately"
     runs = sizing._active_runs(b["id"])
@@ -2052,10 +2058,20 @@ def _unqueue_held(b: dict, t: dict) -> None:
         return
     t = portfolio._row(t["id"])
     if t and (why := _held(b, t)):
-        rec = robot_record(t)
-        if rec.get("run_id") == run["id"]:
-            _set_record(t["id"], n=max(0, int(rec.get("n") or 0) - 1))
-        stop(b, t["id"], why)
+        unqueue(b, t["id"], why)
+
+
+def unqueue(b: dict, tid: int, why: str) -> None:
+    """The pay robot of portfolio `tid` goes while it is still queued."""
+    from . import portfolio
+    run = active_run(b["id"], tid)
+    t = portfolio._row(tid)
+    if not t or not run or run["status"] != "queued":
+        return
+    rec = robot_record(t)
+    if rec.get("run_id") == run["id"]:
+        _set_record(tid, n=max(0, int(rec.get("n") or 0) - 1))
+    stop(b, tid, why)
 
 
 def tick(now: float | None = None) -> None:
@@ -2185,6 +2201,9 @@ def account_refusal(b: dict, tid: int, pid: int | None) -> str | None:
     from . import browser
     if pid != tid:
         return f"the pay robot opens only portfolio #{tid}'s checkout (`hcb browser open --portfolio {tid}`)"
+    from . import cart_avail
+    if short := cart_avail.refusal(_row(tid)):
+        return f"{short} — never open the cart: `hcb blocked --reason cant --explain 'the member chooses first'`"
     pol = policy(b)
     if not pol:
         return "this business's market has no checkout the robot may pay with a code"

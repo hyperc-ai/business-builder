@@ -31,13 +31,17 @@ Read `t5market-reference.md` (the market reference) first, then this file. Re-ch
   (`POST /api/v1/agents/recall`). Auth on every later call: `Authorization: Bearer KEY`.
 - Lines: `POST /api/v1/cart/items {"market": m, "offer_key": key, "qty": q, "note": "P34 fit <sid>"}` → the
   response carries `checkout_url` (`https://t5market.com/carts/<token>`) and `tick_closes_at`.
+- Items the market does not sell in full ("unavailable") stay in the cart: add every line, never stop at one and never
+  drop one. The add reply does not say which: read the cart again (`GET /api/v1/carts/{id}`), each item's
+  `available_qty` by its `offer_key`, and report it for every line with the cart: `hcb trade cart … --availability FILE`
+  (`skills/execution.md`). The app asks the member.
 - The member opens the checkout link and pays BEFORE `tick_closes_at` (lines from a closed tick go stale).
-  Add a checklist item with the link and the deadline; `hcb trade propose --checkout-url …`.
+  Autopilot off: add a checklist item with the link and the deadline.
 - Autopilot: the pay robot pays in the browser with the member's checkout code. When your AGENTS.md says the
-  app's pay robot pays this business's carts (autopilot on, a checkout code saved in the Vault), build the cart
-  (`hcb trade cart …`) and stop: the pay robot logs in on the site's own login page, opens the cart, types the
-  code from the Vault and pays — no money moves, never a card. Never call the checkout API for it and never add
-  grant items to the checklist.
+  app's pay robot pays this business's carts (autopilot on, a checkout code saved in the Vault): propose without a
+  link, build the cart, report it (`hcb trade cart … --availability FILE`) and stop. The pay robot logs in on the
+  site's own login page, opens the cart, types the code from the Vault and pays — no money moves, never a card.
+  Never call the checkout API for it and never add grant items to the checklist.
 - Otherwise (autopilot off, or no checkout code): `POST /api/v1/carts/{id}/checkout {"pay_with": …,
   "item_ids": […]}` answers 403 until the holder switched on autonomous funding (needs 3 settled positions with
   positive combined P&L) and granted execute rights (`/cart/grant` on the site). The member pays; never work
@@ -49,7 +53,8 @@ Read `t5market-reference.md` (the market reference) first, then this file. Re-ch
 ledger). Write `monitors/positions.py` that maps each position to `hcb position upsert`
 (`id`, `status`, `qty`, `cost_basis`, `pnl_so_far`, `realized_pnl`, `opened_at`, `settles_at`, `market_ref`
 = order id) and register it: `hcb monitor add --name positions --kind trade_status --script monitors/positions.py --every 30m`.
-Settled positions are new labelled history — append them to the next menus.
+An order's bought quantity is its `qty` (`requested_qty` is what was asked for); an order with status `unavailable`
+bought nothing: no position. Settled positions are new labelled history — append them to the next menus.
 
 ## Order book (shown in the business view)
 `GET /api/v1/markets/{m}/book?levels=12&window=48[&cluster=N]` — reconstructed from the session tape

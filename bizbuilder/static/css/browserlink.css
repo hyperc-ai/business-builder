@@ -21,6 +21,8 @@
 .bl-card .bl-dot.paused { background: var(--gold); }
 .bl-card .bl-sites h4 { margin: .8rem 0 .2rem; }
 .bl-card .bl-site { padding: .4rem 0; border-top: 1px solid var(--line); }
+.bl-card .bl-upload { padding: .35rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.bl-card .bl-uploadsite { padding-left: .8rem; }
 .bl-card .bl-siteacts { flex-wrap: wrap; gap: .3rem; margin-top: .3rem; }
 .bl-card .bl-switches { margin-top: .6rem; display: grid; gap: .4rem; }
 .bl-card .bl-field { max-width: 420px; min-width: 0; }

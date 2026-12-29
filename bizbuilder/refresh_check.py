@@ -21,6 +21,7 @@ FOOTERS_MAX, FOOTERS_FOLDER = 300, 50
 HABIT_S = 7 * DAY
 TOLD_MAX = 20
 DATA_SUFFIXES = (".parquet", ".csv", ".jsonl", ".feather")
+CHECK_TABLE = "label_checks."
 TABLES = (("history_rows", "history"), ("labeled_rows", "labelled history"), ("sales_rows", "sales"))
 TIP = ("How often this business's data collection is checked. “{auto}”: the app looks by itself, and a robot only when "
        "something is off or none has looked for {span}. With a period of your choice a robot looks every time")
@@ -129,6 +130,10 @@ def _place(rel: str) -> str:
     return re.sub(r"\d+", "#", os.path.dirname(rel)) or "."
 
 
+def _shown(rel: str) -> str:
+    return _place(rel) if os.path.dirname(rel) else re.sub(r"\d+", "#", rel)
+
+
 def _empty_parts(b: dict, since: float) -> dict[str, float]:
     """{path below data/: when it was written} of the data files with no rows written since the last robot check (one it left on purpose is older)."""
     root, t0, seen, hits = pathlib.Path(b["folder"]) / "data", time.time(), 0, {}
@@ -140,6 +145,8 @@ def _empty_parts(b: dict, since: float) -> dict[str, float]:
             if seen > SCAN_MAX_FILES or time.time() - t0 > SCAN_MAX_S:
                 return hits
             if name.startswith((".", "_")) or not name.endswith(DATA_SUFFIXES):
+                continue
+            if name.startswith(CHECK_TABLE) and folder == str(root):
                 continue
             p = os.path.join(folder, name)
             try:
@@ -230,7 +237,7 @@ def look(b: dict, now: float | None = None) -> dict:
         found.append(f"{future:,} sales are dated in the future")
     news: dict[str, float] = {}
     for path, at in sorted(_empty_parts(b, since).items()):
-        place = _place(path)
+        place = _shown(path)
         if place in seen["empty"] and at - float(seen["empty"][place]) < HABIT_S:
             seen["empty"][place] = max(at, float(seen["empty"][place]))
         else:
@@ -243,7 +250,7 @@ def look(b: dict, now: float | None = None) -> dict:
         found += _collectors(b, cols, now)
     empty: dict[str, float] = {}
     for path, at in news.items():
-        empty[_place(path)] = max(at, empty.get(_place(path), 0.0))
+        empty[_shown(path)] = max(at, empty.get(_shown(path), 0.0))
     return {"at": now, "why": ([occasion] if occasion else []) + found, "findings": found,
             "found": {"future": future, "empty": dict(list(empty.items())[:200])},
             "seen": {**seen, "empty": dict(sorted(seen["empty"].items(), key=lambda x: -x[1])[:200])},

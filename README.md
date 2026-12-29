@@ -22,6 +22,8 @@ your computer.
 - **Works without an account.** Business Builder ships with **Kintsugi 7**, a pre-trained, open-weights PARML model
   with about 10 million parameters across two networks. It runs on your computer and picks what to buy and how much.
   With a HyperC account you can also use HyperC's models and choose its P34 engine.
+- **Robots that can sign in, and sign up.** The app can read a code from your mailbox, use "Sign in with …" and authenticator codes.
+  An agent can open an account on a website for you, after your yes for that website ([below](#accounts-on-websites)).
 - **You decide about money.** The robots ask before they buy, unless you turn on autopilot. For your own models set a daily limit
   first: there is none until you do.
 - **Open source**, under the Apache License 2.0.
@@ -208,6 +210,22 @@ robots: the app tries what a robot needs, and does not give a model work it fail
   still read them from the disk, because what opens them lies beside them. A robot that works in Claude Code can read that program's
   sign-in, and one that works in Codex can read Codex's.
 
+## Accounts on websites
+
+Many websites mail a code, or offer "Sign in with …". Under **Passwords & Keys** you can save a mailbox (with an app password), a phone
+number, an authenticator, and the steps of a sign-in. The app reads the code and types it. The robot does not get it.
+
+When a task says that an account is needed, you can press **Let the agent do this for me**. You see the exact web address first, and say
+which details the agent may use there. The app types them. Tax numbers, birth date, home address, ID and documents are never ticked at
+first, and nothing of them is typed in the first minute after your yes. You can stop the agent at any time. What was already sent to
+the website cannot be taken back. Contracts, signatures, payments and photos of yourself stay yours to do. There is no such button for
+banks, payment services and government sites.
+
+**This is new. It was tested on made-up websites only, never on a real one.** Try it first where a failed sign-up does no harm. Some
+websites do not allow programs to sign up: check their rules, because they may close the account. **Company details & documents** are
+kept encrypted on your computer. Where robots have no closed space ([below](#what-robots-can-reach-on-your-computer)), a robot that
+ignores its rules could still read them. The app says so before you enter anything.
+
 ## What leaves your computer
 
 One switch, **Help HyperC improve trading models**, is **off** until you turn it on, on the first screens or later in Settings. When it is
@@ -229,7 +247,8 @@ on, the app sends HyperC all of this:
 HyperC uses the descriptions, code and conversations to train and improve its models, and may publish those models. People at HyperC who
 work on them can read them. HyperC does not sell or publish these three. The app first removes saved passwords and keys, e-mail addresses
 and folder names. **It cannot find everything**: names of people and companies can remain. You can see an example before you agree. Each
-item waits 24 hours, and you can read it and remove it. It goes without your name or account. What ChatGPT or Claude made is not sent,
+item waits 24 hours, and you can read it and remove it. It goes without your name or account. The conversations of an agent that opens an account are
+never sent, and your saved company details are taken out of everything else. What ChatGPT or Claude made is not sent,
 because the terms of OpenAI and Anthropic restrict training other companies' models on what their models write.
 
 The others go at once, and with your account when you are signed in. When you are not, market events and ideas still go, with a fixed number
@@ -261,6 +280,9 @@ The rest depends on what you use:
 | GitHub | a request for the new version and its checksum. GitHub sees your internet address and which version you get | when you press **Update now** |
 | your model provider | the prompts and answers of robots and of the Business chat | when they use your own model or your ChatGPT plan. Your HyperC key is never sent there |
 | websites | what any visitor sends, from your own internet address | when robots collect data or work on a site. One of these sites, t5market.com, is HyperC's |
+| websites | the details and documents you allowed for that website | when an agent opens an account for you there |
+| your mail provider | your address and app password, to read codes | when a sign-in or a sign-up needs a code from a mailbox you saved |
+| OpenRouter | a product's picture and the words for the new one | when you have pictures for a listing made with your OpenRouter key |
 | Microsoft (Bing) | the words a robot searches for | when a robot searches the web without HyperC's search |
 | jsDelivr | a download | when you open the terminal in the app |
 | the makers of Codex, Claude Code or Grok | a download, your sign-in, and then the prompts of those robots | only if you sign in to one of these agents in the app |

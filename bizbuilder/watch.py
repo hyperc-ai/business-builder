@@ -563,6 +563,11 @@ def _stage_changes(b: dict, since: float, upto: float) -> tuple[list[dict], list
     return out, []
 
 
+def _private_run(role: Any) -> str:
+    from . import registration_run
+    return registration_run.run_line(role)
+
+
 def _robot_words(r: dict) -> str:
     return "main robot" if r["kind"] == "main" else f"side robot: {r['role']}" if r.get("role") else "side robot"
 
@@ -587,7 +592,9 @@ def _run_changes(b: dict, since: float, upto: float) -> tuple[list[dict], list[s
                 out.append(_item(r["started_at"], kind, f"“{r['title']}” started ({_robot_words(r)})", run_id=r["id"]))
                 continue
             t = f"“{r['title']}” ended: {r['status']}"
-            if r["signal"]:
+            if _private_run(r["role"]):
+                pass
+            elif r["signal"]:
                 t += f" — {r['signal']}: {_scrub_clip(r['summary'] or r['signal_reason'], 200)}"
             elif r["status"] == "failed" and r["error"]:
                 t += f" — {_scrub_clip(r['error'], 200)}"
@@ -597,8 +604,9 @@ def _run_changes(b: dict, since: float, upto: float) -> tuple[list[dict], list[s
 
 def _task_changes(b: dict, since: float, upto: float) -> tuple[list[dict], list[str]]:
     """Questions and checklist items written or closed in the window (their updated_at: watch_tasks_updated)."""
+    from . import registration
     bid = b["id"]
-    rows = db.q("SELECT id, list, title, status, substr(answer, 1, 2000) answer, answered_by, created_by, created_at, "
+    rows = db.q("SELECT id, list, title, category, status, substr(answer, 1, 2000) answer, answered_by, created_by, created_at, "
                 "updated_at FROM tasks WHERE business_id=? AND updated_at>? AND updated_at<=? AND "
                 "list IN ('question','checklist') ORDER BY updated_at DESC LIMIT ?", (bid, since, upto, TASKS_MAX))
     more = _more_rows(_count("SELECT COUNT(*) n FROM tasks WHERE business_id=? AND updated_at>? AND updated_at<=? AND "
@@ -608,6 +616,8 @@ def _task_changes(b: dict, since: float, upto: float) -> tuple[list[dict], list[
     for t in rows:
         q = t["list"] == "question"
         what, kind = ("Question", "question") if q else ("Checklist item", "checklist")
+        if t["category"] in registration.PART_CATEGORIES:
+            t.update(title=registration.WORDS["guest_part"], answer="")
         if _in(t["created_at"], since, upto):
             out.append(_item(t["created_at"], kind, f"{what} #{t['id']} from {_by(t['created_by'])}: "
                                                    f"“{_scrub_clip(t['title'], 200)}”", task_id=t["id"]))
@@ -782,6 +792,8 @@ def _event_changes(bid: str, after: int, max_eid: int, since: float, first: bool
         run = runs.get(rid) or {}
         if k in SKIPPED_KINDS:
             continue
+        if k not in ("command", "output", "file_change") and _private_run(run.get("role")):
+            continue
         if k in ("command", "output", "file_change") or (k == "tool" and not _hcb_tool(e)):
             c = counts.setdefault(rid or "", {"at": e["ts"], "commands": 0, "failed": 0, "files": 0, "tools": 0})
             c["at"] = e["ts"]
@@ -882,7 +894,7 @@ def _robots(b: dict, active: list[dict], now: float) -> list[dict]:
                     "runtime": r.get("runtime") or "", "model": r.get("model") or "",
                     "context_label": codex_runner.context_label(r, compact),
                     "last": {"kind": last["kind"], "text": _scrub_clip(last["text"], MESSAGE_CLIP), "at": last["ts"]}
-                    if last else None,
+                    if last and not _private_run(r.get("role")) else None,
                     "silent_s": int(quiet) if r["status"] == "running" else None,
                     "queued_s": int(now - float(r["created_at"] or now)) if r["status"] == "queued" else None,
                     "waits": wait["why"] if wait and r["status"] == "queued" else None,
@@ -902,6 +914,9 @@ def _last_runs(bid: str, since: float, upto: float, first: bool) -> list[dict]:
     else:
         rows = db.q(f"SELECT {cols} FROM runs WHERE business_id=? AND ended_at>? AND ended_at<=? AND kind IN "
                     f"({marks}) ORDER BY ended_at DESC LIMIT ?", (bid, since, upto, *ROBOT_KINDS, LAST_RUNS_MAX))
+    for r in rows:
+        if line := _private_run(r["role"]):
+            r.update(summary=line, signal_reason=None, error=line if r["error"] else None)
     return [{"run_id": r["id"], "title": r["title"], "kind": r["kind"], "role": r["role"] or "", "status": r["status"],
              "signal": r["signal"], "signal_reason": _scrub_clip(r["signal_reason"], 200) or None,
              "summary": _scrub_clip(r["summary"], SUMMARY_CLIP) or None,
@@ -1643,8 +1658,11 @@ def _spend(b: dict, s: dict, now: float) -> dict:
     own = " (on the member's own DeepSeek key)" if unit == "usd" else ""
     label = (f"Robots: {money(c['spend_d1'])} in 24 h, {money(c['spend_d7'])} in 7 days{own}; P34 fits: {fits_24h} in "
              f"24 h, {c['fits_d7']} in 7 days")
+    if c["pictures_d7"]:
+        label += f"; pictures: ${c['pictures_d7']:,.2f} in 7 days on the member's OpenRouter key"
     return {"robots_24h": round(c["spend_d1"], 4), "robots_7d": round(c["spend_d7"], 4),
-            "robots_total": s.get("spent_total"), "unit": unit, "fits_24h": fits_24h, "fits_7d": c["fits_d7"],
+            "robots_total": s.get("robots_total"), "pictures_7d": round(c["pictures_d7"], 4), "unit": unit,
+            "fits_24h": fits_24h, "fits_7d": c["fits_d7"],
             "daily_cap": cap or None, "daily_fit_cap": fcap or None,
             "fit_allowance": ({"full_fits_left": fa["full_left"],
                                "burst": fa["burst"], "per_day": fa["rate"], "counted_24h": fa["counted_24h"],

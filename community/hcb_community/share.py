@@ -57,6 +57,7 @@ HELD = {
                 "models on what their models write.",
     "unknown": "Items are not sent when the app does not know who or which model made them, or whether its maker allows this.",
     "market": "Businesses on another member's market are not sent. Its texts and programs belong to that member.",
+    "letters": "Conversations in which a robot worked with a supplier's permission or letter are not sent.",
     "unsafe": "Items the app could not check for passwords and keys are not sent.",
 }
 NOT_OFFERED = "HyperC does not take descriptions, code and conversations now, so none of them is sent. Your choice is saved."
@@ -210,7 +211,7 @@ def _of_model(model: str) -> str:
     return _by_name(source, model)
 
 
-RUN = "id, business_id, kind, role, stage, status, signal, model, runtime, meta, prompt, summary, error, tokens_in, tokens_out, created_at, started_at, ended_at"
+RUN = "id, business_id, thread_id, kind, role, stage, status, signal, model, runtime, meta, prompt, summary, error, tokens_in, tokens_out, created_at, started_at, ended_at"
 
 
 def _sources(bid: str, run: dict | None = None, seen: frozenset[str] = frozenset()) -> set[tuple[str, str]]:
@@ -301,9 +302,12 @@ class Held(Exception):
         self.why = why
 
 
-PRIVATE_ROLES = {"bot_codex", "biz_chat", "process_talk", "ugs_builder"}      # the member's own talks, partners' letters, a service's builder
+# the member's own talks, partners' letters, a service's builder, a website's sign-up with the owner's papers, suppliers' letters.
+# What the app calls private stands in a module that this edition does not have: a test in HyperC's repository compares the two
+PRIVATE_ROLES = {"bot_codex", "biz_chat", "process_talk", "ugs_builder", "register", "listings"}
+PRIVATE_PREFIXES = ("bot", "chat", "register:")
 SAID = ("message", "reasoning", "plan", "command", "tool", "file_change", "supervisor", "error")
-SKIP_DIRS = {"data", "fits", "menu_runs", "skills", "node_modules", "venv", "env", "site-packages", "tmp", "cache", "raw"}
+SKIP_DIRS = {"data", "fits", "menu_runs", "skills", "node_modules", "venv", "env", "site-packages", "tmp", "cache", "raw", "images", "letters"}
 _NAMED = re.compile(r"[\w./\\-]+\.(?:py|sh|bash|js|mjs|ts|sql)\b")
 
 
@@ -564,7 +568,19 @@ def _runs(bid: str, since: float, limit: int) -> list[dict]:
     marks = ",".join("?" * len(PRIVATE_ROLES))
     return [r for r in db.q(f"SELECT {RUN} FROM runs WHERE business_id=? AND created_at>=? AND started_at IS NOT NULL AND ended_at IS NOT NULL "
                             f"AND status IN ('done','failed','stopped','interrupted') AND kind NOT IN ('collector','scheduler') AND role NOT IN ({marks}) "
-                            f"ORDER BY created_at DESC LIMIT ?", (bid, since, *PRIVATE_ROLES, limit)) if not r["role"].startswith(("bot", "chat"))]
+                            f"ORDER BY created_at DESC LIMIT ?", (bid, since, *sorted(PRIVATE_ROLES), limit)) if not r["role"].startswith(PRIVATE_PREFIXES)]
+
+
+_RIGHTS = re.compile(r"\bhcb\b[^\n;|&]*?\brights\b")
+
+
+def _letters(run: dict) -> bool:
+    """Whether the robot had a supplier's letter before it, in this run or earlier in the same conversation: it writes the
+    letter's sentences and names into its commands and thoughts, where nobody can tell them from its own words."""
+    from bizbuilder import db
+    said = db.q("SELECT e.text FROM events e JOIN runs r ON r.id=e.run_id WHERE (r.id=? OR r.thread_id=?) AND e.kind IN ('command','tool') "
+                "AND e.text LIKE '%rights%'", (run["id"], run["thread_id"]))
+    return any(_RIGHTS.search(e["text"] or "") for e in said)
 
 
 def _talk(b: dict, run: dict, quiet: bool) -> tuple[dict, set]:
@@ -572,7 +588,7 @@ def _talk(b: dict, run: dict, quiet: bool) -> tuple[dict, set]:
     from bizbuilder import db
     _market(b)
     sources = _sources(b["id"], run)
-    why = _why_held(sources)
+    why = _why_held(sources) or ("letters" if _letters(run) else None)
     if why:
         raise Held(why)
     asked_by = (db.jload(run["meta"], {}) or {}).get("by")          # (an agent's words stand in the prompt)

@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 import anyio
 import httpx
@@ -210,15 +210,30 @@ def run_folder(run: dict) -> str | None | bool:
     return str(p)
 
 
-def builder_env(run: dict, env: dict[str, str], *, family: str = "") -> dict[str, str]:
+class Space(NamedTuple):
+    scope: str
+    folder: pathlib.Path
+    homes: str
+    state: str
+    env: dict[str, str]
+    words: dict[str, str]
+
+
+def _space(run: dict) -> Space:
+    """The service builder's."""
     local = _meta(run).get("ugs_local") or ""
-    folder = pathlib.Path(_meta(run).get("folder") or ".")
+    return Space(f"ugs:{local}", pathlib.Path(_meta(run).get("folder") or "."), f"{AGENT_HOMES}/{local}", ugs.STATE_DIR,
+                 {"HCB_UGS_LOCAL": local}, WORDS)
+
+
+def builder_env(run: dict, env: dict[str, str], *, family: str = "", space: Space | None = None) -> dict[str, str]:
+    sp = space or _space(run)
     out = {k: v for k, v in env.items()
            if not (k.startswith(("P34_", "HCB_")) and k not in KEEP_ENV)}
     from . import agent_api
     for sub in ("tmp", "builder-home"):
-        ugs.real_dirs(folder, f"{ugs.STATE_DIR}/{sub}")
-    tok = agent_api.mint_scoped_token(f"ugs:{local}", run_id=run["id"])
+        ugs.real_dirs(sp.folder, f"{sp.state}/{sub}")
+    tok = agent_api.mint_scoped_token(sp.scope, run_id=run["id"])
     own = _homes.get(run["id"])
     if family == "dsh":
         out["HCB_UGS_SCOPE"] = tok
@@ -228,10 +243,9 @@ def builder_env(run: dict, env: dict[str, str], *, family: str = "") -> dict[str
         out["CLAUDE_CONFIG_DIR" if fam == "claude" else "CODEX_HOME"] = str(path)
         if "HCB_LLM_API_KEY" in out:
             out["HCB_LLM_API_KEY"] = tok
-    out.update({"HCB_AGENT_TOKEN": tok,
-                "HCB_BUSINESS": "", "HCB_UGS_LOCAL": local, "HOME": str(folder / ugs.STATE_DIR / "builder-home"),
-                "TMPDIR": str(folder / ugs.STATE_DIR / "tmp"), "TMP": str(folder / ugs.STATE_DIR / "tmp"),
-                "TEMP": str(folder / ugs.STATE_DIR / "tmp")})
+    tmp = str(sp.folder / sp.state / "tmp")
+    out.update({"HCB_AGENT_TOKEN": tok, "HCB_BUSINESS": "", **sp.env,
+                "HOME": str(sp.folder / sp.state / "builder-home"), "TMPDIR": tmp, "TMP": tmp, "TEMP": tmp})
     return out
 
 
@@ -253,17 +267,16 @@ def _copy_private(src: pathlib.Path, dst: pathlib.Path) -> None:
     os.replace(tmp, dst)
 
 
-def dsh_home(run: dict, *, create: bool = True) -> pathlib.Path:
+def dsh_home(run: dict, *, create: bool = True, space: Space | None = None) -> pathlib.Path:
     """A service never resumes an earlier run's executable DSH profile."""
     from . import runtimes
-    local = _meta(run).get("ugs_local")
-    if not ugs.valid_local(local) or not re.fullmatch(r"[A-Za-z0-9_-]+", run["id"]):
+    if not (space or ugs.valid_local(_meta(run).get("ugs_local"))) or not re.fullmatch(r"[A-Za-z0-9_-]+", run["id"]):
         raise runtimes.NotReady(WORDS["folder"])
-    rel = f"{AGENT_HOMES}/{local}/dsh/{run['id']}"
+    rel = f"{(space or _space(run)).homes}/dsh/{run['id']}"
     return ugs.real_dirs(config.HOME, rel) if create else config.HOME / rel
 
 
-def agent_home(launch: Any, local: str) -> pathlib.Path | None:
+def agent_home(launch: Any, local: str, *, homes: str = "") -> pathlib.Path | None:
     rid, fam = str(getattr(launch, "runtime", "") or ""), getattr(launch, "family", "")
     home = getattr(launch, "home", None)
     if fam == "dsh" and rid == "hyperc":
@@ -271,7 +284,7 @@ def agent_home(launch: Any, local: str) -> pathlib.Path | None:
     if not rid or not re.fullmatch(r"[a-z0-9_-]{1,40}", rid) or fam not in ("codex", "claude") or not home:
         return None
     src = pathlib.Path(home)
-    dst = config.HOME / AGENT_HOMES / local / rid
+    dst = config.HOME / (homes or f"{AGENT_HOMES}/{local}") / rid
     dst.mkdir(parents=True, exist_ok=True)
     if fam == "codex":
         try:
@@ -296,12 +309,12 @@ def agent_home(launch: Any, local: str) -> pathlib.Path | None:
     return dst
 
 
-def give_back(local: str, run: dict) -> bool:
+def give_back(local: str, run: dict, *, homes: str = "") -> bool:
     """After a run on Codex's ChatGPT sign-in: a refreshed auth.json back to the shared home — only the same ChatGPT account (tokens.account_id) and only newer."""
     from . import runtimes
     if (run.get("runtime") or "") != "codex":
         return False
-    mine = config.HOME / AGENT_HOMES / local / "codex" / "auth.json"
+    mine = config.HOME / (homes or f"{AGENT_HOMES}/{local}") / "codex" / "auth.json"
     shared = runtimes.home("codex") / "auth.json"
     try:
         if mine.is_symlink() or not mine.is_file() or not shared.is_file():
@@ -320,12 +333,12 @@ def _under(p: pathlib.Path, dirs: list[str]) -> bool:
     return any(p == pathlib.Path(d) or pathlib.Path(d) in p.parents for d in dirs)
 
 
-def jail_cmd(run: dict, launch: Any, cmd: list[str], folder: str) -> list[str]:
-    sb = ugs.sandbox()
+def jail_cmd(run: dict, launch: Any, cmd: list[str], folder: str, *, space: Space | None = None) -> list[str]:
+    sb, words = ugs.sandbox(), space.words if space else WORDS
     if sb["mode"] == "refused":
-        raise JailRefused(WORDS["refused"])
+        raise JailRefused(words["refused"])
     if sb["mode"] == "open":
-        events.emit("system", WORDS["open"], run_id=run["id"])
+        events.emit("system", words["open"], run_id=run["id"])
         return cmd
     from . import runtimes
     files, dirs = ugs.hidden()
@@ -349,7 +362,7 @@ def jail_cmd(run: dict, launch: Any, cmd: list[str], folder: str) -> list[str]:
             ro.append(p)
     rw = [pathlib.Path(folder)]
     local = _meta(run).get("ugs_local") or pathlib.Path(folder).name
-    own = agent_home(launch, local)
+    own = agent_home(launch, local, homes=space.homes if space else "")
     if own is not None:
         _homes[run["id"]] = (getattr(launch, "family", ""), own)
         rw.append(own)

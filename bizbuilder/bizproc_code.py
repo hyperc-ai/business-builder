@@ -15,6 +15,7 @@ from . import bizproc as P, caller, config, db, events
 
 KIT_SRC = pathlib.Path(__file__).resolve().parent / "data" / "process_kit" / "hcb_process.py"
 KIT_FILE = "process/hcb_process.py"
+IMAGES_KIT_FILE = "process/hcb_images.py"
 SCRIPT_DIR = "process/steps"
 SCRIPT_PREFIX = "process:"
 LEASE_KIND = "monitor"
@@ -291,6 +292,13 @@ def _sha(p: pathlib.Path) -> str:
 
 
 def refresh_kit(b: dict) -> bool:
+    """The kit's files in process/ (hcb_process.py, and hcb_images.py of the exit kit)."""
+    from . import execution
+    a = _refresh_kit(b)
+    return execution.write_kit(b, execution.IMAGES_KIT_SRC, IMAGES_KIT_FILE, "process_images_kit_sha") or a
+
+
+def _refresh_kit(b: dict) -> bool:
     """process/hcb_process.py in the business folder: written when missing, replaced while it is still a copy the app wrote; one the robot edited stays (execution.refresh_kit's rule)."""
     try:
         folder = pathlib.Path(b["folder"])
@@ -1133,7 +1141,8 @@ def _sold_early(v: dict, s: dict, f: dict, line: str, dst: str, early: dict) -> 
         return 0.0
     n = 0.0
     for m in db.q("SELECT frm, dst, qty FROM bizproc_moves WHERE flow_id=? AND line=? AND by='app' AND ref LIKE "
-                  "'sold:%'", (f["id"], line)):
+                  "'sold:%' UNION ALL SELECT dst, frm, -qty FROM bizproc_moves WHERE flow_id=? AND line=? AND by='app' "
+                  "AND ref LIKE 'unsold:%'", (f["id"], line, f["id"], line)):
         at = order.get(m["frm"])
         if dst in P.ENDS:
             n += float(m["qty"]) if at == here and m["dst"] == dst else 0.0

@@ -1,8 +1,10 @@
 """Credential vault: API keys, logins and passwords the robots may use."""
 from __future__ import annotations
 
+import json
 import os
 import re
+import sys
 import threading
 import time
 import urllib.parse
@@ -21,6 +23,8 @@ db.ensure_column("vault", "group_name", "TEXT NOT NULL DEFAULT ''")
 db.ensure_column("vault", "answers_to", "TEXT NOT NULL DEFAULT ''")
 db.ensure_column("vault_audit", "asked", "TEXT NOT NULL DEFAULT ''")
 db.ensure_column("vault", "saved_at", "REAL NOT NULL DEFAULT 0")
+db.ensure_column("vault", "spec", "TEXT NOT NULL DEFAULT ''")
+db.ensure_column("vault_audit", "detail", "TEXT NOT NULL DEFAULT ''")
 GROUP_ORIGIN = "group:"
 REVEAL_ACTIONS = ("revealed in UI",)
 SHARED_WORDS = {
@@ -54,24 +58,75 @@ def _refuse_readonly(row: dict | None) -> None:
     if row and (row.get("readonly") or is_shared(row)):
         raise ReadOnly(_shared_words("readonly", row))
 
-KINDS = ("login", "api_key", "note", "code", "totp")
-KIND_WORDS = {"login": "login", "api_key": "API key", "note": "note", "code": "checkout code", "totp": "2FA & Authenticator"}
+KINDS = ("login", "api_key", "note", "code", "totp", "mailbox", "signin", "phone")
+SEALED_KINDS = ("totp", "mailbox")
+VALUELESS_KINDS = ("signin", "phone")
+STEPS_MAX = 12
+SPEC_MAX_BYTES = 8192
+SSO_HOSTS = {
+    "google": {"accounts.google.com": r"^/(v3/signin|signin|ServiceLogin|o/oauth2)(/|$)"},
+    "github": {"github.com": r"^/(login|session|sessions/two-factor)(/|$)"},
+    "microsoft": {"login.microsoftonline.com": r"^/", "login.live.com": r"^/"},
+    "apple": {"appleid.apple.com": r"^/(auth|sign-in)(/|$)", "idmsa.apple.com": r"^/appleauth/"},
+}
+KIND_WORDS = {"login": "login", "api_key": "API key", "note": "note", "code": "checkout code", "totp": "2FA & Authenticator",
+              "mailbox": "mailbox (codes by e-mail)", "signin": "sign-in steps", "phone": "phone number (codes by text)"}
+_LABELS = {"username": "Username / login", "secret": "Password / key / secret", "url": "URL"}
+
+
 KIND_CHOICES = [
     {"key": "login", "label": "login", "tip": "A username and a password for a site — the robot logs in with it in "
-                                              "its browser, never seeing it"},
-    {"key": "api_key", "label": "API key", "tip": "A key or a token for a market's or a data source's API"},
+                                              "its browser, never seeing it", "labels": dict(_LABELS)},
+    {"key": "api_key", "label": "API key", "tip": "A key or a token for a market's or a data source's API",
+     "labels": dict(_LABELS)},
     {"key": "note", "label": "note", "tip": "Something the robot needs that is not a credential (an account id, a "
-                                            "region) — or a secret note"},
+                                            "region) — or a secret note", "labels": dict(_LABELS)},
     {"key": "totp", "label": "2FA & Authenticator",
-     "tip": "An authenticator setup key or QR screenshot; robots retrieve current codes, never the master key"},
+     "tip": "An authenticator setup key or QR screenshot; robots retrieve current codes, never the master key",
+     "labels": dict(_LABELS)},
     {"key": "code", "label": "checkout code", "tip": "A code a market's checkout takes instead of a payment (no money "
                                                      "moves, e.g. a test code) — needs the site's URL; with autopilot "
-                                                     "and your consent the robot types it only on that site"}]
+                                                     "and your consent the robot types it only on that site",
+     "labels": dict(_LABELS)},
+    {"key": "mailbox", "label": KIND_WORDS["mailbox"],
+     "tip": "A mailbox the app reads sign-in codes from for the robots (an app password, never your main password). "
+            "Best: a separate mailbox that only receives sign-in mail (a forwarding filter from your main inbox), "
+            "never your main inbox.", "labels": None},
+    {"key": "signin", "label": KIND_WORDS["signin"],
+     "tip": "How a site's sign-in goes, step by step (Google first, a code by e-mail, an authenticator…) — each step "
+            "uses another saved entry; holds no password itself",
+     "labels": {"username": "", "secret": "", "url": "Sign-in page"}, "steps": None},
+    {"key": "phone", "label": KIND_WORDS["phone"],
+     "tip": "A phone number sites text codes to: you read the texts yourself, or the phone forwards them to a mailbox "
+            "the app reads — robots never see a text", "labels": None}]
+
+
+def kind_choices() -> list[dict]:
+    from . import mailbox, phonebox, signin
+    out = []
+    for k in KIND_CHOICES:
+        lab = (phonebox if k["key"] == "phone" else mailbox).WORDS["labels"]
+        row = {**k, "labels": k["labels"] or {"username": lab["username"], "secret": lab["secret"], "url": lab["url"]}}
+        if k["key"] == "signin":
+            row["steps"] = [dict(t) for t in signin.STEP_TYPES]
+            row["sso_hosts"] = {p: sorted(h) for p, h in SSO_HOSTS.items()}
+            row["providers"] = [{"key": p, "label": signin.PROVIDER_NAMES[p], "url": signin.sso_url(p),
+                                 "session": signin.words("sso_session", provider=signin.PROVIDER_NAMES[p])}
+                                for p in signin.PROVIDERS]
+            row["form"] = signin.WORDS["form"]
+        out.append(row)
+    return out
 PAGE_WORDS = {"title": "Passwords & Keys",
-              "subtitle": "The vault: logins, API keys, 2FA authenticators and checkout codes the robots may use for "
+              "subtitle": "The vault: logins, API keys, 2FA authenticators, checkout codes, mailboxes and phone "
+                          "numbers for sign-in codes and sign-in steps the robots may use for "
                           "registrations, data sources and — with autopilot and your consent — a market's checkout. Encrypted on this "
                           "machine; every read by a robot is logged below. Never store card numbers here — card "
                           "payments stay with you."}
+KIND_SWITCH_WORDS = {"totp": "Enter a new secret when changing to or from 2FA & Authenticator.",
+                     "mailbox": "Enter a new app password when changing to or from a mailbox (codes by e-mail) — a new "
+                                "secret is needed when the kind changes.",
+                     "signin": "Sign-in steps are their own entry — save them under a new name."}
+LISTING_ENTRIES = ("ebay-seller", "etsy-seller", "shopify-seller")
 SECRET_MIN = 6
 CODE_MIN = 4
 CODE_DIGITS_MIN = 6
@@ -82,11 +137,39 @@ _SECRET_NOUN = (
     r"log[\s-]?in details|sign[\s-]?in details|client[\s_-]?secrets?|private[\s_-]?keys?|seed[\s-]?phrase|"
     r"recovery[\s-]?phrase|(?:2fa|totp|authenticator)[\s-]*(?:master[\s-]*|setup[\s-]*)?(?:keys?|seeds?|secrets?)|master[\s-]*keys?)")
 MENTIONS_SECRET = re.compile(rf"(?i)\b{_SECRET_NOUN}\b")
-ASKS_FOR_SECRET = re.compile(
-    r"(?i)(?:\b(?:send|share|provide|paste|give|enter|type|tell|post|forward|supply|reply\s+with|"
-    r"what(?:'s|’s|\s+is|\s+are))\b[^.?!\n]{0,60}?|\b(?:need|require)\s+(?:your|the|an?|my)\s+(?:[\w.-]+\s+){0,3}?)"
-    rf"\b{_SECRET_NOUN}\b(?![\s-]*protected)"
-    r"(?![^.?!\n]{0,30}\byou(?:'ve|’ve|\s+have)?\s+(?:saved|stored|entered|added))")
+_ASKS = (r"(?:\b(?:send|share|provide|paste|give|enter|type|tell|post|forward|supply|upload|attach|reply\s+with|"
+         r"what(?:'s|’s|\s+is|\s+are))\b[^.?!\n]{0,60}?|"
+         r"\b(?:need|require)\s+(?:your|the|an?|my)\s+(?:[\w.-]+\s+){0,3}?)")
+_HAVE_IT = r"(?![^.?!\n]{0,30}\byou(?:'ve|’ve|\s+have)?\s+(?:saved|stored|entered|added))"
+_IDENTITY_NOUN = (
+    r"(?:(?-i:SSN|F?EIN)s?|social[\s-]?security[\s-]?(?:numbers?|no\b\.?|cards?)|employer[\s-]?(?:identification|id)"
+    r"[\s-]?(?:numbers?|no\b\.?)|(?:federal[\s-]?|business[\s-]?)?tax(?:payer)?[\s-]?(?:id(?:entification)?[\s-]?)?numbers?|"
+    r"(?:federal[\s-]?|business[\s-]?)?tax(?:payer)?[\s-]?ids?|(?-i:I?TIN)s?|(?:national|personal|government(?:[\s-]issued)?)"
+    r"[\s-]?id(?:entification|entity)?(?:[\s-]?(?:cards?|numbers?|documents?))?|"
+    r"identity[\s-]?(?:cards?|documents?|numbers?)|id[\s-]?cards?)")
+_OWN = (r"(?:your|my|our|his|her|their|(?:owner|director|founder|partner|holder|representative|signatory|manager|president|"
+        r"ceo|shareholder|spouse|person)(?:['’]s|s['’]))\s+")
+_OWN_ANY = _OWN + r"(?:(?!(?:for|of|on|in|at|the|an?|to|per|and|or|is|are)\s)[\w'’-]+\s+){0,2}?"
+_NO_NOUN = (r"(?=\s*(?:$|[^\w\s-])|\s+(?:and|or|so|for|to|here|in|as|with|by|now|please|first|before|after|if|because|is|was|"
+            r"from|on|via|through|at|into|when|while|until|then|today|again|too|also|we|it|this)\b)")
+_PAPER = r"(?:passports?|driv(?:er(?:['’]?s)?|ing)[\s-]?licen[cs]es?)"
+_BORN = r"(?:(?:date|day|month|year)s?[\s-]of[\s-]birth|birth[\s-]?(?:dates?|days?|months?|years?))"
+_PERSONAL = "|".join((
+    rf"{_OWN_ANY}{_PAPER}(?:[\s-]?(?:numbers?|no\b\.?|scans?|photos?|pictures?|cop(?:y|ies)|details|data|pages?))?{_NO_NOUN}",
+    rf"{_PAPER}[\s-]?(?:numbers?|no\b\.?|scans?|cop(?:y|ies)|details|data)(?:{_NO_NOUN}|(?=\s+of\b))",
+    rf"(?:{_PAPER}[\s-]?(?:photo|picture)|photo[\s-]ids?|(?:scans?|cop(?:y|ies))\s+of\s+(?:the|an?)\s+{_PAPER}){_NO_NOUN}",
+    rf"{_OWN_ANY}{_BORN}{_NO_NOUN}", rf"(?:date[\s-]of[\s-]birth|birth[\s-]?date){_NO_NOUN}",
+    rf"{_OWN}id[\s-]?numbers?(?![\w-])",
+    rf"(?:photos?|pictures?|images?|scans?|cop(?:y|ies)|front|back|sides)\s+of\s+{_OWN}id{_NO_NOUN}",
+    rf"{_OWN}id[\s,:(–-]{{1,3}}(?:front|back|both\s+sides|photos?|pictures?|scans?|cop(?:y|ies))\b"))
+_ASKS_OWN = _ASKS.replace(r"(?:your|the|an?|my)\s+(?:[\w.-]+\s+){0,3}?", r"(?:[\w.-]+\s+){0,4}?")
+ASKS_FOR_IDENTITY = re.compile("|".join((
+    rf"{_ASKS}\b{_IDENTITY_NOUN}(?![\w-]){_HAVE_IT}", rf"{_ASKS_OWN}\b(?:{_PERSONAL}){_HAVE_IT}",
+    rf"\b(?:upload|attach|scan|photograph)\s+{_OWN}id{_NO_NOUN}",
+    rf"\bwhen(?:['’]s|\s+is|\s+was)\s+{_OWN}{_BORN}{_NO_NOUN}",
+    r"\bwhen\s+(?:were|was)\s+(?:you|the\s+(?:owner|director|founder))\s+born\b")), re.I)
+ASKS_FOR_SECRET = re.compile(rf"{_ASKS}\b{_SECRET_NOUN}\b(?![\s-]*protected){_HAVE_IT}"
+                             rf"|{ASKS_FOR_IDENTITY.pattern}", re.I)
 
 _fernet: Fernet | None = None
 
@@ -117,6 +200,54 @@ def _dec(b: bytes | None) -> str:
         return ""
 
 
+SEALED_INFO = b"hcb-vault/mailbox-app-password/v1"
+_sealed: list = [None, {}]
+
+
+def sealer(info: bytes) -> Fernet:
+    """The key derived from the vault's for one purpose (`info`: a constant of the module that stores with it — the mailboxes' here, the company details' in identity.py): what one seals, no other opens."""
+    base = _f()
+    if _sealed[0] is not base:
+        _sealed[1] = {}
+        _sealed[0] = base
+    keys = _sealed[1]
+    if info not in keys:
+        import base64
+        import hashlib
+        import hmac
+        raw = base64.urlsafe_b64decode(config.VAULT_KEY_FILE.read_bytes().strip())
+        keys[info] = Fernet(base64.urlsafe_b64encode(hmac.new(raw, info, hashlib.sha256).digest()))
+    return keys[info]
+
+
+def _fs() -> Fernet:
+    return sealer(SEALED_INFO)
+
+
+def _enc_for(kind: str | None, s: str) -> bytes:
+    return _fs().encrypt(s.encode()) if kind == "mailbox" else _enc(s)
+
+
+def _sealed_ok(b: bytes | None) -> bool:
+    """Whether a mailbox row's stored value is sealed (readable with the mailbox key only)."""
+    if not b:
+        return True
+    try:
+        _fs().decrypt(bytes(b))
+        return True
+    except InvalidToken:
+        return False
+
+
+def _dec_for(kind: str | None, b: bytes | None) -> str:
+    if kind != "mailbox" or not b:
+        return _dec(b)
+    try:
+        return _fs().decrypt(bytes(b)).decode()
+    except InvalidToken:
+        return _dec(b)
+
+
 def _public(row: dict) -> dict:
     out = {k: row[k] for k in ("id", "name", "kind", "username", "url", "notes", "scope",
                                "created_at", "updated_at", "last_used_at")}
@@ -125,11 +256,32 @@ def _public(row: dict) -> dict:
     out["saved_at"] = saved_at(row)
     out.update(origin=row.get("origin") or "", readonly=bool(row.get("readonly")),
                shared_by=row.get("shared_by") or "", group_name=row.get("group_name") or "")
+    out["spec"] = spec_of(row)
+    if row.get("kind") == "mailbox":
+        from . import mailbox
+        out["server"] = mailbox.server_label(out["spec"])
+    if row.get("kind") == "phone":
+        out["spec"] = {k: v for k, v in out["spec"].items() if k in ("manual", "mailbox")}
     return out
 
 
+def spec_of(row: dict | None) -> dict:
+    """The entry's `spec` (a kind's own settings, JSON in the column) as a dict — {} when none or unreadable."""
+    raw = (row or {}).get("spec")
+    if isinstance(raw, dict):
+        return dict(raw)
+    if not raw:
+        return {}
+    try:
+        v = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
 def put(name: str, *, kind: str = "login", username: str = "", secret: str | None = None,
-        url: str = "", notes: str = "", scope: str | list | None = "*", answers_to: Any = None) -> dict:
+        url: str = "", notes: str = "", scope: str | list | None = "*", answers_to: Any = None,
+        spec: dict | None = None) -> dict:
     """Save an entry whole (an empty field erases what it had)."""
     name = name.strip()
     if not name:
@@ -138,8 +290,43 @@ def put(name: str, *, kind: str = "login", username: str = "", secret: str | Non
         raise ValueError(f"kind: {' | '.join(KINDS)}")
     existing = db.q1("SELECT * FROM vault WHERE name=?", (name,))
     _refuse_readonly(existing)
-    if existing and existing["kind"] != kind and "totp" in (existing["kind"], kind) and not secret:
-        raise ValueError("Enter a new secret when changing to or from 2FA & Authenticator.")
+    new_spec = ""
+    drop_secret = False
+    if existing and existing["kind"] != kind and "signin" in (existing["kind"], kind):
+        raise ValueError(KIND_SWITCH_WORDS["signin"])
+    if kind == "mailbox":
+        sp = spec if spec is not None else (spec_of(existing) if existing and existing["kind"] == "mailbox" else {})
+        why = check_mailbox(sp, username, secret, existing, url=url)
+        if why:
+            raise ValueError(why)
+        from . import mailbox
+        sp = mailbox.normalize(sp)
+        if sp["source"] == "hyperc_gmail":
+            username, secret, drop_secret = "", None, True
+        new_spec = json.dumps(sp, sort_keys=True)
+    if kind == "signin":
+        from . import signin
+        if secret not in (None, "") and str(secret).strip():
+            raise ValueError(signin.WORDS["has_secret"])
+        sp = spec if spec is not None else (spec_of(existing) if existing else {})
+        why, sp = signin.clean_recipe(name, sp, url)
+        if why:
+            raise ValueError(why)
+        username, secret, drop_secret = "", None, True
+        new_spec = json.dumps(sp, sort_keys=True, ensure_ascii=False)
+    if kind == "phone":
+        from . import phonebox
+        if secret not in (None, "") and str(secret).strip():
+            raise ValueError(phonebox.WORDS["has_secret"])
+        if str(url or "").strip():
+            raise ValueError(phonebox.WORDS["has_url"])
+        username, sp = phonebox.clean(username, spec, existing)
+        secret, drop_secret = None, True
+        new_spec = json.dumps(sp, sort_keys=True, ensure_ascii=False)
+    if existing and existing["kind"] != kind and not secret and not drop_secret:
+        sealed = {existing["kind"], kind} & set(SEALED_KINDS)
+        if sealed:
+            raise ValueError(KIND_SWITCH_WORDS["mailbox" if "mailbox" in sealed else "totp"])
     if kind == "totp":
         secret = totp.normalize(secret or (_dec(existing["secret"]) if existing else ""))
     if kind == "code":
@@ -158,15 +345,17 @@ def put(name: str, *, kind: str = "login", username: str = "", secret: str | Non
         raise ValueError(why)
     fields: dict[str, Any] = {"kind": kind, "username": username, "url": url, "notes": notes,
                               "scope": scope, "answers_to": ",".join(aliases), "updated_at": db.now(),
-                              "saved_at": db.now()}
+                              "saved_at": db.now(), "spec": new_spec}
     if secret is not None and secret != "":
-        fields["secret"] = _enc(secret)
+        fields["secret"] = _enc_for(kind, secret)
+    elif drop_secret:
+        fields["secret"] = None
     if existing:
         db.update("vault", "name", name, fields)
     else:
         fields.update({"name": name, "created_at": db.now()})
         db.insert("vault", fields)
-    _known["at"] = 0.0
+    forget_known()
     _key_changed(name)
     return _public(db.q1("SELECT * FROM vault WHERE name=?", (name,)))
 
@@ -182,6 +371,9 @@ def _key_changed(name: str) -> None:
             browser_link.discovery_changed()
         except Exception:
             pass
+    elif name == "__openrouter_key":
+        from . import image_make
+        image_make.key_changed()
 
 
 def check_code(value: str | None, url: str | None) -> str | None:
@@ -199,20 +391,72 @@ def check_code(value: str | None, url: str | None) -> str | None:
     return None
 
 
+def check_mailbox(spec: Any, username: str | None, secret: str | None, existing: dict | None, *,
+                  url: str | None = "") -> str | None:
+    from . import mailbox
+    if str(url or "").strip():
+        return mailbox.WORDS["has_url"]
+    try:
+        sp = mailbox.normalize(spec if spec is not None else {})
+    except ValueError as e:
+        return str(e)
+    if sp["source"] == "hyperc_gmail":
+        try:
+            from .bot import google
+            ok = google.can_read()
+        except Exception:
+            ok = False
+        return None if ok else mailbox.WORDS["gmail_off"]
+    user = str(username or "").strip()
+    if not user:
+        return mailbox.WORDS["need_user"]
+    if not mailbox._ADDR_RE.match(user.lower()):
+        return mailbox.WORDS["bad_user"]
+    why = mailbox.address_refusal(user)
+    if why:
+        return why
+    from . import websearch
+    if websearch.private_address(f"https://{sp['host']}/"):
+        return mailbox.words("private_host", server=sp["host"])
+    if sp.get("smtp") and websearch.private_address(f"https://{sp['smtp'].partition(':')[0]}/"):
+        return mailbox.words("private_host", server=sp["smtp"].partition(":")[0])
+    has_old = bool(existing) and existing.get("kind") == "mailbox" and bool(existing.get("secret"))
+    if not (str(secret or "").strip() or has_old):
+        return mailbox.WORDS["need_secret"]
+    return None
+
+
 def set_url(name: str, url: str) -> dict | None:
     row = db.q1("SELECT * FROM vault WHERE name=?", (name,))
     if not row:
         return None
     _refuse_readonly(row)
+    if row["kind"] == "mailbox" and str(url or "").strip():
+        from . import mailbox
+        raise ValueError(mailbox.WORDS["has_url"])
+    if row["kind"] == "phone" and str(url or "").strip():
+        from . import phonebox
+        raise ValueError(phonebox.WORDS["has_url"])
+    if row["kind"] == "signin":
+        from . import signin
+        why = signin.check_recipe(name, spec_of(row), url)
+        if why:
+            raise ValueError(why)
     db.update("vault", "name", name, {"url": url, "updated_at": db.now(), "saved_at": db.now()})
-    _known["at"] = 0.0
+    forget_known()
     return _public(db.q1("SELECT * FROM vault WHERE name=?", (name,)))
+
+
+def set_phone_spec(name: str, spec: dict) -> None:
+    """What a phone's Test learned about its forwarding (phonebox._learned, its only caller): the entry's `spec` — its number, notes and who may use it stay."""
+    db.x("UPDATE vault SET spec=?, updated_at=?, saved_at=? WHERE name=? AND kind='phone'",
+         (json.dumps(spec, sort_keys=True, ensure_ascii=False), db.now(), db.now(), name))
 
 
 def delete(name: str) -> None:
     _refuse_readonly(db.q1("SELECT * FROM vault WHERE name=?", (name,)))
     db.x("DELETE FROM vault WHERE name=?", (name,))
-    _known["at"] = 0.0
+    forget_known()
     _key_changed(name)
 
 
@@ -220,7 +464,7 @@ def put_shared(name: str, *, kind: str, username: str = "", secret: str = "", ur
                origin: str, shared_by: str = "", group_name: str = "") -> dict:
     """The group vault's own writer (group_vault.py — never a route): a read-only entry opened from a group share, usable by every business (scope `*`)."""
     name = name.strip()
-    if not name or name.startswith("__") or kind not in KINDS or kind == "code" \
+    if not name or name.startswith("__") or kind not in KINDS or kind in ("code", "mailbox", "signin", "phone") \
             or not origin.startswith(GROUP_ORIGIN):
         raise ValueError("not a group-shared entry")
     existing = db.q1("SELECT * FROM vault WHERE name=?", (name,))
@@ -237,7 +481,7 @@ def put_shared(name: str, *, kind: str, username: str = "", secret: str = "", ur
     else:
         fields.update({"name": name, "scope": "*", "created_at": db.now()})
         db.insert("vault", fields)
-    _known["at"] = 0.0
+    forget_known()
     return _public(db.q1("SELECT * FROM vault WHERE name=?", (name,)))
 
 
@@ -247,7 +491,7 @@ def delete_shared(name: str) -> bool:
     if not is_shared(row):
         return False
     db.x("DELETE FROM vault WHERE name=?", (name,))
-    _known["at"] = 0.0
+    forget_known()
     return True
 
 
@@ -293,14 +537,221 @@ def get(name: str, *, business_id: str | None = None, run_id: str | None = None,
             for code, until in list(_generated.items()):
                 if until < now:
                     del _generated[code]
+    elif row["kind"] in ("mailbox", *VALUELESS_KINDS):
+        out["secret"] = ""
     else:
         out["secret"] = _dec(row["secret"])
     return out
 
 
+TOKEN_PART_MIN = 12
+
+
+def _token_part(x: Any) -> bool:
+    s = str(x or "").strip()
+    if len(s) < TOKEN_PART_MIN or "/" in s or ":" in s or "@" in s or any(c.isspace() for c in s):
+        return False
+    if any(c.isdigit() for c in s):
+        return True
+    return len(s) >= 16 and sum(c.isupper() for c in s) >= 2 and sum(c.islower() for c in s) >= 2
+
+
+_TOKEN_KEY_RE = re.compile(r"(?i)^(?:t|tk|s|k|h|c)$|token|secret|sig|nonce|otp|magic|auth|hash|ticket|jwt|code|key|"
+                           r"state|session|login")
+_ID_KEY_RE = re.compile(r"(?i)^(?:u|id|uid|user|username|login_?id|email|account|acct|customer|member|profile|org|"
+                        r"team|shop|store|seller|client|tenant|workspace|ref)(?:[_-]?id)?$")
+_ID_PATH_RE = re.compile(r"(?i)^(?:u|id|user|users|account|accounts|member|members|profile|profiles|customer|"
+                         r"customers|org|orgs|team|teams|shop|shops|store|stores|seller|sellers|workspace|workspaces)$")
+
+
+_TRACKING_KEY_RE = re.compile(r"(?i)^(?:utm_\w*|mc_[ce]id|_hs(?:enc|mi)|__hs\w*|gclid|gbraid|wbraid|dclid|fbclid|"
+                              r"msclkid|yclid|twclid|ttclid|li_fat_id|igshid|_ga|_gl|mkt_tok|vero_id|ck_subscriber_id|"
+                              r"oly_(?:enc|anon)_id|_ke|trk|trkid|cmpid|campaign\w*|ref_?src|source|medium)$")
+_BARE_ID_KEY_RE = re.compile(r"(?i)^(?:id|ref)$")
+
+
+def _worded_slug(s: str) -> bool:
+    pieces = [p for p in re.split(r"[-_.]+", s) if p]
+    return len(pieces) >= 2 and all(re.fullmatch(r"[a-z]+|\d+", p) for p in pieces)
+
+
+def token_parts(url: str) -> set[str]:
+    v = str(url or "").strip()
+    if not re.match(r"(?i)^https?://", v):
+        return set()
+    try:
+        parts = urllib.parse.urlsplit(v)
+    except ValueError:
+        return set()
+    keyed: set[str] = set()
+    other: set[str] = set()
+    bare: set[str] = set()
+    ids: set[str] = set()
+    qs = urllib.parse.parse_qsl(parts.query, keep_blank_values=False) + urllib.parse.parse_qsl(parts.fragment)
+    for k, x in qs:
+        x, k = x.strip(), k.strip()
+        if _TRACKING_KEY_RE.match(k) or not _token_part(x):
+            continue
+        if _BARE_ID_KEY_RE.match(k):
+            bare.add(x)
+        elif _ID_KEY_RE.match(k):
+            ids.add(x)
+        elif _TOKEN_KEY_RE.search(k):
+            keyed.add(x)
+        elif not _worded_slug(x):
+            other.add(x)
+    segs = [urllib.parse.unquote(s).strip() for s in parts.path.split("/")]
+    for i, x in enumerate(segs):
+        if _token_part(x):
+            if i and _ID_PATH_RE.match(segs[i - 1]):
+                ids.add(x)
+            elif not _worded_slug(x):
+                other.add(x)
+    if parts.fragment and "=" not in parts.fragment and _token_part(parts.fragment.strip()) \
+            and not _worded_slug(parts.fragment.strip()):
+        other.add(parts.fragment.strip())
+    out = keyed | other
+    if not keyed:
+        out |= bare
+    if not out:
+        out |= ids
+    if out:
+        try:
+            users = {str(r["username"] or "").strip() for r in db.q("SELECT username FROM vault WHERE kind='login'")}
+        except Exception:
+            users = set()
+        out -= users
+    return out
+
+
+def remember_generated(value: str, ttl: float) -> None:
+    v = str(value or "").strip()
+    if len(v) < SECRET_MIN:
+        return
+    vals = {v} | token_parts(v)
+    now = time.time()
+    with _known_lock:
+        for k, until in list(_generated.items()):
+            if until < now:
+                del _generated[k]
+        for x in vals:
+            _generated[x] = max(_generated.get(x, 0.0), now + float(ttl))
+
+
+_business_codes: dict[str, dict[str, float]] = {}
+
+
+def remember_business_code(business_id: str | None, value: str, ttl: float) -> None:
+    v = str(value or "").strip()
+    if not v or not business_id:
+        return
+    now = time.time()
+    with _known_lock:
+        for b, codes in list(_business_codes.items()):
+            for k, until in list(codes.items()):
+                if until < now:
+                    del codes[k]
+            if not codes:
+                del _business_codes[b]
+        box = _business_codes.setdefault(business_id, {})
+        box[v] = max(box.get(v, 0.0), now + float(ttl))
+
+
+def business_codes(business_id: str | None) -> list[str]:
+    """This business's short mailed codes still masked (remember_business_code)."""
+    now = time.time()
+    with _known_lock:
+        return sorted((v for v, until in (_business_codes.get(business_id or "") or {}).items() if until > now),
+                      key=len, reverse=True)
+
+
+def all_business_codes() -> list[str]:
+    """Every business's short mailed codes still masked — for the install-level dumps (support bundles, contracts), where masking a code that lives CODE_TTL_S is harmless."""
+    now = time.time()
+    with _known_lock:
+        return sorted({v for codes in _business_codes.values() for v, until in codes.items() if until > now},
+                      key=len, reverse=True)
+
+
+def redact_business(v: Any, business_id: str | None, mask: str = MASK) -> Any:
+    """`v` (a JSON-like value: a browser result) with this business's short mailed codes masked, each as a whole token of letters and digits (`_known_re`)."""
+    codes = business_codes(business_id)
+    if not codes:
+        return v
+
+    def one(x: Any) -> Any:
+        if isinstance(x, str):
+            for c in codes:
+                if c in x:
+                    x = _known_re(c).sub(mask, x)
+            return _spaced_sub(x, codes, mask)
+        if isinstance(x, list):
+            return [one(y) for y in x]
+        if isinstance(x, dict):
+            return {k: one(y) for k, y in x.items()}
+        return x
+    return one(v)
+
+
+def contains_business_code(text: str, business_id: str | None) -> bool:
+    """Whether `text` holds one of this business's short mailed codes (a robot typing the code it was never shown)."""
+    codes = business_codes(business_id)
+    return bool(text) and isinstance(text, str) and (any(c in text and _known_re(c).search(text) for c in codes)
+                                                     or _spaced_has(text, codes))
+
+
+AUDIT_DETAIL_KEYS = ("sender_site", "page_host", "verified", "outcome", "server", "boxes",
+                     "via")
+
+
+def audit_row(name: str, action: str, *, business_id: str | None = None, run_id: str | None = None,
+              detail: dict | None = None) -> None:
+    d = {}
+    for k, v in (detail or {}).items():
+        if k not in AUDIT_DETAIL_KEYS:
+            continue
+        if isinstance(v, (bool, int, float)) or v is None:
+            d[k] = v
+        else:
+            d[k] = redact(str(v))[:80]
+    db.insert("vault_audit", {"ts": db.now(), "name": name, "action": action, "business_id": business_id,
+                              "run_id": run_id, "detail": json.dumps(d, sort_keys=True) if d else ""})
+
+
+def mailbox_read(name: str, *, business_id: str | None, run_id: str | None = None, sender_site: str,
+                 to: str | list[str], since: float, want: str = "code", site: str | None = None, final: bool = False,
+                 started: float | None = None, mode: str = "signin", senders: Any = None, names: Any = None,
+                 asked: bool = False) -> dict | None:
+    if not business_id:
+        raise ValueError("a mailbox is read only for a business")
+    r = resolve(name, business_id)
+    row = r["row"]
+    if r["via"] == "ambiguous" or not row or row["kind"] != "mailbox" or row["name"].startswith("__") \
+            or not _in_scope(row, business_id):
+        return None
+    from . import mailbox
+    sp = spec_of(row)
+    box = mailbox.box_id(sp, row.get("username"))
+    if mode != "signin":
+        got = mailbox.fetch(sp, row.get("username") or "", secret(row["name"]), sender_site=sender_site, to=to,
+                            since=since, want=want, name=box, site=site, final=final, started=started, mode=mode,
+                            senders=senders, names=names, asked=asked)
+    elif sp.get("source") == "hyperc_gmail":
+        got = mailbox.fetch_gmail(sender_site, to, since, want, name=box, site=site, started=started)
+    else:
+        got = mailbox.fetch(sp, row.get("username") or "", secret(row["name"]), sender_site=sender_site, to=to,
+                            since=since, want=want, name=box, site=site, final=final, started=started)
+    value = got.get(want)
+    if value and len(str(value)) < SECRET_MIN:
+        remember_business_code(business_id, value, mailbox.CODE_TTL_S)
+    elif value:
+        remember_generated(value, mailbox.CODE_TTL_S)
+    return {**got, "name": row["name"], "box": box}
+
+
 def secret(name: str) -> str:
-    row = db.q1("SELECT secret FROM vault WHERE name=?", (name,))
-    return _dec(row["secret"]) if row else ""
+    row = db.q1("SELECT kind, secret FROM vault WHERE name=?", (name,))
+    return _dec_for(row["kind"], row["secret"]) if row else ""
 
 
 def audit(limit: int = 100) -> list[dict]:
@@ -488,14 +939,66 @@ def _shadowed(business_id: str, rows: list[dict]) -> set[str]:
 
 def robot_entries(business_id: str) -> list[dict]:
     ents = list_entries(business_id=business_id)
-    keep = ("name", "kind", "username", "url", "notes", "has_secret")
-    out = [{k: e[k] for k in keep} for e in ents]
+    rows = db.q("SELECT * FROM vault") if any(e.get("kind") == "signin" for e in ents) else None
+    out = [robot_row(e, business_id, rows) for e in ents]
     have = {e["name"] for e in ents}
     for e in ents:
         for a in e.get("answers_to") or []:
             if a not in have:
                 have.add(a)
-                out.append({**{k: e[k] for k in keep}, "name": a, "uses": e["name"]})
+                out.append({**robot_row(e, business_id, rows), "name": a, "uses": e["name"]})
+    return out
+
+
+def review_mailboxes(apply: bool) -> list[dict]:
+    from . import mailbox
+    out = []
+    for r in db.q("SELECT name, username, secret, spec FROM vault WHERE kind='mailbox'"):
+        sp = spec_of(r)
+        try:
+            sp = mailbox.normalize(sp)
+        except ValueError as e:
+            out.append({"name": r["name"], "problem": mailbox.words("review_bad_settings", name=r["name"]),
+                        "evidence": str(e)[:200], "fix": mailbox.WORDS["review_bad_settings_fix"],
+                        "applied": False})
+            continue
+        if sp["source"] == "hyperc_gmail" and (r.get("secret") or r.get("username")):
+            if apply:
+                db.update("vault", "name", r["name"], {"secret": None, "username": ""})
+                forget_known()
+            what = "both" if r.get("secret") and r.get("username") else "address" if r.get("username") else "password"
+            out.append({"name": r["name"], "problem": mailbox.words("review_gmail_held", name=r["name"]),
+                        "evidence": mailbox.words("review_gmail_held_evidence",
+                                                  what=mailbox.WORDS[f"review_gmail_held_{what}"]),
+                        "fix": mailbox.WORDS["review_gmail_held_fix"], "applied": apply})
+            continue
+        if r.get("secret") and not _sealed_ok(r["secret"]):
+            plain = _dec(r["secret"])
+            if apply and plain:
+                db.update("vault", "name", r["name"], {"secret": _enc_for("mailbox", plain)})
+                forget_known()
+            out.append({"name": r["name"], "problem": mailbox.words("review_unsealed", name=r["name"]),
+                        "evidence": mailbox.WORDS["review_unsealed_plain" if plain else "review_unsealed_nokey"],
+                        "fix": mailbox.WORDS["review_unsealed_fix" if plain else "review_unsealed_report"],
+                        "applied": bool(apply and plain)})
+    return out
+
+
+ROBOT_KEYS = ("name", "kind", "username", "url", "notes", "has_secret")
+
+
+def robot_row(e: dict, business_id: str | None = None, rows: list[dict] | None = None) -> dict:
+    out = {k: e.get(k) for k in ROBOT_KEYS}
+    if e.get("kind") == "mailbox":
+        from . import mailbox
+        out["spec"] = {"server": mailbox.server_label(spec_of(e))}
+    elif e.get("kind") == "signin":
+        from . import signin
+        out["spec"] = signin.steps_for(e, business_id, rows) if business_id else {"steps": [], "ready": False}
+    elif e.get("kind") == "phone":
+        from . import phonebox
+        st = phonebox.state(e)
+        out.update(username="", spec={"state": st["state"], "ready": st["ok"], "words": st["words"]})
     return out
 
 
@@ -567,18 +1070,57 @@ def forget_business(bid: str) -> None:
 
 
 KNOWN_TTL = 300
-_known: dict[str, Any] = {"at": 0.0, "values": []}
+KNOWN_READS = 3
+_known: dict[str, Any] = {"at": 0.0, "values": [], "gen": 0}
 _known_lock = threading.Lock()
 _generated: dict[str, float] = {}
+KNOWN_SOURCES = ("identity", "registration_records")
+
+
+def forget_known() -> None:
+    with _known_lock:
+        _known["at"] = 0.0
+        _known["gen"] = known_gen() + 1
+
+
+def known_gen() -> int:
+    return int(_known.get("gen") or 0)
+
+
+def _more_known() -> set[str]:
+    """The values of KNOWN_SOURCES (an SSN, an EIN …)."""
+    out: set[str] = set()
+    for name in KNOWN_SOURCES:
+        try:
+            import importlib
+            out |= set(importlib.import_module(f".{name}", __package__).secret_values())
+        except Exception as e:
+            print(f"[vault] {name}'s values are not masked: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+    return {v for v in out if len(v) >= SECRET_MIN}
 
 
 def known_values() -> list[str]:
+    for _ in range(KNOWN_READS):
+        with _known_lock:
+            if _known["at"] and time.time() - _known["at"] < KNOWN_TTL:
+                return sorted(set(_known["values"]) | {v for v, until in _generated.items() if until > time.time()}, key=len, reverse=True)
+            gen = known_gen()
+        read = _read_known()
+        if read is None:
+            return []
+        with _known_lock:
+            if known_gen() == gen:
+                _known.update(at=time.time(), values=read[0], codes=read[1])
+                break
     with _known_lock:
-        if _known["at"] and time.time() - _known["at"] < KNOWN_TTL:
-            return sorted(set(_known["values"]) | {v for v, until in _generated.items() if until > time.time()}, key=len, reverse=True)
+        return sorted(set(read[0]) | {v for v, until in _generated.items() if until > time.time()}, key=len, reverse=True)
+
+
+def _read_known() -> tuple[list[str], list[str]] | None:
+    """(the values, the checkout codes) as they are stored now; None when they cannot be read."""
     try:
         rows = db.q("SELECT name, kind, secret FROM vault")
-        vals = sorted({v.strip() for v, k in ((_dec(r["secret"]), r["kind"]) for r in rows
+        vals = sorted({v.strip() for v, k in ((_dec_for(r["kind"], r["secret"]), r["kind"]) for r in rows
                                              if not r["name"].startswith("__")
                                              or r["name"].startswith("__ugs_secret_"))
                        if v and (len(v.strip()) >= SECRET_MIN or (k == "code" and v.strip()))}, key=len, reverse=True)
@@ -589,21 +1131,24 @@ def known_values() -> list[str]:
                     seeds.add(totp.parse(_dec(r["secret"]))["seed"])
                 except ValueError:
                     pass
-        vals = sorted(set(vals) | seeds, key=len, reverse=True)
+        spaced = {re.sub(r"\s+", "", _dec_for(r["kind"], r["secret"])) for r in rows
+                  if r["kind"] == "mailbox" and not r["name"].startswith("__")}
+        parts = {v for r in rows if r["name"] in LISTING_ENTRIES
+                 for v in _dec_for(r["kind"], r["secret"]).split() if len(v) >= 16 or len(v) >= 8 and re.search(r"\d", v)}
+        vals = sorted(set(vals) | seeds | {v for v in spaced if len(v) >= SECRET_MIN} | parts | _more_known(), key=len,
+                      reverse=True)
         codes = sorted({_dec(r["secret"]).strip() for r in rows if r["kind"] == "code" and not r["name"].startswith("__")}
                        - {""}, key=len, reverse=True)
     except Exception:
-        return []
-    with _known_lock:
-        _known.update(at=time.time(), values=vals, codes=codes)
-        return sorted(set(vals) | {v for v, until in _generated.items() if until > time.time()}, key=len, reverse=True)
+        return None
+    return vals, codes
 
 
 def code_values() -> list[str]:
     """The stored checkout codes (kind `code`), longest first — masked everywhere whatever their length (support._secret_values, contract._secrets take them too)."""
     known_values()
     with _known_lock:
-        return list(_known.get("codes") or [])
+        return sorted(set(_known.get("codes") or []), key=len, reverse=True)
 
 
 def _known_re(s: str) -> re.Pattern:
@@ -616,11 +1161,17 @@ def _known_re(s: str) -> re.Pattern:
 
 
 def _cloud_values() -> list[str]:
+    out: list[str] = []
+    try:
+        from . import image_make
+        out += image_make.secret_values()
+    except Exception:
+        pass
     try:
         from . import cloud_browser
-        return [v for v in cloud_browser.secret_values() if len(v) >= SECRET_MIN]
+        return out + [v for v in cloud_browser.secret_values() if len(v) >= SECRET_MIN]
     except Exception:
-        return []
+        return out
 
 
 _ENC_CACHE: dict[str, tuple[re.Pattern, str] | None] = {}
@@ -644,10 +1195,50 @@ def _encoded_re(s: str) -> tuple[re.Pattern, str] | None:
         body = "".join(parts)
         probe = max(re.findall(r"[A-Za-z0-9]+", s) or [""], key=len)
         pat = (re.compile(rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])" if len(s) < SECRET_MIN else body), probe)
-    if len(_ENC_CACHE) > 512:
+    if len(_ENC_CACHE) > 4096:
         _ENC_CACHE.clear()
     _ENC_CACHE[s] = pat
     return pat
+
+
+_SPACED_SEP = r"[\s\-·•|/.]"
+SPACED_SEP_MAX = 3
+_SPACED_CACHE: dict[str, re.Pattern | None] = {}
+
+
+def _spaced_re(s: str) -> re.Pattern | None:
+    if s in _SPACED_CACHE:
+        return _SPACED_CACHE[s]
+    pat = None
+    if 4 <= len(s) <= 8 and s.isascii() and s.isalnum():
+        sep = f"{_SPACED_SEP}{{0,{SPACED_SEP_MAX}}}"
+        body = sep.join(re.escape(c) for c in s)
+        behind = "".join(f"(?<!\\d{_SPACED_SEP}{{{n}}})" for n in range(1, SPACED_SEP_MAX + 1))
+        pat = re.compile(rf"(?<![A-Za-z0-9]){behind}{body}(?![A-Za-z0-9])(?!{_SPACED_SEP}{{1,{SPACED_SEP_MAX}}}\d)")
+    if len(_SPACED_CACHE) > 512:
+        _SPACED_CACHE.clear()
+    _SPACED_CACHE[s] = pat
+    return pat
+
+
+def _live_codes() -> list[str]:
+    now = time.time()
+    with _known_lock:
+        return [v for v, until in _generated.items() if until > now and len(v) <= 8 and v.isascii() and v.isalnum()]
+
+
+def _spaced_sub(text: str, codes: list[str], mask: str) -> str:
+    for c in codes:
+        if c[0] in text and c[-1] in text:
+            pat = _spaced_re(c)
+            if pat is not None:
+                text = pat.sub(mask, text)
+    return text
+
+
+def _spaced_has(text: str, codes: list[str]) -> bool:
+    return any(c[0] in text and c[-1] in text and (pat := _spaced_re(c)) is not None and pat.search(text)
+               for c in codes)
 
 
 def _redact(text: str, mask: str, cloud: list[str]) -> str:
@@ -661,7 +1252,7 @@ def _redact(text: str, mask: str, cloud: list[str]) -> str:
             enc = _encoded_re(s)
             if enc is not None and enc[1] in text:
                 text = enc[0].sub(mask, text)
-    return text
+    return _spaced_sub(text, _live_codes(), mask) if _generated else text
 
 
 def redact(text: str, mask: str = MASK) -> str:
@@ -683,9 +1274,8 @@ def redact_deep(v: Any, mask: str = MASK, _cloud: list[str] | None = None) -> An
 
 
 def contains_known(text: str) -> bool:
-    """Whether `text` holds a stored value (a robot typing or evaluating a password it read)."""
-    return bool(text) and isinstance(text, str) and any(s in text and _known_re(s).search(text)
-                                                        for s in known_values())
+    return bool(text) and isinstance(text, str) and (any(s in text and _known_re(s).search(text)
+                                                         for s in known_values()) or _spaced_has(text, _live_codes()))
 
 
 def looks_like_key(text: str) -> bool:
@@ -729,11 +1319,42 @@ def guess_kind(name: str, why: str = "") -> str:
     """A request that does not say its kind: a login when its words speak of one, else an API key."""
     if re.search(r"(?i)\b(?:2fa|totp|authenticator)\b", f"{name} {why}"):
         return "totp"
+    if _phone_words(name, why):
+        return "phone"
+    text = f"{name} {why}"
+    if not re.search(r"(?i)\bsmtp\b", text) and (
+            re.search(r"(?i)\b(imap|mailbox)\b", text) or
+            (re.search(r"(?i)\b(inbox|app password)\b", text) and
+             re.search(r"(?i)\b(codes?|verification|verify|otp|one[\s-]?time|magic link|sign[\s-]?in link)\b", text))):
+        return "mailbox"
     return "login" if re.search(r"(?i)log[\s-]?in|sign[\s-]?in|password|account|username|e-?mail",
                                 f"{name} {why}") else "api_key"
 
 
+def _phone_words(name: str, why: str) -> bool:
+    text = re.sub(r"[_\-]+", " ", f"{name} {why}")
+
+    def has(words_: str) -> bool:
+        return bool(re.search(rf"(?i)\b(?:{words_})\b", text))
+    return has(r"(?:tele|cell|mobile )?phones?|(?:mobile|cell|sms) number") and \
+        has(r"codes?|sms|texts|texted|text messages?|verification|verify|otp|one time") and \
+        not has(r"api|key|token|secret|sid|twilio|webhook|smtp|imap|mailbox|inbox|app password|username|bot|"
+                r"(?<!one time )passwords?|log ?in(?! (?:codes?|texts?|sms))")
+
+
 def _fill(kind: str) -> str:
+    if kind == "mailbox":
+        from . import mailbox
+        lab = mailbox.WORDS["labels"]
+        return (f"choose the **{lab['preset']}**, fill **{lab['username']}** and **{lab['secret']}** (an app password "
+                "your provider creates — never your main password)")
+    if kind == "signin":
+        return ("add each step with **+ Add step** and choose its saved entry (or **+ new**; the steps hold no "
+                "password themselves)")
+    if kind == "phone":
+        from . import phonebox
+        lab = phonebox.WORDS["labels"]
+        return f"fill **{lab['username']}** and choose who reads its texts"
     return {"totp": "paste the authenticator setup key or setup link into **Password / key / secret**, or choose **Import QR image**",
             "login": "fill **Username / login** and **Password / key / secret**",
             "code": "put the code into **Password / key / secret** and the site's address into **URL**",
@@ -762,6 +1383,9 @@ def signup_link(url: str) -> dict:
 
 
 def _task_kind(t: dict) -> str:
+    from . import market_access
+    if market_access.holds_key(t.get("vault_name"), t.get("business_id")):
+        return ""
     k = _vault_query(t).get("kind", "")
     return k if k in KINDS else ""
 
@@ -799,11 +1423,22 @@ def _site_of(t: dict) -> str:
 
 
 def _has_value(row: dict) -> bool:
+    if row.get("kind") == "mailbox":
+        sp = spec_of(row)
+        return sp.get("source") == "hyperc_gmail" or (bool(row.get("secret") or row.get("has_secret"))
+                                                       and bool(sp.get("host")))
+    if row.get("kind") == "signin":
+        return bool(spec_of(row).get("steps"))
+    if row.get("kind") == "phone":
+        from . import phonebox
+        return phonebox.state(row)["ok"]
     return bool(row.get("secret")) or (row.get("kind") == "note" and bool(row.get("notes")))
 
 
 def _has_any(row: dict) -> bool:
-    return bool(row.get("secret") or row.get("username") or row.get("notes"))
+    if row.get("kind") == "phone":
+        return _has_value(row)
+    return bool(row.get("secret") or row.get("username") or row.get("notes") or spec_of(row))
 
 
 def _state_of(r: dict, business_id: str | None) -> str:
@@ -846,13 +1481,36 @@ def met(name: str, business_id: str | None) -> dict | None:
 
 
 def _stored(row: dict) -> str:
+    if row.get("kind") == "mailbox":
+        sp = spec_of(row)
+        if sp.get("source") == "hyperc_gmail":
+            return "the HyperC Gmail connector"
+        parts = [w for k, w in (("username", "address"), ("secret", "app password"), ("server", "server"),
+                                ("notes", "notes"))
+                 if (sp.get("host") if k == "server" else row.get(k)) or (k == "secret" and row.get("has_secret"))]
+        return ", ".join(parts) or "nothing"
+    if row.get("kind") == "signin":
+        n = len(spec_of(row).get("steps") or [])
+        return (f"{n} step{'s' if n != 1 else ''}" if n else "no steps") + (", url" if row.get("url") else "")
+    if row.get("kind") == "phone":
+        from . import phonebox
+        return "the number; " + phonebox.state(row)["words"]
     parts = [w for k, w in (("username", "username"), ("secret", "secret"), ("url", "url"), ("notes", "notes"))
              if row.get(k) or (k == "secret" and row.get("has_secret"))]
     return ", ".join(parts) or "nothing"
 
 
 def _how(name: str, row: dict) -> str:
-    has_secret = bool(row.get("secret") or row.get("has_secret"))
+    if row.get("kind") == "mailbox":
+        from . import mailbox
+        return mailbox.words("robot_get", name=name) + "."
+    if row.get("kind") == "signin":
+        from . import signin
+        return signin.words("robot_signin_how", name=name) + "."
+    if row.get("kind") == "phone":
+        from . import phonebox
+        return phonebox.words("manual_robot" if phonebox.state(row)["how"] == "manual" else "robot_get", name=name) + "."
+    has_secret =bool(row.get("secret") or row.get("has_secret"))
     if not has_secret and row.get("notes") and row.get("kind") != "login":
         return f"Read it with `hcb vault get \"{name}\" --field notes`."
     if row.get("kind") == "login" and not has_secret:
@@ -900,6 +1558,8 @@ REQUEST_WORDS = {
     "own": "Fill in “{biz}”'s own instead",
     "own_tip": ("Another account: a new entry only “{biz}” may use, answering to “{name}” — its robots read that "
                 "one when they ask for “{name}”"),
+    "test_refused": ("The test of the sign-in steps says the site did not accept the saved {kw} “{name}”. Check it, "
+                     "enter the new {what} — {fill} — and press Save, then test the steps again."),
     "use": "Or use an entry you saved already:",
     "use_button": "Use it for “{biz}”",
     "use_tip": ("That entry answers to “{name}” from now on (for every business it is usable by) and “{biz}” may use "
@@ -952,7 +1612,8 @@ def request_view(t: dict) -> dict:
         state = "to replace"
     kw = KIND_WORDS.get(kind, "credential")
     fill = _fill(kind).replace("**", "")
-    what = {"login": "password", "api_key": "key", "code": "code"}.get(kind, "value")
+    what = {"login": "password", "api_key": "key", "code": "code", "mailbox": "app password",
+            "signin": "steps", "phone": "number"}.get(kind, "value")
     is_task = bool(t.get("id"))
     who = f"The robot of “{biz}”" if biz else "A robot"
     scope = None
@@ -961,6 +1622,8 @@ def request_view(t: dict) -> dict:
         banner = (f"“{name}” is saved" + (f" for “{biz}”" if biz else "") + ". "
                   + ("The robot was told and continues by itself." if is_task and t.get("status") != "open"
                      else "The robot reads it from here."))
+    elif state == "to replace" and not is_task:
+        banner = REQUEST_WORDS["test_refused"].format(kw=kw, name=name, what=what, fill=fill)
     elif state == "to replace":
         banner = (f"{who} says the saved {kw} “{name}” does not work (refused or expired). Enter the new {what} — "
                   f"{fill}, then press Save; the robot continues by itself.")
@@ -982,8 +1645,18 @@ def request_view(t: dict) -> dict:
     elif state == "other scope":
         banner = (f"An entry “{name}” is saved, but only for other businesses — add this business to “Usable by” "
                   "(or tick “All businesses”) and press Save.")
+    elif state == "empty" and row.get("kind") == "phone":
+        from . import phonebox
+        banner = phonebox.words("request_untested", name=name, why=phonebox.state(row)["words"])
     elif state == "empty":
         banner = f"“{name}” is saved without its {what} — {fill}, then press Save."
+    elif is_task and kind == "signin":
+        from . import signin
+        dq = _vault_query(t).get("draft", "")
+        d = signin.draft(int(dq)) if dq.isdigit() else None
+        banner = (signin.words("request_rec", site=d.get("site") or "", name=name)
+                  if d and d.get("source") == "recording" and d.get("site")
+                  else signin.words("request_robot", who=who, name=name))
     elif is_task:
         banner = (f"{who} asks for the {kw} “{name}”. {fill[0].upper()}{fill[1:]} below, then press Save — the "
                   "name is filled in. The robot reads it from here and continues by itself; the value is never "
@@ -1002,19 +1675,36 @@ def request_view(t: dict) -> dict:
     if is_task:
         why = t.get("title") or "" if t.get("list") == "question" else \
             str(t.get("body") or "").split(_PRESS, 1)[0].strip()
+    focus = "username" if kind == "login" and not (row and row.get("username")) else "secret"
+    if kind == "signin":
+        focus = "steps"
+    if kind == "phone":
+        focus = "username"
+    how = None
+    if kind == "mailbox":
+        from . import mailbox
+        sp = spec_of(row) if row and state != "other scope" else {}
+        if not sp.get("host") and sp.get("source") != "hyperc_gmail":
+            focus = "server"
+        p = mailbox.preset_for(sp.get("host"))
+        if p and p.get("how"):
+            how = {"text": p["how"], "link": p.get("link") or ""}
     return {
         "name": name, "asked": asked, "kind": kind, "business_id": bid, "task_id": t.get("id"), "state": state,
-        "action": {"label": ACTION_LABEL, "url": link(asked, kind, bid, t.get("id"), is_replace(t), url=_site_of(t)),
+        "action": {"label": ACTION_LABEL, "url": link(asked, kind, bid, t.get("id"), is_replace(t), url=_site_of(t))
+                   + (f"&draft={int(dq)}" if kind == "signin" and (dq := _vault_query(t).get("draft", "")).isdigit()
+                      else ""),
                    "tip": f"Open the Vault page with “{name}” filled in — enter the {kw} there; the robot continues by "
                           "itself once it is saved"},
         "banner": banner, "why": why[:600],
-        "focus": "username" if kind == "login" and not (row and row.get("username")) else "secret",
+        "focus": focus, "how": how,
         "scope": scope, "same": same, "own": own, "use": use,
         "edit": state not in ("other scope", "ambiguous") or not b,
-        "url": signup, "signup": signup_link(signup) if signup else None,
+        "url": signup, "signup": signup_link(signup) if signup and kind not in ("signin", "mailbox", "phone") else None,
         "entry": _public(row) if row and state != "other scope" else (_public(row) if row and not b else None),
         "back": {"label": f"Back to the tasks of “{biz}”",
-                 "url": f"#/b/{bid}/tasks" + (f"?q={int(t['id'])}" if is_task else "")} if b else None,
+                 "url": f"#/b/{bid}/tasks" + (f"?q={int(t.get('id') or t['from_task'])}"
+                                              if is_task or t.get("from_task") else "")} if b else None,
         "browser": {"label": "Or log in yourself in the robot's browser",
                     "tip": "Opens the robot's browser on the site — log in there, then press “Give back to the robot”",
                     "url": f"#/b/{bid}/browser?open={_pct(signup)}"
@@ -1023,16 +1713,30 @@ def request_view(t: dict) -> dict:
     }
 
 
-def browser_login_answer(name: str) -> str:
-    """The answer to a credential question when the member logged in in the robot's browser instead."""
-    return (f"The member logged in in the browser themselves instead of saving “{name}” in the vault — the session "
-            "is in this business's browser profile: `hcb browser open` the site and check with `hcb browser text` "
-            "that you are logged in (no password to type).")
+def credential_task(bid: str, tid: Any) -> dict | None:
+    try:
+        t_id = int(tid)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not bid or not 0 < t_id < 2 ** 63:
+        return None
+    return db.q1("SELECT id, vault_name FROM tasks WHERE id=? AND business_id=? AND list='question' AND status='open' "
+                 "AND vault_name!=''", (t_id, bid))
+
+
+def browser_login_answer(name: str, recorded: bool = False) -> str:
+    out = (f"The member logged in in the browser themselves instead of saving “{name}” in the vault — the session "
+           "is in this business's browser profile: `hcb browser open` the site and check with `hcb browser text` "
+           "that you are logged in (no password to type).")
+    if recorded:
+        from . import browser_session
+        out += " " + browser_session.WORDS["recorded"]
+    return out
 
 
 def saved_words(done: list[dict]) -> str:
     """The toast after the member saves an entry on the Vault page."""
-    if any(d["list"] == "question" for d in done):
+    if any(d["list"] == "question" or d.get("resumed") for d in done):
         return "Saved — the robot that waited for it continues"
     if done:
         return "Saved — its checklist item is done; the robot uses it from its next step"
@@ -1054,7 +1758,7 @@ def answer_refusal(t: dict) -> str:
 
 
 def fulfil(name: str, *, business_id: str | None = None,
-           answer_fn: Callable[[int, str], None] | None = None) -> list[dict]:
+           answer_fn: Callable[[int, str], None] | None = None, by: str = "the member saved") -> list[dict]:
     from . import events
     name = (name or "").strip()
     if not name or name.startswith("__"):
@@ -1076,15 +1780,21 @@ def fulfil(name: str, *, business_id: str | None = None,
         if not row or row["name"].startswith("__") or not _in_scope(row, bid) or not _has_any(row) or _stale(row, t):
             continue
         if t["list"] == "checklist":
+            if row.get("kind") == "signin":
+                from . import signin
+                if signin.draft_open_for_task(t["id"]):
+                    continue
             with db._write_lock:
                 cur = db.q1("SELECT status FROM tasks WHERE id=?", (t["id"],))
                 if not cur or cur["status"] != "open":
                     continue
                 db.x("UPDATE tasks SET status='done', updated_at=? WHERE id=?", (time.time(), t["id"]))
-            events.emit("user", f"the member saved “{row['name']}” in the vault — checklist item #{t['id']} is "
+            events.emit("user", f"{by} “{row['name']}” in the vault — checklist item #{t['id']} is "
                         "done", business_id=bid)
             events.state(bid, "checklist")
             events.state(bid, "tasks")
+            if asked in LISTING_ENTRIES:
+                events.state(bid, "pictures")
             out.append({"id": t["id"], "list": "checklist", "business_id": bid, "title": t["title"], "answer": ""})
             continue
         ans = answer_text(asked, row)
@@ -1103,4 +1813,6 @@ def fulfil(name: str, *, business_id: str | None = None,
             events.emit("user", f"answer to “{t['title']}”: {ans}", business_id=bid)
             events.state(bid, "tasks")
         out.append({"id": t["id"], "list": "question", "business_id": bid, "title": t["title"], "answer": ans})
-    return out
+    from . import vault_waits
+    went = vault_waits.after_save({d["business_id"] for d in out}, business_id)
+    return [{**d, "resumed": True} if d["business_id"] in went else d for d in out]

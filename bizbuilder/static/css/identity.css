@@ -1,0 +1,47 @@
+
+.idn-slot > .card { margin-top: 0; }
+.idn-slot:not(:first-child) > .card { margin-top: 14px; }
+.pagehead + .idn-slot > .card { margin-top: 0; }
+.idn-slot + .card { margin-top: 14px; }
+.idn-card p, .idn-card .hint, .idn-card summary, .idn-used { overflow-wrap: anywhere; }
+.idn-card .row { flex-wrap: wrap; align-items: center; }
+.idn-tabs { gap: .4rem; margin: 0 0 .7rem; }
+.idn-tabs .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.idn-tabs .idn-on { border-color: var(--gold); color: var(--gold2); background: var(--gold-bg); }
+.idn-who { margin: 0 0 .8rem; }
+.idn-orphan { margin: 0 0 .5rem; }
+
+.idn-group { border: 1px solid var(--line); border-radius: 9px; margin: .5rem 0; min-width: 0; }
+.idn-group > summary { cursor: pointer; padding: .55rem .75rem; display: flex; flex-wrap: wrap; gap: .1rem .7rem; align-items: baseline; }
+.idn-group > summary::before { content: "▸"; color: var(--ink3); flex: none; }
+.idn-group[open] > summary::before { content: "▾"; }
+.idn-group > summary::-webkit-details-marker { display: none; }
+.idn-gname { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.idn-gstate { min-width: 0; overflow-wrap: anywhere; }
+.idn-gbody { padding: .1rem .75rem .7rem; min-width: 0; }
+
+.idn-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 0 .9rem; min-width: 0; }
+.idn-field { min-width: 0; }
+.idn-field input, .idn-field select { max-width: 100%; min-width: 0; }
+.idn-card input[type=date] { color-scheme: dark; width: 100%; background: var(--bg2); border: 1px solid var(--line2);
+  border-radius: 8px; padding: .5rem .65rem; outline: none; }
+.idn-card input[type=file] { color-scheme: dark; width: 100%; font-size: .84rem; }
+.idn-field [aria-invalid="true"], .idn-field input[type=date][aria-invalid="true"] { border-color: var(--red); }
+.idn-dots { -webkit-text-security: disc; }
+.idn-secret { display: flex; gap: .35rem; align-items: center; min-width: 0; }
+.idn-secret input { flex: 1 1 auto; }
+.idn-eye { flex: none; }
+.idn-link { border: 0; background: none; padding: 0; color: var(--gold2); cursor: pointer; font-size: inherit; }
+.idn-link:hover { text-decoration: underline; }
+.idn-link:focus-visible { outline: 2px solid var(--gold2); outline-offset: 2px; }
+.idn-notice { border-left: 3px solid var(--gold); background: var(--gold-bg); border-radius: 6px; padding: .5rem .7rem; margin: 0 0 .7rem; color: var(--ink2); overflow-wrap: anywhere; }
+
+.idn-docs { margin-bottom: .8rem; }
+.idn-doc { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .8rem; border-top: 1px solid var(--line); padding: .35rem 0; }
+.idn-doc > b { font-weight: 600; overflow-wrap: anywhere; }
+.idn-doc > .btn { margin-left: auto; }
+.idn-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 0 .9rem; align-items: end; min-width: 0; }
+.idn-pick input, .idn-pick select { max-width: 100%; min-width: 0; }
+.idn-need-doc { border-top: 1px solid var(--line); padding-top: .6rem; margin-top: .3rem; }
+.idn-used { margin: .2rem 0; }
+.idn-end { margin-top: .6rem; }

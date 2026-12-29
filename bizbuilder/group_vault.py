@@ -187,6 +187,8 @@ WORDS = {
     "bad_entry": "That entry isn't in your Vault.",
     "internal": "That is one of the app's own entries — it can't be shared.",
     "code": "A checkout code is never shared.",
+    "mailbox": "A mailbox or sign-in steps are never shared (each member keeps their own).",
+    "phone": "A phone number is never shared (each member keeps their own).",
     "shared_in": "That password was shared with you — only its owner shares it.",
     "no_secret": "That entry has no password / key / secret to share.",
     "bad_group": "Choose one of your groups.",
@@ -683,6 +685,8 @@ def _entry_refusal(row: dict | None, name: str) -> str | None:
         return WORDS["shared_in"]
     if row["kind"] == "code":
         return WORDS["code"]
+    if row["kind"] in ("mailbox", "signin", "phone"):
+        return WORDS["phone" if row["kind"] == "phone" else "mailbox"]
     if row["kind"] not in KINDS:
         return WORDS["bad_entry"]
     if not row.get("secret"):
@@ -933,7 +937,7 @@ def _settle_outbox(data: dict, now: float) -> dict:
             continue
         entry = db.q1("SELECT * FROM vault WHERE name=?", (row["local_entry"],))
         why = _entry_refusal(entry, row["local_entry"])
-        if why in (WORDS["bad_entry"], WORDS["shared_in"], WORDS["code"]):
+        if why in (WORDS["bad_entry"], WORDS["shared_in"], WORDS["code"], WORDS["mailbox"], WORDS["phone"]):
             try:
                 _hub("DELETE", f"/v1/group-credentials/{quote(cid, safe='')}", timeout=20)
             except hub_store.HubError as e:
@@ -1178,6 +1182,8 @@ def _open_pass(data: dict, k: Keys, install: str, registered: bool = True) -> di
         events.state(None, "vault")
         from . import autopay
         autopay.vault_changed()
+        from . import signin
+        signin.vault_changed()
     return out
 
 

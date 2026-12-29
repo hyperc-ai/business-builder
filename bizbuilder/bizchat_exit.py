@@ -226,7 +226,7 @@ def _local_imports(tree: ast.AST, folder: pathlib.Path, rel: str) -> list[str]:
                 names.add("." * n.level + (n.module or ""))
             elif n.module:
                 names.add(n.module.split(".")[0])
-    names.discard("hcb_exit")
+    names -= {"hcb_exit", "hcb_images"}
     if not names:
         return []
     out = sorted(x for x in names if x.startswith("."))

@@ -56,7 +56,8 @@ THRESHOLDS = {"trash_all": 100e6, "db_vacuum": 64e6, "db_old_rows": 10e6, "archi
               "archived_delete": 1e9, history_cleanup.OP: 100e6}
 PER_BUSINESS = ("archived_delete", history_cleanup.OP)
 HOME_PRIVATE = {"codex", "agents", "browser", "vault.key", "agent.token", "install.id", "app.lock",
-                "group_vault.key", "ugs-agents"}
+                "group_vault.key", "ugs-agents",
+                "identity", "registrations"}
 NEVER = {"trades", "ledger", ".p34_api_key", ".p34_certified_identifier_key", "session-cookies.json"}
 TABLE_EXT = (".parquet", ".csv", ".csv.gz", ".jsonl", ".json", ".tsv")
 
@@ -2855,8 +2856,9 @@ def register_agent_commands() -> None:
     """No robot commands of its own: the research is an in-app agent with its own tools, a business job uses the business robot's commands (all but JOB_REFUSED_COMMANDS: command_refusal)."""
 
 
-JOB_REFUSED_COMMANDS = ("ask", "browser")
-_JOB_REFUSED_WORDS = {"ask": "job_no_ask", "browser": "job_no_browser"}
+JOB_REFUSED_COMMANDS = ("ask", "browser", "login_probe", "login_show", "login_propose", "login_verify", "login_run")
+_JOB_REFUSED_WORDS = {"ask": "job_no_ask", "browser": "job_no_browser",
+                      **{c: "job_no_browser" for c in JOB_REFUSED_COMMANDS if c.startswith("login_")}}
 
 
 def command_refusal(cmd: str, body: Any, ctx: dict) -> str | None:

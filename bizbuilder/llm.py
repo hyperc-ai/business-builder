@@ -123,6 +123,7 @@ def member_cost(model: str, tokens_in: int, cached: int, tokens_out: int, ts: fl
 
 
 db.register_schema("CREATE INDEX IF NOT EXISTS usage_business ON usage(business_id, ts, cost_usd);")
+db.register_schema("CREATE INDEX IF NOT EXISTS usage_pictures ON usage(business_id, ts, cost_usd) WHERE source='image';")
 db.ensure_column("usage", "unit", "TEXT")
 
 
@@ -134,7 +135,7 @@ def record_usage(source: str, model: str, tokens_in: int, cached: int, tokens_ou
     db.insert("usage", {"ts": db.now(), "business_id": business_id, "run_id": run_id, "source": source,
                         "model": model, "tokens_in": tokens_in, "tokens_cached": cached,
                         "tokens_out": tokens_out, "cost_usd": usd, "unit": unit or robot_models.unit()})
-    if not str(source or "").startswith("bot."):
+    if not str(source or "").startswith("bot.") and source != "image":
         from . import robot_limits
         robot_limits.changed()
     return usd
@@ -245,7 +246,7 @@ def _text_only(messages: list[dict], model: str) -> list[dict]:
 def chat(messages: list[dict], *, tools: list[dict] | None = None, tool_choice: Any = None,
          model: str | None = None, max_tokens: int = 2000, source: str = "supervisor",
          business_id: str | None = None, run_id: str | None = None, timeout: float = 120, tries: int = 3,
-         member: bool | None = None, product: str = "") -> dict:
+         member: bool | None = None, product: str = "", stand_in: Callable[[str], bool] | None = None) -> dict:
     """One chat completion, metered under `source`."""
     from . import robot_models
     bot = is_bot_product(product)
@@ -290,7 +291,7 @@ def chat(messages: list[dict], *, tools: list[dict] | None = None, tool_choice: 
         if r.status_code >= 400 and is_paced(r.status_code, r.text):
             raise _paced(r)
         if is_plan_error(r.status_code, r.text):
-            fb = robot_models.small_fallback(model)
+            fb = None if stand_in and not stand_in(robot_models.DEFAULT_SMALL) else robot_models.small_fallback(model)
             if not fb:
                 raise PlanRequired(r.text[:400])
             model, body = fb, body_for(fb)

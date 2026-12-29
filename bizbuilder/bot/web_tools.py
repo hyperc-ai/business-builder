@@ -571,6 +571,10 @@ def browser_type(ctx: Ctx, target: str = "", text: str | None = None, vault: str
                     "own site; ask the member to add the site (ask_credentials)")
         args.update(text=value, vault_name=entry["name"], vault_kind=entry.get("kind") or "", expect_host=expect,
                     vault_field=field)
+        from .. import agent_api
+        prov = agent_api._sso_provider(entry, None)
+        if prov:
+            args["expect_exact"] = {"provider": prov, "hosts": dict(V.SSO_HOSTS.get(prov) or {})}
         masked = value
     else:
         if text is None:
@@ -1089,7 +1093,7 @@ def _open_business(mid: int, bid: str, tid: int | None, session: bool, request: 
         raise HTTPException(409, words.t(WORDS, "handoff_closed", lang, business=biz))
     _not_on_the_computer(bid, lang)
     if browser.control(bid).get("who") != "human":
-        _app.browser_control(bid, {"who": "human", **({"task": tid} if tid else {})}, request)
+        _app.browser_control(bid, {"who": "human", "rec": False, **({"task": tid} if tid else {})}, request)
     store.update_card(mid, opened_at=db.now())
     return {"ok": True, "opened": True, "said": ""}
 
@@ -1112,7 +1116,7 @@ def _give_back_business(ref: dict, action: str, request: Any, lang: str, biz: st
                 raise HTTPException(409, words.t(WORDS, "bb_still_open", lang, business=biz))
             _app.task_op(tid, "answer", {"answer": no}, request)
         if not session:
-            browser.release(bid, reason="given back by the member")
+            browser.release(bid, reason="given back by the member", note=False)
             browser.handoff_pin(bid, on=False)
         return None
     live = browser_session.open_handoff(bid)

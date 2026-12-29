@@ -29,12 +29,17 @@ from . import flags
 from . import state_view
 from . import browser_link
 from . import account_menu
+from . import browser_logins
+from . import signin
+from . import phonebox
+from . import signin_runner
 from . import task_views
 from . import member_tasks, member_asks
 from . import explain
 from . import portfolio_review
 from . import bizproc_tasks
 from . import action_alerts
+from . import exit_content, listing_hosting
 from . import question_review
 from . import fit_window
 from . import calc_budget
@@ -87,6 +92,7 @@ from . import weekplan
 from . import cloud_browser
 from . import browser_session
 from . import ugs, ugs_builder, ugs_ingress
+from . import registration_run
 from . import bizchat_gate
 
 
@@ -296,8 +302,23 @@ from . import bizproc_robot, bizproc_sync, bizproc_view, bizproc_words, mailplug
 app.include_router(bizproc_view.router)
 from . import text_features
 text_features.register_agent_commands()
+signin.register_agent_commands()
+from . import content_rights, image_make, images
+app.include_router(content_rights.router)
+content_rights.register_agent_commands()
+from . import market_access
+app.include_router(market_access.router)
+app.include_router(images.router)
+images.register_agent_commands()
+app.include_router(image_make.router)
+image_make.register_agent_commands()
+from . import listing_content
+app.include_router(listing_content.router)
+listing_content.register_agent_commands()
 app.include_router(descriptions.router)
 descriptions.register_agent_commands()
+from . import pictures_page
+app.include_router(pictures_page.router)
 from . import business_change
 app.include_router(business_change.router)
 business_change.register_agent_commands()
@@ -312,8 +333,15 @@ app.include_router(placing.router)
 app.include_router(autopay.router)
 from . import vault_business
 app.include_router(vault_business.router)
+from . import identity
+app.include_router(identity.router)
+app.include_router(phonebox.router)
+from . import registration
+app.include_router(registration.router)
 autopay.register_agent_commands()
 app.include_router(menu_items.router)
+from . import registration_consent
+app.include_router(registration_consent.router)
 app.include_router(history_menus.router)
 app.include_router(line_view.router)
 app.include_router(regroup.router)
@@ -522,6 +550,8 @@ PUBLIC_SETTINGS += risk_backfill.SETTINGS
 PUBLIC_SETTINGS += (bizproc.TARGET_SETTING,)
 PUBLIC_SETTINGS += browser_link.SETTINGS
 BOOL_SETTINGS += browser_link.BOOL_SETTINGS
+PUBLIC_SETTINGS += image_make.SETTINGS
+BOOL_SETTINGS += image_make.BOOL_SETTINGS
 
 
 def _settings() -> dict:
@@ -552,6 +582,9 @@ def _settings() -> dict:
         out["tips"]["risk_backfill"] = rb
     out["hub_commands_recent"] = hub_commands.recent_view()
     out["browser"] = cloud_browser.settings_view()
+    for k in image_make.SETTINGS:
+        out[k] = s.get(k, image_make.DEFAULTS[k])
+    out["pictures"] = {"title": image_make.WORDS["card"]["title"]}
     out["advanced"] = ugs.advanced_card()
     return out
 
@@ -742,6 +775,8 @@ def post_settings(body: dict = Body(...), request: Request = None):
             v = cloud_browser.check_setting(k, v, browser_link.asking(request))
         if k in browser_link.SETTINGS:
             v = browser_link.check_setting(k, v, browser_link.asking(request))
+        if k in image_make.SETTINGS:
+            v = image_make.check_setting(k, v, browser_link.asking(request))
         if k in ("daily_llm_usd_per_business", "daily_llm_usd_total"):
             try:
                 if isinstance(v, bool):
@@ -795,6 +830,7 @@ def post_settings(body: dict = Body(...), request: Request = None):
         cloud_browser.manuals_changed()
     if link_moved:
         events.state(None, "browser_link")
+    image_make.settings_changed(validated)
     from . import robot_limits
     robot_limits.changed()
     robot_limits.enforce()
@@ -1061,7 +1097,8 @@ def plan_limits():
 
 
 @app.get("/api/notifications")
-def notifications(limit: int = 50):
+def notifications(limit: int = 50, request: Request = None):
+    member = _own_page(request)
     rows = db.q("SELECT n.*, t.list task_list FROM notifications n LEFT JOIN tasks t ON t.id=n.task_id "
                 "ORDER BY n.id DESC LIMIT ?", (limit,))
     for r in rows:
@@ -1069,6 +1106,7 @@ def notifications(limit: int = 50):
         r["task"] = {"id": tid, "label": task_views.number_label({"id": tid, "list": r.get("task_list") or "question"}),
                      "href": task_views.question_href(tid), "open": task_views.WORDS_UI["open_question"]} \
             if tid else None
+        r["actions"] = registration_consent.notice_actions(tid) if tid and member else []
         r.pop("task_list", None)
     return rows
 
@@ -1190,7 +1228,8 @@ def _summary(b: dict, res: dict | None = None, *, unit: str | None = None,
 def _summary_of(b: dict, *, unit: str | None = None, position_rows: list[dict] | None = None) -> dict:
     bid = b["id"]
     ins = instrument.summary(b)
-    open_tasks = db.q("SELECT id, list, title, category, ref, status, vault_name, created_at, created_by FROM tasks "
+    open_tasks = db.q("SELECT id, list, title, category, ref, status, vault_name, created_at, created_by, EXISTS (SELECT 1 FROM "
+                      "registrations r WHERE r.business_id=tasks.business_id AND r.ended_at IS NULL) AS registering FROM tasks "
                       "WHERE business_id=? AND list IN ('question','checklist') AND status='open' ORDER BY id", (bid,))
     qrows = [t for t in open_tasks if t["list"] == "question"]
     hand = [t["title"] for t in qrows if t["category"] == "browser_handoff"]
@@ -1203,8 +1242,10 @@ def _summary_of(b: dict, *, unit: str | None = None, position_rows: list[dict] |
     f = orchestrator.latest_fit(bid, with_result=False)
     active = orchestrator.active_runs(bid)
     wait = orchestrator.robot_wait(bid, active)
-    last_ev = db.q1("SELECT ts, text, kind FROM events WHERE business_id=? AND kind IN ('message','supervisor','system') "
-                    "ORDER BY id DESC LIMIT 1", (bid,))
+    last_ev = db.q1("SELECT e.ts, e.text, e.kind, r.role FROM events e LEFT JOIN runs r ON r.id=e.run_id WHERE e.business_id=? "
+                    "AND e.kind IN ('message','supervisor','system') ORDER BY e.id DESC LIMIT 1", (bid,))
+    if last_ev:
+        last_ev["text"] = registration_run.run_line(last_ev.pop("role")) or last_ev["text"]
     ds = db.q1("SELECT reported, measured FROM data_status WHERE business_id=?", (bid,)) or {}
     rep, mea = db.jload(ds.get("reported"), {}) or {}, db.jload(ds.get("measured"), {}) or {}
     from . import position_accounting
@@ -1291,6 +1332,13 @@ def _summary_of(b: dict, *, unit: str | None = None, position_rows: list[dict] |
     earlier = sum(1 for t in open_tasks if t["list"] == "checklist"
                   and (waits.get(t["id"]) or {}).get("wait") in orchestrator.STALE_ITEM)
     ck -= earlier
+    folded = registration.folded(bid) if hand or sess else {}
+    calm = {i for i, w in waits.items() if w["wait"] == "agent"} | set(folded)
+    q -= sum(1 for t in qrows if t["id"] in calm)
+    ck -= sum(1 for t in open_tasks if t["list"] == "checklist" and t["id"] in calm)
+    if kind in ("handoff", "browser_session") and folded:
+        link = {**(link or {}), "covers": {x: sum(1 for t in open_tasks if t["list"] == x and t["id"] in folded.values())
+                                           for x in ("question", "checklist")}}
     held_ready = len({p for w in waits.values() for p in w.get("portfolios") or []} & set(ready_ids))
     carts = len(_ids(tr["cart_ids"]) & set(ready_ids))
     try:
@@ -1302,7 +1350,7 @@ def _summary_of(b: dict, *, unit: str | None = None, position_rows: list[dict] |
         ready_label = "; ".join(x for x in (ready_label, autopay.robot_ready_words(robot_n)) if x)
     if kind == "trades":
         reason = ready_label
-    blocking_q = [t for t in qrows if t["id"] in blocks]
+    blocking_q = [t for t in qrows if t["id"] in blocks and t["id"] not in calm]
     menu_urgent = sum(1 for t in blocking_q if (t["ref"] or "").startswith("menu:"))
     ck_blocking = sum(1 for t in open_tasks if t["list"] == "checklist" and t["id"] in blocks)
     try:
@@ -1318,6 +1366,8 @@ def _summary_of(b: dict, *, unit: str | None = None, position_rows: list[dict] |
         traceback.print_exc()
         betw = None
     next_retry = orchestrator.next_retry(b)
+    paid = db.q1("SELECT (SELECT SUM(cost_usd) FROM usage WHERE business_id=?) s, (SELECT SUM(cost_usd) FROM usage WHERE "
+                 "business_id=? AND source='image') p", (bid, bid)) or {}
     flags_view = flags.view(b, fit=f if live_fit else None, collecting=coll,
                             robot=bool(active) and not (wait and wait["kind"] in orchestrator.QUEUE_MEMORY),
                             between=betw, selling=sells)
@@ -1327,6 +1377,7 @@ def _summary_of(b: dict, *, unit: str | None = None, position_rows: list[dict] |
             "market_name": m.get("name", b["market_id"]), "market_level": m.get("level"), "badges": m.get("badges", []),
             "orderbook": m.get("orderbook"),
             "open_questions": q, "open_checklist": ck, "checklist_earlier": earlier, "progress": own,
+            "registering": any(t["registering"] for t in open_tasks),
             "last_fit": {**{k: f[k] for k in ("id", "engine", "status", "phase", "submitted_at", "updated_at", "error_code")},
                          "changed_at": p34.changed_at(f)} if f else None,
             "active_runs": [{"id": r["id"], "title": r["title"], "kind": r["kind"], "status": r["status"]} for r in active],
@@ -1336,7 +1387,8 @@ def _summary_of(b: dict, *, unit: str | None = None, position_rows: list[dict] |
             "description_proposal": bool(b["meta"].get("description_proposal")) and not any(
                 t["category"] == descriptions.PROPOSAL_CATEGORY for t in qrows),
             "publication": b["meta"].get("publication"), "spent_today": spent,
-            "spent_total": round((db.q1("SELECT SUM(cost_usd) s FROM usage WHERE business_id=?", (bid,)) or {}).get("s") or 0, 4),
+            "spent_total": round(paid.get("s") or 0, 4),
+            "robots_total": round(max(0, (paid.get("s") or 0) - (paid.get("p") or 0)), 4),
             "stage_index": si, "stage_pct": None if stage_pct is None else round(stage_pct, 1),
             "progress_overall": round(overall, 4),
             "progress_label": progress_label(b, si, overall, betw, selling=sells),
@@ -2269,8 +2321,10 @@ def tasks_history(status: str = "open", q: str = "", bid: str = "", list: str = 
     b = db.business(bid) if bid else None
     out["tasks"] = _with_answer_rule(task_views.decorate(out["tasks"], businesses={bid: b} if b else None,
                                                          member=_own_page(request)))
-    out["portfolios"] = portfolio_tasks.cards(bid or None) if status == "open" and not (q or "").strip() and not list \
-        else []
+    timeline = status == "open" and not (q or "").strip() and not list
+    out["portfolios"] = portfolio_tasks.cards(bid or None) if timeline else []
+    if timeline:
+        out["plan_words"] = weekplan.WORDS_UI
     return out
 
 
@@ -2319,7 +2373,7 @@ def _answer_task(tid: int, ans: str, who: str = caller.MEMBER, route: bool = Fal
         return ""
     agent = not caller.is_member(who)
     events.emit("user", (f"answer from {who} to “{t['title']}”: {ans}" if agent else f"answer to “{t['title']}”: {ans}"),
-                business_id=t["business_id"])
+                business_id=t["business_id"], data={"task_id": tid, "category": t.get("category") or ""})
     t = {**t, "answered_by": who, "status": "answered", "answer": ans}
     b = db.business(t["business_id"]) if t["business_id"] else None
     if agent:
@@ -2420,10 +2474,8 @@ def run_hooks(t: dict, ans: str, routing: bool) -> str:
             res = hook(t, ans)
             if res:
                 if isinstance(res, dict) and res.get("kept"):
-                    if routing:
-                        answer_router.record_hook(t, "hook", kept=res)
-                        return "routed"
-                    return "hook"
+                    answer_router.record_hook(t, "hook", kept=res)
+                    return "routed"
                 now = db.business(t["business_id"]) if waited else None
                 took = "main" if now and now["status"] == "running" else "hook"
                 cur = db.q1("SELECT status, answered_by FROM tasks WHERE id=?", (t["id"],)) or {}
@@ -2457,6 +2509,8 @@ def task_op(tid: int, op: str, body: dict = Body(default={}), request: Request =
     own = op in bizproc_ops.ITEM_OPS and bizproc_ops.members_ref(t["ref"])
     if own:
         bizproc_view.member_only(request)
+    if op in bizproc_ops.ITEM_OPS and registration.members(t):
+        app_access._member_only(request)
     if op == "answer" and (refusal := bizproc_ops.answer_refusal(t)):
         raise HTTPException(422, refusal)
     if op == "answer":
@@ -2469,7 +2523,7 @@ def task_op(tid: int, op: str, body: dict = Body(default={}), request: Request =
             raise HTTPException(403, refusal)
         if refusal := test_trades.answer_refusal(t, ans):
             raise HTTPException(422, refusal)
-        if (t.get("category") or "") in OWNER_ONLY_CATEGORIES:
+        if (t.get("category") or "") in OWNER_ONLY_CATEGORIES or t.get("ref") == exit_content.CONSENT_REF:
             app_access._member_only(request)
         if investigation.owner_only(t, ans):
             risk.refuse_guest(request)
@@ -2491,13 +2545,18 @@ def task_op(tid: int, op: str, body: dict = Body(default={}), request: Request =
             raise HTTPException(422, vault.answer_refusal(t))
         said = _answer_task(tid, ans, c["label"], route=True)
         routed = answer_router.reply(answer_router._routed(db.q1("SELECT routed FROM tasks WHERE id=?", (tid,))))
+        registration.task_closed(t, op, c["label"])
     elif op == "proposal":
         return answer_router.proposal_outcome(t, body, c)
     elif op in ("done", "reopen", "dismiss"):
         if c["agent"] and t["list"] == "question" and (refusal := watch.answer_refusal(t)):
             raise HTTPException(403, refusal)
-        if (t.get("category") or "") in OWNER_ONLY_CATEGORIES:
+        if (t.get("category") or "") in OWNER_ONLY_CATEGORIES or t.get("ref") == exit_content.CONSENT_REF:
             app_access._member_only(request)
+        if str(t.get("ref") or "").startswith(exit_content.ITEM_REF) and content_rights.guest(request):
+            raise HTTPException(403, exit_content.WORDS["err"]["guest"])
+        if refusal := exit_content.item_refusal(t, op, body):
+            raise HTTPException(409, refusal)
         if member_tasks.kind(t):
             if c["agent"]:
                 raise HTTPException(403, watch.answer_refusal(t))
@@ -2523,6 +2582,7 @@ def task_op(tid: int, op: str, body: dict = Body(default={}), request: Request =
         if not own:
             bizproc_ops.task_closed(t, op, c["label"])
         browser_link.task_closed(t, op, c["label"])
+        registration.task_closed(t, op, c["label"])
     else:
         raise HTTPException(422, "op: answer | done | reopen | dismiss | proposal")
     events.state(t["business_id"], "tasks")
@@ -2566,16 +2626,19 @@ def monitor_op(mid: int, op: str):
 
 
 @app.get("/api/businesses/{bid}/screenshots")
-def screenshots(bid: str):
+def screenshots(bid: str, request: Request = None):
     _biz(bid)
-    return db.q("SELECT id, ts, url, title, run_id FROM screenshots WHERE business_id=? ORDER BY id DESC LIMIT 60", (bid,))
+    rows = db.q("SELECT id, ts, url, title, run_id FROM screenshots WHERE business_id=? ORDER BY id DESC LIMIT 60", (bid,))
+    return registration_run.shots_for(request, rows)
 
 
 @app.get("/api/screenshots/{sid}")
-def screenshot(sid: int):
+def screenshot(sid: int, request: Request = None):
     s = db.q1("SELECT * FROM screenshots WHERE id=?", (sid,))
     if not s or not pathlib.Path(s["path"]).exists():
         raise HTTPException(404)
+    if said := registration_run.shot_hidden(s["run_id"], request):
+        raise HTTPException(403, said)
     return FileResponse(s["path"], media_type="image/png")
 
 
@@ -2597,6 +2660,7 @@ def _member_url(url: str) -> str:
 
 def _backend_words(bid: str) -> dict:
     v = browser.backend_view(bid)
+    v.update(cloud_browser.profile_view(bid, browser.backend_of(bid)))
     if isinstance(v.get("open"), dict):
         v["open"].pop("sid", None)
     return v
@@ -2605,14 +2669,34 @@ def _backend_words(bid: str) -> dict:
 @app.get("/api/businesses/{bid}/browser/state")
 def browser_state(bid: str, request: Request = None):
     _biz(bid)
-    f = None if browser_link.window_hidden(request, bid) else browser.frame_meta(bid)
+    hidden = registration_run.hidden_from(bid, request)
+    f = None if hidden or browser_link.window_hidden(request, bid) else browser.frame_meta(bid)
     if f and f.get("url"):
-        f = {**f, "url": sizing.mask_cart_links(f["url"])}
+        f = {**f, "url": browser.shown_url(f["url"], bid)}
     return {"control": browser.control(bid), "frame": f, "human_idle_release_s": browser.HUMAN_IDLE,
             "backend": _backend_words(bid),
-            "session": browser_session.view(bid),
+            "session": None if hidden else browser_session.view(bid),
+            **({"hidden": hidden} if hidden else {}),
             "link": browser_link.business_view(bid),
+            "google_gate": signin.gate_words(bid) if _gate_now(bid, f) else None,
+            "recording": browser.recording_state(bid),
             "words": {"later": browser_session.WORDS["later"], "later_tip": browser_session.WORDS["later_tip"]}}
+
+
+def _gate_now(bid: str, frame: dict | None) -> bool:
+    from . import browser_engines
+    try:
+        return (bool(browser.backend_of(bid)) and browser.gate_shown(bid)) or \
+            browser_engines.gate_refused((frame or {}).get("url"))
+    except Exception:
+        return False
+
+
+@app.get("/api/businesses/{bid}/browser/logins")
+def browser_logins_view(bid: str, url: str = "", request: Request = None):
+    _biz(bid)
+    registration_run.refuse_view(request, bid)
+    return browser_logins.view(bid, url[:4000])
 
 
 def _session_task(body: Any) -> int | None:
@@ -2653,17 +2737,21 @@ async def browser_frame(bid: str, request: Request, after: int = 0):
     archive.refuse_if_archived(_biz(bid), archive.BROWSER_REFUSED)
     if browser_link.window_theirs(bid):
         await asyncio.to_thread(browser_link.refuse_window, request, bid)
+    if registration_run.place_now(bid):
+        await asyncio.to_thread(registration_run.refuse_view, request, bid)
     browser_session.note_watch(request, bid)
     try:
         f = await browser.next_frame(bid, after, 8.0)
     except Exception as e:
         raise HTTPException(503, f"browser unavailable: {cloud_browser.redact(e)}")
+    if registration_run.place_now(bid):
+        await asyncio.to_thread(registration_run.refuse_view, request, bid)
     if not f or f.get("jpeg") is None:
         return Response(status_code=204)
     import urllib.parse
     return Response(f["jpeg"], media_type="image/jpeg", headers={
         "Cache-Control": "no-store", "X-Frame-Seq": str(f["seq"]), "X-Frame-W": str(f["w"]),
-        "X-Frame-H": str(f["h"]), "X-Frame-Url": urllib.parse.quote(sizing.mask_cart_links(f["url"] or ""), safe=""),
+        "X-Frame-H": str(f["h"]), "X-Frame-Url": urllib.parse.quote(browser.shown_url(f["url"] or "", bid), safe=""),
         "X-Frame-Title": urllib.parse.quote((f.get("title") or "")[:200], safe=""),
         "X-Control": browser.control(bid)["who"]})
 
@@ -2671,6 +2759,8 @@ async def browser_frame(bid: str, request: Request, after: int = 0):
 @app.post("/api/businesses/{bid}/browser/input")
 def browser_input(bid: str, body: dict = Body(...), request: Request = None):
     archive.refuse_if_archived(_biz(bid), archive.BROWSER_REFUSED)
+    member = not caller.of(request)["agent"]
+    registration_run.refuse_view(request, bid)
     cmd = body.pop("type", "")
     if cmd not in MANUAL_INPUT:
         raise HTTPException(422, f"type must be one of {sorted(MANUAL_INPUT)}")
@@ -2690,18 +2780,19 @@ def browser_input(bid: str, body: dict = Body(...), request: Request = None):
     to = str(body.get("url") or "") if cmd in ("open", "tab_new") else ""
     browser_link.refuse_window(request, bid, "open" if to else cmd, to or None)
     task = body.pop("task", None)
+    if body.pop("rec", None) is False and member:
+        browser.recording_set(bid, False)
     if cmd == "open" and task:
-        v = db.q1("SELECT id FROM tasks WHERE id=? AND business_id=? AND list='question' AND status='open' AND "
-                  "vault_name!=''", (task, bid))
+        v = vault.credential_task(bid, task)
         if v:
-            browser.take(bid, task=v["id"])
+            browser.take(bid, task=v["id"], url=str(body.get("url") or ""), member=member)
     if cmd == "keys" and len(str(body.get("text") or "")) > 5000:
         raise HTTPException(422, "text too long")
     args = {k: v for k, v in body.items() if k in ("fx", "fy", "x", "y", "action", "button", "count", "dx", "dy",
                                                    "key", "text", "op", "url", "i", "fx1", "fy1", "fx2", "fy2",
                                                    "steps", "preset")}
     try:
-        res = browser.manual(bid, cmd, **args)
+        res = browser.manual(bid, cmd, **args, **({} if member else {"member": False}))
     except Exception as e:
         if isinstance(e, browser.Temporary):
             words = cloud_browser.redact((str(e).splitlines() or [""])[0], limit=600)
@@ -2720,6 +2811,104 @@ def browser_input(bid: str, body: dict = Body(...), request: Request = None):
     return {"ok": True, "result": res, "control": browser.control(bid)}
 
 
+@app.post("/api/businesses/{bid}/browser/recording")
+def browser_recording(bid: str, body: dict = Body(default={}), request: Request = None):
+    _refuse_agent_credentials(request)
+    _biz(bid)
+    on = (body or {}).get("on") if isinstance(body, dict) else None
+    if not isinstance(on, bool):
+        raise HTTPException(422, "on: true or false")
+    return browser.recording_set(bid, on)
+
+
+def _noted_signin(bid: str, task_id: int | None = None) -> dict | None:
+    """The business's newest open recording of the member's sign-in (signin.recording_open) — with `task_id`, the newest written for that question — or None; never fails the give-back."""
+    try:
+        return signin.recording_open(bid, task_id)
+    except Exception as e:
+        print(f"[browser] recording not read: {type(e).__name__}", flush=True)
+        return None
+
+
+def _recordings_top(bid: str) -> int:
+    """The business's newest recording id (0 for none) — taken before a give-back, so its answer can tell the row that give-back wrote from an older one."""
+    try:
+        return int((db.q1("SELECT MAX(id) AS m FROM signin_recordings WHERE business_id=?", (bid,)) or {}).get("m")
+                   or 0)
+    except Exception as e:
+        print(f"[browser] recordings not read: {type(e).__name__}", flush=True)
+        return 2 ** 62
+
+
+def _fresh_recording(rec: dict | None, top: int, task_id: int | None = None) -> dict | None:
+    if not rec or not rec.get("draft_id"):
+        return None
+    if int(rec.get("id") or 0) <= top and not (task_id and rec.get("task_id") and
+                                               int(rec["task_id"]) == int(task_id)):
+        return None
+    try:
+        d = signin.draft(rec["draft_id"])
+        if not d or d.get("status") != "open" or not d.get("task_id") or \
+                not db.q1("SELECT 1 FROM tasks WHERE id=? AND status='open' AND list='checklist'", (d["task_id"],)):
+            return None
+    except Exception as e:
+        print(f"[browser] recording's item not read: {type(e).__name__}", flush=True)
+        return None
+    return rec
+
+
+def _recorded_words(rec: dict | None, task: dict | None) -> str:
+    if not rec or not task:
+        return ""
+    if float(rec.get("created_at") or 0) < float(task.get("created_at") or 0):
+        return ""
+    return " " + browser_session.WORDS["recorded"]
+
+
+@app.post("/api/signin-recordings/{rec_id}/save")
+def signin_recording_save(rec_id: int, body: dict = Body(default={}), request: Request = None):
+    _refuse_agent_credentials(request)
+    try:
+        got = browser_logins.recording_save(rec_id, body)
+    except LookupError:
+        raise HTTPException(404) from None
+    except browser_logins.NameTaken as e:
+        raise HTTPException(409, {"words": str(e), "offer": e.offer, "errors": [str(e)]}) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    done = vault.fulfil(got["name"], answer_fn=_answer_task)
+    signin.vault_changed()
+    autopay.vault_changed()
+    try:
+        events.state(got["business_id"], "browser")
+    except Exception:
+        pass
+    e = dict(got["entry"])
+    try:
+        verify = signin_runner.vault_view([e])
+    except Exception as x:
+        print(f"[vault] sign-in test not offered: {type(x).__name__}", flush=True)
+        verify = {k: signin_runner.WORDS[k] for k in signin_runner.PAGE_KEYS}
+    return {"entry": e, "verify": verify, "name": got["name"], "updated": got["updated"], "said": got["said"],
+            "fulfilled": [{"id": d["id"], "list": d["list"], "business_id": d["business_id"]} for d in done]}
+
+
+@app.post("/api/signin-recordings/{rec_id}/dismiss")
+def signin_recording_dismiss(rec_id: int, request: Request = None):
+    _refuse_agent_credentials(request)
+    try:
+        got = browser_logins.recording_dismiss(rec_id)
+    except LookupError:
+        raise HTTPException(404) from None
+    rec = db.q1("SELECT business_id FROM signin_recordings WHERE id=?", (rec_id,))
+    if rec:
+        try:
+            events.state(rec["business_id"], "browser")
+        except Exception:
+            pass
+    return got
+
+
 HANDOFF_REFUSED = ("Only the member gives the browser back to the robot (the business's Browser tab): the robot handed "
                    "it to them for a step only they can do — {who} tells the member instead.")
 
@@ -2728,9 +2917,13 @@ HANDOFF_REFUSED = ("Only the member gives the browser back to the robot (the bus
 def browser_control(bid: str, body: dict = Body(...), request: Request = None):
     archive.refuse_if_archived(_biz(bid), archive.BROWSER_REFUSED)
     who = body.get("who")
+    registration_run.refuse_view(request, bid)
     if who == "human":
         browser_link.refuse_window(request, bid)
-        return browser.take(bid)
+        member = not caller.of(request)["agent"]
+        if body.get("rec") is False and member:
+            browser.recording_set(bid, False)
+        return browser.take(bid, member=member)
     if who == "robot":
         c = caller.of(request)
         if c["agent"]:
@@ -2743,23 +2936,38 @@ def browser_control(bid: str, body: dict = Body(...), request: Request = None):
 def give_back(bid: str, who: str = caller.MEMBER, task: int | None = None) -> dict:
     had = browser.control(bid)
     pending = had.get("task")
+    top = _recordings_top(bid)
     out = browser.release(bid, reason="given back by the member")
     browser.handoff_pin(bid, on=False)
-    t = db.q1("SELECT id, run_id FROM tasks WHERE business_id=? AND list='question' AND category='browser_handoff' "
-              "AND status='open' ORDER BY id DESC LIMIT 1", (bid,))
+    rec = _fresh_recording(_noted_signin(bid), top)
+    shown = [rec] if rec else []
+
+    def noted_for(q: dict) -> dict | None:
+        got = rec or _fresh_recording(_noted_signin(bid, q["id"]), top, q["id"])
+        if got and not shown:
+            shown.append(got)
+        return got
+    t = db.q1("SELECT id, run_id, created_at FROM tasks WHERE business_id=? AND list='question' AND "
+              "category='browser_handoff' AND status='open' ORDER BY id DESC LIMIT 1", (bid,))
     if t:
         ui_slot.request_for_run(bid, browser_session.WORDS["ui_gave_back"], t.get("run_id"), task=t["id"])
-        _answer_task(t["id"], "Done — continue (the member did it in the browser and gave it back)", who=who)
+        _answer_task(t["id"], "Done — continue (the member did it in the browser and gave it back)"
+                     + _recorded_words(noted_for(t), t), who=who)
         ui_slot.settle(bid)
     elif had.get("who") == "human" and not (task or pending) and (s := browser_session.open_request(bid)):
         ui_slot.request_for_run(bid, browser_session.WORDS["ui_gave_back"], s.get("run_id"), task=s["id"])
-        _answer_task(s["id"], browser_session.WORDS["gave_back_answer"], who=who)
+        _answer_task(s["id"], browser_session.WORDS["gave_back_answer"] + _recorded_words(noted_for(s), s), who=who)
         ui_slot.settle(bid)
     tid = task or pending
     v = db.q1("SELECT * FROM tasks WHERE id=? AND business_id=? AND list='question' AND status='open' AND "
               "vault_name!=''", (tid, bid)) if tid else None
     if v:
-        _answer_task(v["id"], vault.browser_login_answer(v["vault_name"]), who=who)
+        _answer_task(v["id"], vault.browser_login_answer(v["vault_name"], recorded=bool(_recorded_words(noted_for(v), v))),
+                     who=who)
+    if shown:
+        r_ = shown[0]
+        out = {**out, "recording": {"id": r_["id"], "site": r_["site"],
+                                    "summary": browser_logins.rec_summary(r_.get("steps") or [])}}
     return out
 
 
@@ -2770,19 +2978,20 @@ browser.on_give_back(give_back)
 def browser_tabs(bid: str, request: Request = None):
     archive.refuse_if_archived(_biz(bid), archive.BROWSER_REFUSED)
     browser_link.refuse_window(request, bid)
+    registration_run.refuse_view(request, bid)
     try:
         out = browser.call("tabs", business_id=bid, timeout=30)
     except Exception as e:
         raise HTTPException(503, f"browser unavailable: {cloud_browser.redact(e)}")
     for tab in out.get("tabs") or []:
         if isinstance(tab, dict) and tab.get("url"):
-            tab["url"] = sizing.mask_cart_links(tab["url"])
+            tab["url"] = browser.shown_url(tab["url"], bid)
     return out
 
 
 
 @app.get("/api/runs")
-def runs(business_id: str = "", include_closed: bool = False, limit: int = 100):
+def runs(business_id: str = "", include_closed: bool = False, limit: int = 100, request: Request = None):
     sql = "SELECT id, business_id, kind, role, title, status, stage, created_at, started_at, ended_at, tokens_in, " \
           "tokens_out, cost_usd, signal, summary, closed, model, runtime, context_tokens, context_window, meta " \
           "FROM runs WHERE role<>?"
@@ -2801,12 +3010,14 @@ def runs(business_id: str = "", include_closed: bool = False, limit: int = 100):
         r["business_name"] = names.get(r["business_id"], "")
         r["context_label"] = codex_runner.context_label(r, compact)
         del r["meta"]
-    return rows
+    return registration_run.runs_for(request, rows)
 
 
 @app.get("/api/runs/{rid}/events")
-def run_events(rid: str, after: int = 0, limit: int = 2000, tail: int = 0):
+def run_events(rid: str, after: int = 0, limit: int = 2000, tail: int = 0, request: Request = None):
     """A run's events from `after` on (at most `limit`); `tail=N`: its newest N events instead, oldest first — what a long run does now (the member's agent: `hcb-agent.py events RUN_ID --tail N`)."""
+    if (line := registration_run.transcript_for(request, rid, after)) is not None:
+        return line
     if tail > 0:
         rows = db.q("SELECT id FROM events WHERE run_id=? ORDER BY id DESC LIMIT ?", (rid, min(int(tail), 2000)))
         after = (int(rows[-1]["id"]) - 1) if rows else 0
@@ -2854,8 +3065,8 @@ async def stream(request: Request, after: int = -1, business_id: str = ""):
             if await request.is_disconnected():
                 break
             rows = events.since(cursor, business_id=business_id or None, limit=300)
-            for ev in rows:
-                cursor = ev["id"]
+            cursor = rows[-1]["id"] if rows else cursor
+            for ev in registration_run.events_for(request, rows):
                 yield f"id: {ev['id']}\ndata: {json.dumps(ev, default=str)}\n\n"
             if rows:
                 idle = 0.0
@@ -2884,19 +3095,40 @@ def navigate(body: dict = Body(...)):
 
 @app.get("/api/vault")
 def vault_list(business_id: str = "", add: str = "", kind: str = "", task: int | None = None,
-               for_: str = Query("", alias="for"), url: str = ""):
+               for_: str = Query("", alias="for"), url: str = "", replace: str = ""):
     out: dict[str, Any] = {"entries": vault.list_entries(business_id=business_id or None), "audit": vault.audit(50),
-                           "kinds": vault.KIND_CHOICES, "words": vault.PAGE_WORDS}
+                           "kinds": vault.kind_choices(), "words": vault.PAGE_WORDS, "mailbox": _mailbox_form()}
+    out["phone"] = phonebox.page_view(out["entries"])
     out["usable_by"] = vault_business.page_words(out["entries"])
+    try:
+        out["verify"] = signin_runner.vault_view(out["entries"])
+    except Exception as e:
+        print(f"[vault] sign-in tests not shown: {type(e).__name__}", flush=True)
+        out["verify"] = {k: signin_runner.WORDS[k] for k in signin_runner.PAGE_KEYS}
     for a in out["audit"]:
         a["entry_label"] = a["name"] + (f" (asked for as “{a['asked']}”)" if a.get("asked") else "")
     t = db.q1("SELECT * FROM tasks WHERE id=?", (task,)) if task else None
-    if t and t.get("vault_name"):
+    if t and t.get("vault_name") and add.strip().lower() in ("", t["vault_name"].strip().lower()):
         out["request"] = vault.request_view(t)
     elif add.strip() and not add.strip().startswith("__"):
         bid = for_ if for_ and db.business(for_) else ""
-        out["request"] = vault.request_view({"vault_name": add.strip(), "kind": kind, "business_id": bid, "url": url})
+        out["request"] = vault.request_view({"vault_name": add.strip(), "kind": kind, "business_id": bid, "url": url,
+                                             "from_task": t["id"] if t and t["business_id"] == bid else None,
+                                             **({"replace": True, "created_at": time.time()}
+                                                if replace == "1" and kind != "signin" else {})})
     return out
+
+
+def _mailbox_form() -> dict:
+    from . import mailbox
+    try:
+        from .bot import google
+        ready = google.can_read(google.public_status(timeout=2))
+    except Exception:
+        ready = False
+    return {"labels": mailbox.WORDS["labels"], "presets": mailbox.PRESETS, "gmail_ready": bool(ready),
+            "scope_all_warn": mailbox.WORDS["scope_all_warn"], "no_reveal": mailbox.WORDS["no_reveal"],
+            "scope_none": vault.SCOPE_WORDS["none"]}
 
 
 AGENT_VAULT_REFUSED = ("Only the member saves, changes, removes or reveals credentials, on the Vault page (main menu → "
@@ -2914,8 +3146,11 @@ def vault_put(body: dict = Body(...), request: Request = None):
     _refuse_agent_credentials(request)
     name = str(body.get("name") or "").strip()
     scope = body.get("scope", "*")
-    if scope in (None, "", []):
+    if scope in (None, "", []) or (body.get("kind") in ("mailbox", "phone") and "scope" not in body):
         raise HTTPException(422, vault.SCOPE_WORDS["none"])
+    spec = body.get("spec")
+    if spec is not None and not isinstance(spec, dict):
+        raise HTTPException(422, "spec: an object")
     try:
         names = [name, *vault.aliases_of(vault.resolve(name, None)["row"]),
                  *vault.normalize_aliases(body.get("answers_to") or [], name)] if name else []
@@ -2927,18 +3162,28 @@ def vault_put(body: dict = Body(...), request: Request = None):
         scope = vault.normalize_scope(scope)
         if name:
             vault_business.check_new_ids(name, scope)
+        if name and body.get("kind") == "signin":
+            held = vault.resolve(name, None)["row"]
+            eff = spec if spec is not None else (vault.spec_of(held) if held and held["kind"] == "signin" else {})
+            why, clean = signin.clean_recipe(name, eff, body.get("url") or "")
+            if not why:
+                vault_business.check_signin_scope(name, clean, scope, body.get("url") or "")
         e = vault.put(name, kind=body.get("kind") or "login", username=body.get("username") or "",
                       secret=body.get("secret"), url=body.get("url") or "", notes=body.get("notes") or "",
-                      scope=scope, answers_to=body.get("answers_to"))
+                      scope=scope, answers_to=body.get("answers_to"), spec=spec)
     except ValueError as e:
         raise HTTPException(422, str(e))
+    if e.get("kind") == "signin":
+        signin.drafts_saved(e["name"], body.get("draft"))
     done = vault.fulfil(e["name"], answer_fn=_answer_task)
     try:
         moved = vault_business.said_changes(before, vault_business.snapshot(list({k[1] for k in before}))) \
             if before else ""
     except Exception:
         moved = ""
+    signin.vault_changed()
     autopay.vault_changed()
+    registration.vault_saved()
     try:
         viewer = app_access.header_viewer(request) if request is not None else None
         owner = app_access._owner.get("value") or app_access._owner.get("good")
@@ -2965,6 +3210,7 @@ def vault_delete(name: str, request: Request = None):
         before = {}
     vault.delete(name)
     autopay.vault_changed()
+    signin.vault_changed()
     try:
         moved = vault_business.said_changes(before, vault_business.snapshot(names)).strip() if before else ""
     except Exception:
@@ -2977,10 +3223,77 @@ def vault_reveal(name: str, request: Request = None):
     _refuse_agent_credentials(request)
     if name.startswith("__"):
         raise HTTPException(422, "internal entry")
+    row = vault.resolve(name, None)["row"]
+    if row and row["kind"] == "mailbox":
+        from . import mailbox
+        raise HTTPException(422, mailbox.WORDS["no_reveal"])
+    if row and row["kind"] == "signin":
+        raise HTTPException(422, signin.WORDS["has_secret"])
+    if row and row["kind"] == "phone":
+        raise HTTPException(422, phonebox.WORDS["has_secret"])
     e = vault.get(name, action="revealed in UI")
     if not e:
         raise HTTPException(404)
     return {k: e[k] for k in ("secret", "expires_at", "valid_for", "period", "digits", "algorithm") if k in e}
+
+
+@app.get("/api/signin-drafts/{draft_id}")
+def signin_draft_get(draft_id: int, request: Request = None):
+    _refuse_agent_credentials(request)
+    d = signin.draft(draft_id)
+    if not d:
+        raise HTTPException(404)
+    return signin.draft_view(d)
+
+
+@app.post("/api/vault/{name}/verify")
+def vault_verify(name: str, body: dict = Body(default={}), request: Request = None):
+    _refuse_agent_credentials(request)
+    bid = str((body or {}).get("business") or "").strip()
+    if not bid or not db.business(bid) or name.startswith("__"):
+        raise HTTPException(422, signin_runner.words("verify_unusable", name=name, biz=bid or "?"))
+    try:
+        sid = signin_runner.start(bid, name, actor="member")
+    except signin_runner.Refused as e:
+        raise HTTPException(422, str(e)) from None
+    return {"run": sid}
+
+
+@app.get("/api/signin-runs/{run_id}")
+def signin_run_get(run_id: int, request: Request = None):
+    """One test of sign-in steps as the Vault page polls it (member only): {id, business_id, recipe, status, steps, words, label, running, …} — entry names, states and words, never a value."""
+    _refuse_agent_credentials(request)
+    r = signin_runner.get(run_id)
+    if not r:
+        raise HTTPException(404)
+    return r
+
+
+@app.post("/api/vault/{name}/mailbox-test")
+def vault_mailbox_test(name: str, request: Request = None):
+    """The Vault form's Test of a saved mailbox (member only): one LOGIN + EXAMINE (read-only), no search — {ok, words}; a refusal's words say what to fix (with the provider's own way to an app password)."""
+    _refuse_agent_credentials(request)
+    from . import mailbox
+    row = vault.resolve(name, None)["row"] if not name.startswith("__") else None
+    if not row or row["kind"] != "mailbox":
+        raise HTTPException(404)
+    sp = vault.spec_of(row)
+    try:
+        sp = mailbox.normalize(sp)
+    except ValueError as e:
+        return {"ok": False, "words": mailbox.words("test_failed", why=str(e))}
+    got = mailbox.try_login(sp, row.get("username") or "", vault.secret(row["name"]))
+    server = mailbox.server_label(sp)
+    vault.audit_row(row["name"], "mailbox test",
+                    detail={"outcome": "ok" if got.get("ok") else str(got.get("error") or "failed"), "server": server})
+    if got.get("ok"):
+        return {"ok": True, "words": mailbox.words("test_ok", server=server, folder=sp.get("folder") or "INBOX")}
+    err = str(got.get("error") or "unreachable")
+    why = mailbox.words(err, server=server, folder=sp.get("folder") or "INBOX") or err
+    p = mailbox.preset_for(sp.get("host"))
+    if err == "login_refused" and p and p.get("how"):
+        why += f". {p['how']}" + (f" ({p['link']})" if p.get("link") else "")
+    return {"ok": False, "words": mailbox.words("test_failed", why=why)}
 
 
 @app.get("/api/royalties")

@@ -119,6 +119,8 @@ WORDS = {
     "spend_byok": "On your own DeepSeek key, as this app counted it.",
     "spend_none": "Nothing spent this week.",
     "spend_gateway": "HyperC data gateway (credits)",
+    "spend_pictures": "Pictures (OpenRouter)",
+    "spend_pictures_note": "Paid to OpenRouter on your own key, as this app counted it — not part of the robots' limits.",
     "spend_gateway_note": ("Billed to your P34 wallet in credits, as this app counted it — never on your own key "
                            "(HyperC's hub does not meter it)."),
     "plan_title": "This business's robot model ({label}) needs a paid HyperC plan",
@@ -1268,7 +1270,7 @@ def spending_week() -> dict:
         note = WORDS["spend_hub"]
     else:
         for r in db.q("SELECT model, SUM(cost_usd) usd, SUM(tokens_in + tokens_out) tok FROM usage WHERE ts>? AND "
-                      "(unit IS NULL OR unit=?) AND source!='embed' GROUP BY model", (since, unit())):
+                      "(unit IS NULL OR unit=?) AND source NOT IN ('embed', 'image') GROUP BY model", (since, unit())):
             by[str(r["model"] or "—")] = {"amount": float(r["usd"] or 0), "tokens": int(r["tok"] or 0)}
         note = WORDS["spend_byok"] if unit() == "usd" else WORDS["spend_local"]
     items = sorted(by.items(), key=lambda kv: -kv[1]["amount"])
@@ -1282,6 +1284,10 @@ def spending_week() -> dict:
         out.append({"model": "embed", "label": WORDS["spend_gateway"], "amount": money(float(gw["c"] or 0), "credits"),
                     "tokens": f"{_k(int(gw['tok']))} tokens" if gw.get("tok") else "",
                     "note": WORDS["spend_gateway_note"]})
+    pics = db.q1("SELECT SUM(cost_usd) c FROM usage WHERE ts>? AND source='image'", (since,)) or {}
+    if pics.get("c"):
+        out.append({"model": "image", "label": WORDS["spend_pictures"], "amount": money(float(pics["c"]), "usd"),
+                    "tokens": "", "note": WORDS["spend_pictures_note"]})
     return {"title": WORDS["spend_title"], "note": note if robots or not out else "", "empty": WORDS["spend_none"],
             "rows": out}
 
@@ -1303,7 +1309,7 @@ def drift(now: float | None = None) -> list[dict]:
     if not hub:
         return []
     app_rows = db.q("SELECT strftime('%Y-%m-%d', ts, 'unixepoch') day, model, SUM(cost_usd) usd FROM usage WHERE ts>=? "
-                    "AND ts<? AND source NOT IN ('senior', 'embed') AND (unit IS NULL OR unit='credits') GROUP BY day, "
+                    "AND ts<? AND source NOT IN ('senior', 'embed', 'image') AND (unit IS NULL OR unit='credits') GROUP BY day, "
                     "model", (_day_ts(start), _day_ts(today)))
     mine = {(r["day"], str(r["model"] or "")): float(r["usd"] or 0) for r in app_rows}
     out = []

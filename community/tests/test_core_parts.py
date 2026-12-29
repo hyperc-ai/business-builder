@@ -4,8 +4,10 @@ import json
 import os
 import pathlib
 import platform
+import subprocess
 import sys
 import threading
+import time
 import zipfile
 
 import pytest
@@ -147,6 +149,46 @@ def test_a_robot_uses_the_browser_with_its_sandbox_where_there_is_one(tmp_path, 
                   and "headless" in c.split(" ")[0]]
         assert shells and all(("--no-sandbox" in c) is not jail for c in shells)
         assert s["browser"]["state"] == "ready" and ("sandbox" in s["browser"]["words"]) is not jail
+
+
+class _Playwright:
+    """Playwright's two ways to start Chromium, as the seams find them: what each was started with, or its refusal."""
+
+    def __init__(self, *refuse: str):
+        self.refuse, self.calls = list(refuse), []
+
+    def _start(self, how, kw):
+        self.calls.append((how, kw))
+        if self.refuse:
+            raise RuntimeError(self.refuse.pop(0))
+        return how
+
+    def launch_persistent_context(self, user_data_dir, *, headless=None, args=None, chromium_sandbox=None):
+        return self._start("own", {"headless": headless, "args": args, "chromium_sandbox": chromium_sandbox})
+
+    def launch(self, *, headless=None, args=None, chromium_sandbox=None):
+        return self._start("test", {"headless": headless, "args": args, "chromium_sandbox": chromium_sandbox})
+
+
+@pytest.mark.parametrize("name", ["launch_persistent_context", "launch"])
+def test_every_way_the_app_starts_chromium_keeps_its_sandbox_and_says_when_it_is_missing(monkeypatch, name):
+    """The robots' browser and the browser that tests a sign-in's steps (`BrowserType.launch`: no profile) alike."""
+    from hcb_community import seams
+    s = next(s for s in seams.SEAMS if s.where.endswith(f"BrowserType.{name}"))
+    assert s.problem() is None                                             # (it fits the Playwright of this checkout)
+    ours, folder = s.make(getattr(_Playwright, name)), (("profile",) if name != "launch" else ())
+    monkeypatch.setitem(browser_setup._sandbox, "on", None)
+    p = _Playwright()
+    assert ours(p, *folder, headless=True, args=["--one"])
+    assert p.calls[0][1] == {"headless": True, "args": ["--one"], "chromium_sandbox": True}
+    # this system refuses the sandbox: once, then without — remembered, and said on the page
+    p = _Playwright("No usable sandbox!")
+    assert ours(p, *folder, headless=True, args=[])
+    assert [c[1]["chromium_sandbox"] for c in p.calls] == [True, False] and browser_setup._sandbox["on"] is False
+    p = _Playwright("BrowserType.launch: Executable doesn't exist at /somewhere/chrome")
+    with pytest.raises(RuntimeError) as e:
+        ours(p, *folder, headless=True, args=[])
+    assert str(e.value) == browser_setup.WORDS["robot"]
 
 
 def _command(pid: str) -> str:
@@ -312,6 +354,27 @@ def test_a_full_disk_is_said():
             answer(e)
 
 
+def test_the_company_details_say_what_robots_can_read_here(monkeypatch):
+    from bizbuilder import identity
+    from hcb_community import isolation, seams
+    s = next(s for s in seams.SEAMS if s.where == "identity.closed_space")
+    monkeypatch.setattr(identity, "closed_space", s.make(identity.closed_space))
+    for mode, says in (("jail", False), ("none", True)):
+        monkeypatch.setitem(isolation._state, "mode", mode)
+        assert (identity.WORDS["open_computer"] in identity.notices()) is says, mode
+        assert identity.notices()[0] == identity.WORDS["stored"]
+
+
+def test_a_registration_waits_until_the_robots_browser_is_there(monkeypatch):
+    from bizbuilder import browser
+    from hcb_community import seams
+    s = next(s for s in seams.SEAMS if s.where == "browser.local_installed")
+    monkeypatch.setattr(browser, "local_installed", s.make(browser.local_installed))
+    for there in (None, "/browsers/chromium-1/chrome"):
+        monkeypatch.setattr(browser_setup, "installed", lambda there=there: there)
+        assert browser.local_installed() is bool(there)
+
+
 def test_a_full_disk_asks_without_a_bigger_plan():
     from bizbuilder import resources
     from hcb_community import seams
@@ -336,3 +399,75 @@ def test_a_robots_start_is_changed_where_the_app_calls_it():
     s = next(s for s in seams.SEAMS if s.where == "runtimes._REGISTRY[hyperc].prepare")
     owner, attr = s.find()
     assert owner is runtimes.get("hyperc") and attr == "prepare" and s.problem() is None
+
+
+# ---- what other systems have instead of Linux's own signs -------------------------------------------------------------
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows answers for /proc itself (winposix)")
+@pytest.mark.parametrize("tag", [None, "t-77"])
+def test_a_browser_that_hangs_is_found_without_proc(monkeypatch, tag):
+    """What the app's own function finds in /proc, ours finds with ps: the browser and all below it, and no other's."""
+    from bizbuilder import browser, config
+    from hcb_community import systems
+    mark = f"{browser.VERIFY_FLAG}={tag}" if tag else f"--user-data-dir={config.HOME / 'browser' / 'b77'}"
+    code = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', '--type=renderer']); time.sleep(60)"
+    ours = subprocess.Popen([sys.executable, "-c", code, mark], start_new_session=True)
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--user-data-dir=/elsewhere"])
+    try:
+        monkeypatch.setattr(systems, "MAC", True)
+        find = systems.chromium(lambda *_a: 1 / 0)
+        end = time.monotonic() + 20
+        while not (got := find("b77", tag))[1] and time.monotonic() < end:
+            time.sleep(0.1)
+        assert got[0] == [ours.pid] and len(got[1]) == 1 and "--type=renderer" in next(iter(got[1].values()))
+        if os.path.isdir("/proc/self"):
+            assert getattr(browser._chromium, "__wrapped__", browser._chromium)("b77", tag) == got
+    finally:
+        os.killpg(ours.pid, 9)
+        other.kill()
+        ours.wait()
+        other.wait()
+
+
+def test_a_windows_name_cannot_lead_out_of_the_business_folder(monkeypatch, tmp_path):
+    from bizbuilder import images
+    from hcb_community import systems
+    (tmp_path / "proof.eml").write_bytes(b"yes")
+    read = systems.read_inside(images.read_inside)
+    monkeypatch.setattr(systems, "WINDOWS", True)
+    for name in ("\\Users\\A\\agent.token", "/Users/A/agent.token", "D:letter.eml", "C:"):
+        with pytest.raises(images.Invalid):
+            read({"folder": str(tmp_path)}, name, 100)
+    assert read({"folder": str(tmp_path)}, "proof.eml", 100) == b"yes"
+
+
+def test_file_modes_are_no_finding_on_windows(monkeypatch):
+    from bizbuilder import browser
+    from hcb_community import systems
+    details = [{"check": "identity_folder", "fix": "closed"}, {"check": "identity_folder", "fix": "look at it"}, {"check": "identity_files", "fix": "closed"}]
+    stored = [{"problem": browser.WORDS["storage_mode"]}, {"problem": browser.WORDS["storage_bad"]}]
+    for windows, n, m in ((True, 2, 1), (False, 3, 2)):
+        monkeypatch.setattr(systems, "WINDOWS", windows)
+        assert len(systems.details_review(lambda now, fix=True: details)(1.0)) == n
+        assert len(systems.storage_review(lambda bid, apply: stored)("b1", True)) == m
+
+
+def test_the_browser_is_not_said_to_be_on_hypercs_server():
+    from bizbuilder import signin
+    from hcb_community import systems
+    words = systems.signin_words(dict(signin.WORDS))
+    assert not [k for k, v in words.items() if isinstance(v, str) and ("our server" in v or "on a server" in v)]
+    assert "automated browser" in words["state_gate"] and "automated browser" in words["google_gate"]
+
+
+def test_the_owners_details_are_said_to_be_on_this_computer():
+    from bizbuilder import identity, registration_consent, registration_run
+    from hcb_community import systems
+    said = []
+    for m in (identity, registration_consent, registration_run):
+        app = dict(m.WORDS)
+        words = systems.here_words(dict(app))
+        assert words.keys() == app.keys()
+        said += [k for k in app if words[k] != app[k]]
+        assert not [k for k, v in words.items() if isinstance(v, str) and ("workspace" in v.lower() or "computer can be off" in v)]
+    assert {"stored", "doc_delete_ask", "e_disk", "e_disk_full", "agree_stored", "place_cloud_tip"} <= set(said)

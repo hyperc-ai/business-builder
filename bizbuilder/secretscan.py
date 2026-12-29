@@ -85,7 +85,7 @@ def own_values() -> list[str]:
     """The install's own secrets for the exact check (support._secret_values), longest first; [] when they cannot be read (no database or vault key yet — the shapes still apply)."""
     try:
         from . import support
-        return support._secret_values()
+        return support._secret_values(short_codes=False)
     except Exception:
         return []
 
@@ -152,6 +152,19 @@ def find(text: Any, *, values: list[str] | None = None) -> list[dict]:
 MASK = "••••"
 VAULT_FIX = ("never send a secret here: the member enters it in the Vault (main menu → Vault) and the robots read it "
              "from there — name the vault entry instead (e.g. “use the vault entry t5-api”)")
+IDENTITY_FIX = ("never send this number here: it is kept under Passwords & Keys → Company details & documents, and the "
+                "app types it into a website's form itself — say “the EIN”, not the number")
+
+
+def _fix(text: str, hit: dict) -> str:
+    if hit["kind"] == "vault":
+        try:
+            from . import identity
+            if text[hit["start"]:hit["end"]] in identity.secret_values():
+                return IDENTITY_FIX
+        except Exception:
+            pass
+    return VAULT_FIX
 
 
 def refusal(text: Any, field: str, *, values: list[str] | None = None) -> str | None:
@@ -159,7 +172,7 @@ def refusal(text: Any, field: str, *, values: list[str] | None = None) -> str | 
     if not hits:
         return None
     more = f" (and {len(hits) - 1} more there)" if len(hits) > 1 else ""
-    return f"{words(hits[0], field)}{more} — {VAULT_FIX}"
+    return f"{words(hits[0], field)}{more} — {_fix(str(text), hits[0])}"
 
 
 def mask(text: Any, *, values: list[str] | None = None) -> str:

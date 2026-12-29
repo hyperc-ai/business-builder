@@ -1,0 +1,4 @@
+#!/usr/bin/bash
+# bash finds this file before jq.exe, which ends its lines on Windows with \r\n unless it is told not to: a robot's
+# "for id in $(jq -r ...)" would get ids with a \r at their end.
+exec jq.exe -b "$@"

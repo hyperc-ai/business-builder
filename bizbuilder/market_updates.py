@@ -1176,6 +1176,8 @@ SPEND_COMMANDS = ("p34_fit", "p34_diagnose", "p34_budget", "subtask_spawn", "tra
                   "cadence_recommend", "line_item_set", "funnel_report", "projection_report", "estimate_report",
                   "estimate_script", "estimate_engine", "applicability_report", "scheme_report", "market_summary",
                   "p34_context",
+                  "image_create", "image_edit", "image_cutout", "image_fetch", "source_text", "rights_draft",
+                  "rights_request", "listing_set",
                   "audit_watch", "audit_unwatch",
                   "instrument_set", "instrument_lines_set",
                   "instrument_competition_set", "instrument_regroup_none",
@@ -1190,11 +1192,13 @@ SPEND_COMMANDS = ("p34_fit", "p34_diagnose", "p34_budget", "subtask_spawn", "tra
                   "process_tried", "process_done",
                   "process_partner", "process_choose", "process_test", "process_report", "process_ask",
                   "process_result", "process_adjust", "process_entry", "process_statement", "process_mail",
-                  "process_issue", "process_judged", "process_reviewed")
+                  "process_issue", "process_judged", "process_reviewed", "process_variant")
 
 
 REFUSED_COMMANDS = {"ask": "no_answer", "market_publish": "no_publish", "market_check": "no_publish",
-                    "description_send": "no_send", "browser": "no_browser"}
+                    "description_send": "no_send", "browser": "no_browser",
+                    **{c: "no_browser"
+                       for c in ("login_probe", "login_show", "login_propose", "login_verify", "login_run")}}
 
 
 def command_refusal(cmd: str, body: Any, ctx: dict) -> str | None:

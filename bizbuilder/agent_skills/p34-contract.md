@@ -175,7 +175,10 @@ as before — there is no kit to use, and an ordinary run never records a groupi
   fully labelled history. Each labelled row names how its outcome was obtained:
   `label_source` = observed | calculated | speculated | ours, `label_method` = its method's id in
   `research/LABELS.md` (`skills/data-build.md`). These two text columns (and the sales tape's `sale_source`,
-  `sale_method`) are stripped by the app before P34 — never features.
+  `sale_method`) are stripped by the app before P34 — never features. What P34 is told is each `profit`'s class, in
+  its own optional column `profit_source`: `observed`, `own` (`ours`), `calculated`, `estimated` (speculated), blank when
+  not classified. The app writes it from `label_source` into the request, for a P34 that knows the column. Never
+  write `profit_source` yourself: a column of that name in your tables is left out.
 - `historically_chosen` (optional): the option the business actually took (≤1 per (menu,key), and ≤1 per (key,T)
   over the menus of that T; a sized placement:
   the quantity in `hcb trade list` → `placed`). Never a test trade's (`test: true`: chosen to test an assumption).
@@ -263,8 +266,8 @@ grounding stage adds the alternatives). Say in the description what you dropped.
 with outcomes (13 is its arithmetic minimum: it sets some menus aside to check itself), and below that expect
 only P34's simpler model to answer. ≥ 100 labelled rows (a `profit`, whatever their `label_source`) sharing one
 quantity; ≥ 20 labelled deals per menu recommended; hundreds of T=0 deals. No share of the deals has to stay
-without an outcome: a history in which every deal is labelled is fitted as it is. (P34's docs say "observed" for
-any labelled row; here `observed` is one `label_source` class — never relabel to meet a floor.)
+without an outcome: a history in which every deal is labelled is fitted as it is. (P34's docs on the floors say
+"observed" for any labelled row; in `label_source` and `profit_source` it is one class — never relabel to meet a floor.)
 A history with no completed deals is refused ("this history cannot be fitted"); expect the deeper
 analysis to refuse one where every labelled deal earns most at its smallest quantity (Sales tape, above).
 For business-led fits, `labels.one_sided` warns about a history with at least 30 labels and no losses at

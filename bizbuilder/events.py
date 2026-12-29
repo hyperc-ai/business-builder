@@ -27,15 +27,52 @@ def _no_cart_links(s: str) -> str:
     return sizing.mask_cart_links(s)
 
 
+def _no_mail_codes(s: str, business_id: str | None) -> str:
+    if not s or not business_id:
+        return s
+    try:
+        from . import vault
+        return vault.redact_business(s, business_id)
+    except Exception:
+        return s
+
+
+def _data_no_mail_codes(s: str, business_id: str | None) -> str:
+    if not s or not business_id:
+        return s
+    try:
+        from . import vault
+        if not vault.business_codes(business_id):
+            return s
+        return json.dumps(vault.redact_business(json.loads(s), business_id))
+    except Exception:
+        return s
+
+
+def _no_birth_dates(s: str, run_id: str | None, as_json: bool = False) -> str:
+    if not s or not run_id:
+        return s
+    try:
+        from . import identity
+        if not as_json:
+            return identity.redact_run(s, run_id)
+        if not identity.birth_values():
+            return s
+        return json.dumps(identity.redact_run(json.loads(s), run_id))
+    except Exception:
+        return s
+
+
 def emit(kind: str, text: str = "", *, run_id: str | None = None,
          business_id: str | None = None, data: Any = None) -> int:
     if text and len(text) > MAX_TEXT:
         text = text[:MAX_TEXT] + f"\n… [{len(text) - MAX_TEXT} more characters]"
-    stored = _no_cart_links(text or "")
+    stored = _no_birth_dates(_no_mail_codes(_no_cart_links(text or ""), business_id), run_id)
     eid = db.insert("events", {
         "run_id": run_id, "business_id": business_id, "ts": db.now(), "kind": kind,
         "text": stored,
-        "data": _no_cart_links(json.dumps(data, default=str)) if data is not None else None,
+        "data": _no_birth_dates(_data_no_mail_codes(_no_cart_links(json.dumps(data, default=str)), business_id), run_id,
+                                as_json=True) if data is not None else None,
     })
     if run_id and kind != "state":
         db.x("UPDATE runs SET last_event_at=? WHERE id=?", (db.now(), run_id))

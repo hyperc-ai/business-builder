@@ -99,6 +99,7 @@ WORDS: dict[str, Any] = {
     "raised": "The connection broke while the message was being sent ({why}).",
     "bounced": "The mail server returned it: the address may be wrong.",
     "answered_all": "a reply came",
+    "answered_with": "answered with message {id}",
     "twin_out": "the same message was sent as message {id}",
     "err": {
         "partner": "partner: this business has no partner {id}",
@@ -141,6 +142,7 @@ WORDS: dict[str, Any] = {
         "not_sent": "This message has not been sent yet, so it cannot have a reply.",
         "not_out": "This is a message from a partner, not one to approve.",
         "not_in": "Only a message from a partner can be marked as dealt with.",
+        "wanted": "The member opened this message again, so it is theirs to send or put away.",
     },
     "said": {"sent": "Message to {name} sent: {subject}", "in": "{name} answered",
              "unknown": "A message from an unknown sender was kept apart"},
@@ -311,7 +313,8 @@ LINES_MAX = 60
 TEMPLATE_FIELDS = ("key", "subject", "body", "fields", "outcomes", "count", "reply_days")
 _HOLE = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 
-_COMPANY = {"type": "text", "what": "the name this partner knows the member's company by"}
+_COMPANY = {"type": "text", "what": "the member's company, shop or person as an outsider knows it; never the name this "
+                                     "app has for the business (“X to eBay”)"}
 _REFERENCE = {"type": "code", "what": "the shipment's or order's number both sides use"}
 _UNITS = {"type": "int", "what": "how many units"}
 _CARTONS = {"type": "int", "what": "how many cartons", "required": False}
@@ -327,7 +330,8 @@ BUILTIN: dict[str, dict] = {
                 "2. How many days you need from the moment the goods arrive.\n"
                 "3. The smallest quantity you take, and goods you do not take.\n\nIf you do not offer this, a short "
                 "“we do not offer this” is enough.\n\nKind regards,\n{company}",
-        "fields": {"service": {"type": "text", "what": "what the partner would do"},
+        "fields": {"service": {"type": "text", "what": "what the partner would do, in words a stranger understands; no "
+                                                        "question in it"},
                    "goods": {"type": "text", "what": "the kind of goods"},
                    "place": {"type": "text", "what": "where", "required": False},
                    "units_month": {"type": "int", "what": "units a month today", "required": False},
@@ -1323,7 +1327,7 @@ def draft(b: dict, partner_id: Any, *, template: str = "", fields: Any = None, s
 def _took(earlier: dict | None, mid: int) -> None:
     """A partner's message that waited for the robot has its answer written."""
     if earlier and earlier["status"] == "received":
-        _set(earlier["id"], status="answered", why=f"answered with message {mid}")
+        _set(earlier["id"], status="answered", why=WORDS["answered_with"].format(id=mid))
 
 
 def approve(b: dict, mail_id: Any, who: str, *, sha: str = "") -> dict:
@@ -1410,6 +1414,20 @@ def _deliver(b: dict, mid: int) -> None:
     _changed(b)
 
 
+def hand_over(b: dict, plug: dict, *, to: str, subject: str, body: str) -> dict:
+    own = make_msgid(domain=plug["address"].rsplit("@", 1)[-1] or "localhost.invalid")
+    try:
+        res = _plugs[plug["name"]].send(b, {"id": 0, "to": to, "subject": subject, "body": body, "message_id": own,
+                                            "in_reply_to": "", "references": []})
+        state, why = res.get("state"), res.get("why")
+        if state not in ("sent", "failed", "unconfirmed", "manual"):
+            state, why = "unconfirmed", f"the plug answered “{_line(state)[:40]}”"
+    except Exception as e:
+        res, state, why = {}, "unconfirmed", WORDS["raised"].format(why=type(e).__name__)
+    return {"state": state, "why": _line(vault.redact(str(why or "")))[:500],
+            "message_id": str(res.get("message_id") or own)}
+
+
 def _mark_sent(b: dict, r: dict, at: float) -> None:
     days = P._num(r["expects"].get("reply_days")) or REPLY_DAYS
     _set(r["id"], status="sent", sent_at=at, due_at=at + days * DAY, why="", task_id=None)
@@ -1451,6 +1469,25 @@ def dismiss(b: dict, mail_id: Any, who: str) -> dict:
         P.close_task(b["id"], r["task_id"], "dismissed")
     _changed(b)
     return item(b, _need(b, r["id"]))
+
+
+def withdraw(b: dict, mail_id: Any, *, by: str) -> dict:
+    say = WORDS["refused"]
+    with P._lock:
+        r = _need(b, mail_id)
+        if r["direction"] != "out":
+            raise P.Refused(say["not_out"])
+        if r["status"] != "waiting":
+            raise P.Refused(say["state"].format(status=WORDS["status"][_shown(r)].lower()))
+        if r["why"] == WORDS["wanted"]:
+            raise P.Refused(say["wanted"])
+        for m in db.q("SELECT id FROM bizproc_mail WHERE business_id=? AND direction='in' AND status='answered' AND why=?",
+                      (b["id"], WORDS["answered_with"].format(id=r["id"]))):
+            other = db.q1("SELECT MAX(id) AS id FROM bizproc_mail WHERE business_id=? AND direction='out' AND reply_to=? "
+                          "AND id<>? AND status<>'dismissed'", (b["id"], m["id"], r["id"]))["id"]
+            _set(m["id"], status="answered" if other else "received",
+                 why=WORDS["answered_with"].format(id=other) if other else "")
+        return dismiss(b, r["id"], by)
 
 
 def _task(b: dict, mid: int) -> int:

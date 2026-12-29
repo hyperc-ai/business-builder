@@ -10,11 +10,12 @@ from . import bizproc as P, caller, db, events, secretscan, vault
 
 ROLE, FIX_ROLE, TALK_ROLE = "process", "process_fix", "process_talk"
 ROLES = (ROLE, FIX_ROLE, TALK_ROLE)
-JOBS = ("map", "source", "build", "sync", "review")
+JOBS = ("map", "source", "variant", "build", "sync", "review")
 ROLE_OF = {**{j: ROLE for j in JOBS}, "repair": FIX_ROLE, "talk": TALK_ROLE}
 TRIES = 3
 EVERY_S = 6 * 3600.0
 REVIEW_S = 7 * 86400.0
+RED_S = 30 * 86400.0
 TURN_S = 6 * 3600.0
 PASS_S = 60.0
 STEER_MAX, DESIGN_MAX, WHY_MIN, WHY_MAX = 4000, 20000, 10, 1000
@@ -28,6 +29,7 @@ WORDS = {
     "title": {
         "map": "Work out the execution process",
         "source": "Find a channel for each step",
+        "variant": "Look for a variant that can run by itself",
         "build": "Set up the partners and the step code",
         "sync": "Check the process against the business",
         "review": "Review the execution process",
@@ -37,6 +39,7 @@ WORDS = {
     "need": {
         "map": "the process is not written down yet",
         "source": "no confirmed channel for: {steps}",
+        "red": "said to run by no machine a month ago or more, to be looked at again: {steps}",
         "build": "still to do: {steps}",
         "changed": "changed since the last check: {what}",
         "checks": "{n} thing(s) disagree with the business",
@@ -160,6 +163,8 @@ WORDS = {
     "talk_report": "a report's facts and health count as measured by this business, and a message only says something: "
                    "record it with `hcb process partner facts ID --source stated`, and report the units without them",
     "talk_template": "a template is written by the process robot, not by the one that reads a partner's message",
+    "talk_withdraw": "a message that waits for the member is taken back by the process robot, not by the one that reads a "
+                     "partner's message",
     "mail_vault": "“{name}” is the app's own login for partner mail: write with `hcb process mail draft`",
     "member_item": "checklist item #{id} is the member's: their Done approves or records it",
 }
@@ -205,12 +210,14 @@ def _asked_partners(bid: str, now: float) -> set[int]:
         "answered_at IS NULL AND (due_at IS NULL OR due_at>?)))", (bid, now))}
 
 
-def _to_build(b: dict, ev: dict, rows: dict[str, dict], partners: dict[int, dict]) -> list[tuple[str, str]]:
+def _to_build(b: dict, ev: dict, rows: dict[str, dict], partners: dict[int, dict],
+              now: float | None = None) -> list[tuple[str, str]]:
     """(step, what a robot can do about it now): _work without its kind."""
-    return [(key, what) for key, _, what in _work(b, ev, rows, partners)]
+    return [(key, what) for key, _, what in _work(b, ev, rows, partners, now)]
 
 
-def _work(b: dict, ev: dict, rows: dict[str, dict], partners: dict[int, dict]) -> list[tuple[str, str, str]]:
+def _work(b: dict, ev: dict, rows: dict[str, dict], partners: dict[int, dict],
+          now: float | None = None) -> list[tuple[str, str, str]]:
     from . import bizproc_auto, bizproc_code
     T, out = {**WORDS["todo"], "behind": bizproc_auto.WORDS["todo"]["design"]}, []
     tasks = {t["id"]: t["status"] for t in db.q("SELECT id, status FROM tasks WHERE business_id=? AND ref LIKE "
@@ -246,7 +253,7 @@ def _work(b: dict, ev: dict, rows: dict[str, dict], partners: dict[int, dict]) -
                 out.append((s["key"], "agent", T["agent_again"].format(text=text) if h.get("at") else T["agent"]))
         elif row["mode"] == "app":
             test = x["reason"] == "test"
-            what = [bizproc_auto.todo(b, row) if test else "",
+            what = [bizproc_auto.todo(b, row, now) if test else "",
                     T["behind"] if bizproc_auto.design_behind(row) and (test or x["reason"] == P.SWITCH) else
                     T["design"] if test and not row["design"] else ""]
             if any(what):
@@ -295,9 +302,17 @@ def _to_find(ev: dict, rows: dict[str, dict], asked: set[int]) -> list[str]:
             x["reason"] != bizproc_partner.NO_LOAD and (rows.get(s["key"]) or {}).get("partner_id") not in asked]
 
 
+def _red_due(ev: dict, rows: dict[str, dict], sr: dict, now: float) -> list[str]:
+    """The steps that make the business red by a robot's word, and that no robot looked at for RED_S: services, terms and interfaces change, and nobody else would ask again."""
+    last = float((((sr.get("job") or {}).get("tries") or {}).get("source") or {}).get("at") or 0)
+    return [s["key"] for s in ev["version"]["doc"]["steps"] if s["required"] and
+            ev["steps"][s["key"]]["state"] == "unscalable" and (at := (rows.get(s["key"]) or {}).get("verdict_at")) and
+            now - max(float(at), last) >= RED_S]
+
+
 def needs(b: dict, now: float | None = None) -> dict[str, str]:
     """{job: why} of every job that is needed now, however often it was tried: a partner's message first (talk), then in JOBS' order."""
-    from . import bizproc_sync
+    from . import bizproc_sync, bizproc_variant
     now, bid, N = time.time() if now is None else now, b["id"], WORDS["need"]
     ev = P.evaluate(b)
     if not ev["version"]:
@@ -309,9 +324,10 @@ def needs(b: dict, now: float | None = None) -> dict[str, str]:
     later = mail and not _talk_free(sr, mail, now)
     if mail and not later:
         out["talk"] = N["talk"].format(n=len(mail))
-    if missing := _to_find(ev, rows, asked):
-        out["source"] = N["source"].format(steps=", ".join(missing))
-    if todo := _to_build(b, ev, rows, partners):
+    missing, red = _to_find(ev, rows, asked), _red_due(ev, rows, sr, now)
+    if missing or red:
+        out["source"] = "; ".join(N[k].format(steps=", ".join(x)) for k, x in (("source", missing), ("red", red)) if x)
+    if todo := _to_build(b, ev, rows, partners, now):
         out["build"] = N["build"].format(steps="; ".join(f"{k} — {why}" for k, why in todo))
     said = []
     if changed := bizproc_sync.changed(b):
@@ -320,6 +336,9 @@ def needs(b: dict, now: float | None = None) -> dict[str, str]:
         said.append(N["checks"].format(n=n))
     if said:
         out["sync"] = "; ".join(said)
+    if ev["state"] == "unscalable" and not any(_count(b, sr, j, now)["n"] < TRIES for j in ("source", "sync") if j in out) and \
+            (why := bizproc_variant.needed(b, ev)):
+        out["variant"] = why
     if why := _review_due(b, ev, rows, sr, now):
         out["review"] = why
     if later:
@@ -357,13 +376,13 @@ def _not_tried(bid: str, run: dict) -> None:
         _remember(bid, job, n=int(t["n"]) - 1, at=0.0)
 
 
-def _count(b: dict, sr: dict, job: str) -> dict:
+def _count(b: dict, sr: dict, job: str, now: float | None = None) -> dict:
     from . import bizproc_auto
     t = _tried(sr, job, _version_key(b))
-    if job == "build" and t["at"] and (any(bizproc_auto.answered(b, r, float(t["at"]))
+    if job == "build" and t["at"] and (any(bizproc_auto.answered(b, r, float(t["at"]), now)
                                            for r in P.step_rows(b["id"]).values()) or _set_up_since(b, float(t["at"]))):
         return {**t, "n": 0, "told": False, "steps": [], "at": 0.0}
-    if t["n"] and isinstance(t.get("steps"), list) and set(_job_steps(b, job)) - set(t["steps"]):
+    if t["n"] and isinstance(t.get("steps"), list) and set(_job_steps(b, job, now)) - set(t["steps"]):
         return {**t, "n": 0, "told": False}
     return t
 
@@ -375,21 +394,24 @@ def _set_up_since(b: dict, since: float) -> bool:
                       "1 FROM bizproc_steps s WHERE s.business_id=p.business_id AND s.partner_id=p.id)", (b["id"], since)))
 
 
-def _job_steps(b: dict, job: str) -> list[str]:
-    ev, rows = P.evaluate(b), P.step_rows(b["id"])
-    if not ev["version"] or job not in ("source", "build"):
+def _job_steps(b: dict, job: str, now: float | None = None) -> list[str]:
+    from . import bizproc_variant
+    now, ev, rows = time.time() if now is None else now, P.evaluate(b), P.step_rows(b["id"])
+    if not ev["version"] or job not in ("source", "variant", "build"):
         return []
+    if job == "variant":
+        return sorted(x["key"] for x in bizproc_variant.blockers(ev))
     if job == "build":
-        return sorted({f"{key}:{kind}" + (f":{rows[key]['partner_id']}" if kind in ("brief", "check") else "") for key, kind, _ in _work(b, ev, rows, P.partner_rows(b["id"]))})
-    return sorted(_to_find(ev, rows, _asked_partners(b["id"], time.time())))
+        return sorted({f"{key}:{kind}" + (f":{rows[key]['partner_id']}" if kind in ("brief", "check") else "") for key, kind, _ in _work(b, ev, rows, P.partner_rows(b["id"]), now)})
+    return sorted({*_to_find(ev, rows, _asked_partners(b["id"], now)), *_red_due(ev, rows, P._state_row(b["id"]), now)})
 
 
 def _only_waits(b: dict, job: str, about: Any) -> bool:
-    """A job nobody asks for now is not done with what its tries were about: a letter's answer or a cart is waited for."""
-    if job not in ("source", "build") or not isinstance(about, list):
+    """A job nobody asks for now is not done with what its tries were about: a letter's answer or a cart is waited for, or a verdict was taken back and nothing carries the step yet."""
+    if job not in ("source", "variant", "build") or not isinstance(about, list):
         return False
     steps = P.evaluate(b)["steps"]
-    return any(x["state"] == "searching" if job == "source" else x["state"] == "setup" and x["reason"] != P.SWITCH or
+    return any(x["state"] == "searching" if job != "build" else x["state"] == "setup" and x["reason"] != P.SWITCH or
                x["reason"] == P.APPROVAL for k in about if (x := steps.get(str(k).split(":", 1)[0])))
 
 
@@ -397,7 +419,7 @@ def _pick(b: dict, wanted: dict[str, str], now: float) -> tuple[str, str] | None
     sr = P._state_row(b["id"])
     for job in JOBS:
         if job in wanted:
-            t = _count(b, sr, job)
+            t = _count(b, sr, job, now)
             if t["n"] < TRIES and now - float(t["at"]) >= EVERY_S:
                 return job, wanted[job]
     return None
@@ -511,10 +533,10 @@ def queue(b: dict, job: str, *, who: str, steer: str = "", member: bool = False,
         return None
     if job in JOBS or job == "talk":
         key = str(max(m["id"] for m in mail)) if job == "talk" else _version_key(b)
-        t = _count(b, P._state_row(bid), job) if job in JOBS else _tried(P._state_row(bid), job, key)
+        t = _count(b, P._state_row(bid), job, now) if job in JOBS else _tried(P._state_row(bid), job, key)
         n = 0 if member else t["n"] + 1
         was = [] if member else t.get("steps") or []
-        about = {"steps": sorted({*was, *_job_steps(b, job)})} if job in JOBS else {}
+        about = {"steps": sorted({*was, *_job_steps(b, job, now)})} if job in JOBS else {}
         _remember(bid, job, key=key, n=n, at=now, told=False, run_id=rid, by=who, **about)
     events.emit("supervisor", "Process: " + WORDS["queued"].format(title=title, why=why), business_id=bid, run_id=rid)
     P.settle(b)
@@ -530,12 +552,12 @@ def _tell_spent(b: dict, wanted: dict[str, str], now: float) -> None:
             continue
         t = _tried(sr, job, key)
         if t["n"] and isinstance(t.get("steps"), list):
-            now_about = _job_steps(b, job)
+            now_about = _job_steps(b, job, now)
             left = [k for k in t["steps"] if k in now_about or _only_waits(b, job, [k])]
             if left != t["steps"]:
                 _remember(b["id"], job, key=key, steps=left)
                 t, sr = {**t, "steps": left}, P._state_row(b["id"])
-        t = t if job not in wanted else _count(b, sr, job)
+        t = t if job not in wanted else _count(b, sr, job, now)
         if job not in wanted:
             if t["n"] and not _only_waits(b, job, t.get("steps")):
                 _remember(b["id"], job, key=key, n=0, told=False, steps=[])
@@ -565,6 +587,9 @@ def _tell_talk(b: dict, now: float) -> None:
     W, mail = WORDS["talk_issue"], _waiting_mail(b)
     if not mail:
         P.close_issue(b, TALK_ISSUE, W["over"])
+        last = ((P._state_row(b["id"])["job"] or {}).get("tries") or {}).get("talk")
+        if isinstance(last, dict) and last.get("told"):
+            _remember(b["id"], "talk", told=False)
         return
     key = str(max(m["id"] for m in mail))
     t = _tried(P._state_row(b["id"]), "talk", key)
@@ -635,7 +660,9 @@ def tick() -> None:
 RULES = """Rules for this run:
 - You write facts with `hcb process …`; the app works the state out from them. Say what is true, also when it is red.
 - The member alone approves a partner and its terms, a first message, a price, a contract, a payment. Prepare it,
-  then go on with something else; never ask for the same approval twice.
+  then go on with something else; never ask for the same approval twice. A message of yours that still waits for the
+  member and is wrong (its address, its text): `hcb process mail withdraw ID` takes it back with its question, then
+  write the right one. The robot that reads partners' messages takes none back.
 - Never buy, sell, pay, sign or accept terms, open an account in the member's name, or run a P34 fit. Never change the
   instrument or the cost structure: when one of them does not match, `hcb instrument discrepancy` / `hcb costs
   discrepancy` asks the member.
@@ -644,6 +671,9 @@ RULES = """Rules for this run:
 - Full auto means: nobody does, looks at or confirms anything each time. An AI robot is no person: what a person does on
   a page, a robot does in the business's own browser (`hcb browser`, signed in from the Vault). "By hand" is never the
   answer because nobody has built it yet: say how it can run by itself, and the next run builds it.
+- What has to be got, passed or earned ONE time is set-up, also when it takes days or money: an approval, a review, a
+  deposit, a number of rounds the member pays for before the market lets a robot pay. It makes no step red: record the
+  way, and what its test still waits for.
 - Automatic buying and automatic selling (autopilot) are switches the member turns on when they like. Judge every step as
   if both were on: a switch that is off now makes no step hand work (`--also-on` says a person has to even then).
 - An unfinished or red process holds nothing: purchases and fits go on. Do not tell the member to stop buying for it."""
@@ -679,9 +709,11 @@ the last unit sold or written off. Nothing else in this run.
 in this run.
 1. `hcb process show`: the steps to do, their needs and `load`: the units a day a channel must carry so that the
    business can earn `target` a month (`need_per_day`), and what a unit usually earns (`profit_unit`).
-   A red step: does its reason still hold? If not, `hcb process verdict STEP --clear` or give it its channel.
+   A red step: does its reason still hold? If not, `hcb process verdict STEP --clear` or give it its channel. It does?
+   Give the verdict again with what you saw today.
    A step to be judged again (its verdict was given for another target): still true with today's numbers? Give the
-   verdict again with them. If not, `--clear`.
+   verdict again with them. If not, `--clear`. One that was called refused: is it for good, or only until something is
+   set up or earned? Then it has a way: record that.
    A step a person had to do until now: look for a machine again, part by part. One part has no interface (a refund, a
    confirmation)? A robot does it on the page: `--mode agent`, with the company it is done at as its partner. A step
    with two parts of which a service does one: make two steps of it, each with its own channel.
@@ -721,7 +753,9 @@ in this run.
    capacity_request …`; the member approves a first message) and go on with the next step. The answer comes back by
    itself. Write to an address or a form where somebody answers, never to a price list or a help page. A public
    self-service that anybody uses without a limit (a payment page, a marketplace's own tools, postage bought online) is
-   `unlimited`, with the page that shows it: nobody there answers such a letter, and the member has to read it.
+   `unlimited`, with the page that shows it: nobody there answers such a letter, and the member has to read it. A market
+   that publishes what is traded there carries at least what it carried on the quietest day of its last month: record
+   that number as `capacity_per_day` (documented), with its page or interface, and the time it takes as `lead_days`.
 7. These are automatic channels, not hand work:
    - an order by e-mail to a supplier who takes orders that way: `--mode mail`, the supplier as its partner. The app
      writes it, and a letter that names a price or new goods waits for the member's yes: take the supplier's own
@@ -743,8 +777,34 @@ in this run.
    candidates checked and rejected. A service does it and leaves no profit: `economics`, with its cost a unit for the
    whole chain at the volume of `need_per_day` and `profit_unit`, never the profit of one portfolio. `manual` only when
    no robot, no code and no service does it and a person has to, every time: `--tried '{"robot": "…", "code": "…",
-   "service": "…"}'` says why for each. The member reads from the code whether the business cannot be
-   automated, or only not at a profit. A wrong "it scales" costs them more than an honest red one.""",
+   "service": "…"}'` says why for each. `access` only when it is refused for good: `--for-good "…"` says who refuses it,
+   in which words, and why nothing the member can do, pay, pass or wait for changes it. The member reads from the code
+   whether the business cannot be automated, or only not at a profit. A wrong "it scales" costs them more than an honest
+   red one.""",
+    "variant": """FIND A VARIANT OF THIS BUSINESS THAT CAN RUN BY ITSELF. This one cannot: for the blocked steps below no way was
+found that needs nobody each time. This is the last resort. Nothing else in this run.
+1. One more look here first. `hcb process show`, and `hcb process show --step KEY` for each blocked step: its verdict,
+   its candidates and why each was rejected. Does the reason still hold today? Is there a way nobody tried: a robot
+   on the page, two steps done by one partner, a larger or a faster company, goods sent straight to the next place?
+   Then this business needs no variant: check that way, record it (`hcb process verdict STEP --clear`, `hcb process
+   choose`, `hcb process channel`, or `hcb process way` for a step of this app) and end the run.
+2. Nothing left here? Then think of the same market on another path, one on which each blocked step is not needed any
+   more or a machine does it: another source or another buyer (a venue with an interface), goods that need no such
+   step (no inspection, no repair, no licence, nothing to ship), a sale straight from the seller to the buyer, larger
+   lots that carry a fixed cost. `data/`, `research/` and `skills/market/` say what else is traded here, and at what
+   prices.
+3. Check each path as you check a channel: which company or interface does it, its price and its limit, from its own
+   page (`hcb web search`, `hcb web fetch`). Look at EVERY step of the path, not only at the blocked ones: a path that
+   moves the person to another step is worth nothing. It has to earn: compare its costs with the prices the data shows.
+   P34 has to be able to decide it: each item has a price to buy at now and an outcome that can be known later.
+4. Suggest one to three paths, the most promising first, none that a business of the family below takes already. Write
+   `process/variant.json` (`hcb process schema` → variant) and `hcb process variant --file process/variant.json`.
+   `change`, `steps` and `doubt` are for the member: short, plain sentences. Say the doubt honestly: a copy costs them
+   money too.
+   The app asks the member. On their click it copies the business with its data, and the copy's own robot builds the
+   path. Create no business yourself, and ask the member nothing about it.
+5. No path promises more? File exactly that: `{"checked": "…", "none": "why"}`. An honest no is worth more than a copy
+   that needs a person too.""",
     "build": """SET THE PROCESS UP: every step has a channel; now each one must really work. Nothing else in this run.
 1. `hcb process show`: what is still to do for each step (above too). `hcb process show --step KEY` has the detail.
 2. Each step without a design, or whose design describes another way: write how it goes for a stranger (what starts it,
@@ -760,8 +820,12 @@ in this run.
    the end can happen with no person, and that the app hears of it by itself. NEVER press the last button: buy
    nothing, publish nothing. Then `hcb process tried KEY --how "…" --evidence "…"`. It stopped: `--failed --needs
    "…"`; when only the member can remove the cause (a sign-in: `hcb vault request`; a permission or a saved method:
-   `hcb checklist add`), ask them once and add `--waits member --task ID`. A way that cannot work is not failed, it is
-   wrong: record another (`hcb process way`, `hcb process channel`).
+   `hcb checklist add`), ask them once and add `--waits member --task ID`. Something has to happen at the market first
+   (rounds have to settle, a review has to end, the first goods have to be there): `--waits event --again 4d`, the
+   earliest time it can have happened. The app tests again then, as often as it takes. The member has a part in it (they
+   pay the first rounds themselves, they turn on a setting there)? One checklist item says exactly what, and when it is
+   enough. A way that cannot work is not failed, it is wrong: record another (`hcb process way`, `hcb process channel`),
+   or take it back (`hcb process way KEY --clear --why "…"`).
    Mode `agent`: do one round with nothing at stake and report its health (`hcb process report KEY --file …`): `text`
    says what you opened and what shows that it works, or where it stopped. Remove the cause and report again; one only
    the member can remove: ask them once.
@@ -775,9 +839,10 @@ in this run.
    the app does not run it): write `process/steps/KEY.py` on the kit `process/hcb_process.py` (read its docstring;
    import it, never copy it): `@step.health` asks the partner's interface something real, `@step.track` reports the
    units that passed with the partner's own ids as `ref` and `evidence.qty` on every bill, `@step.act` only for what
-   the approved terms allow. Then `hcb process channel KEY --mode api|code|mail --script --every 2h --why "…"` and
-   `hcb process test KEY`; fix it until it passes. A test that waits for memory is made by the app itself: go on, and
-   end your run without waiting for it.
+   the approved terms allow. A partner that takes its fees out of the sales money: record `fees_from_sales` first. Then
+   `hcb process channel KEY --mode api|code|mail --script --every 2h --why "…"` and `hcb process test KEY`; fix it
+   until it passes. A test that waits for memory is made by the app itself: go on, and end your run without waiting
+   for it.
 6. A step done once without a partner: do it or have it done, then `hcb process done KEY --why "what shows it"`.
 7. What repeats in writing to partners belongs in a template: `hcb process mail template --file …`.""",
     "sync": """CHECK THE PROCESS AGAINST THE BUSINESS: something changed, or something disagrees. Nothing else in this
@@ -843,7 +908,7 @@ def _line(v: Any, cap: int = 200) -> str:
 
 def _facts_block(b: dict, job: str) -> str:
     """The process as it stands, in lines: what the job's steps talk about."""
-    from . import bizproc_sync
+    from . import bizproc_sync, bizproc_variant
     ev = P.evaluate(b)
     if not ev["version"]:
         return ""
@@ -858,6 +923,8 @@ def _facts_block(b: dict, job: str) -> str:
                    f"]: {x['state']} — {_line(x['why'], 240)}")
     if job == "build":
         out += ["Still to do:", *(f"- `{k}`: {_line(why)}" for k, why in _to_build(b, ev, rows, partners))]
+    if job == "variant":
+        out += bizproc_variant.facts(b, ev)
     if job in ("sync", "source", "review"):
         if changed := bizproc_sync.changed(b):
             out.append(f"Changed since a robot last looked: {', '.join(changed)}. Bring the process in line first.")
@@ -883,11 +950,13 @@ def _mail_block(b: dict) -> str:
 
 def prompt(b: dict, job: str, *, why: str = "", steer: str = "", step: str = "", who: str = "the app") -> str:
     """The whole text of a job: what it is, the process as it stands, the job's steps, the rules, the member's word."""
-    from . import prompts
+    from . import bizproc_variant, prompts
     text = PROMPTS[job]
     if job == "repair":
         text = text.format(step=step, title=_line(P.need_step(b["id"], step)[1]["title"], 80))
     facts = _mail_block(b) if job == "talk" else "" if job == "repair" else _facts_block(b, job)
+    if job in ("map", "source", "variant") and (made_for := bizproc_variant.origin(b)):
+        facts = f"{made_for}\n\n{facts}".strip()
     only = f"\n\nThis run is about the step `{step}` only." if step and job != "repair" else ""
     return (prompts.read_first("memory/MEMORY.md", "skills/process.md") + "\n\n" + text + only +
             (f"\n\nWhy now: {_line(why, 600)}." if why else "") + (f"\n\n{facts}" if facts else "") + f"\n\n{RULES}" +
@@ -1004,6 +1073,7 @@ def set_channel(b: dict, key: Any, *, mode: Any, why: Any, engine: Any = "", par
                                   "auto": {k: x for k, x in {**row["auto"], "ladder": looked}.items() if x}}
         if mode != "member":
             fields.update(verdict="", verdict_why="", verdict_at=None)
+            fields["auto"].pop("refused", None)
         if mode == "app":
             fields["partner_id"] = None
         if other and not (row["mode"] in bizproc_code.MODES and mode in bizproc_code.MODES and
@@ -1051,20 +1121,23 @@ def set_design(b: dict, key: Any, text: Any, *, by: str, run_id: str | None = No
 
 
 def set_verdict(b: dict, key: Any, code: Any, why: Any, *, by: str, clear: bool = False,
-                also_on: bool = False, tried: Any = None, run_id: str | None = None) -> dict:
+                also_on: bool = False, tried: Any = None, for_good: Any = None, run_id: str | None = None) -> dict:
     """Why a step cannot run by itself at the planned volume (bizproc.VERDICTS), or `clear`: it can after all."""
+    from . import bizproc_auto
     bid = b["id"]
     v, s, row = P.need_step(bid, key)
     if clear:
         if not row["verdict"]:
             raise P.Refused(WORDS["no_verdict"])
         P.update_step(bid, s["key"], verdict="", verdict_why="", verdict_at=None)
+        bizproc_auto.keep(b, s["key"], refused=None)
         return _step_out(b, s["key"], _changed(b))
     errs: list[str] = []
     text = _reason(why, errs)
-    looked = None
+    looked, refused = None, None
+    if code == "access":
+        refused = bizproc_auto.for_good(b, row, for_good, errs)
     if code == "manual":
-        from . import bizproc_auto
         _by_app(v["doc"]["steps"], s, also_on, errs)
         looked = bizproc_auto.ladder(tried, errs)
     if code not in P.VERDICTS:
@@ -1078,8 +1151,8 @@ def set_verdict(b: dict, key: Any, code: Any, why: Any, *, by: str, clear: bool 
         errs.append(WORDS["number"])
     if errs:
         raise P.Invalid(errs)
-    P.update_step(bid, s["key"], verdict=code, verdict_why=text, verdict_at=time.time(),
-                  **({"auto": {**row["auto"], "ladder": looked}} if looked else {}))
+    P.update_step(bid, s["key"], verdict=code, verdict_why=text, verdict_at=time.time())
+    bizproc_auto.keep(b, s["key"], refused=refused, **({"ladder": looked} if looked else {}))
     P.note(bid, "job", f"“{s['title']}” does not scale ({code}): {text}", step=s["key"], ok=False, run_id=run_id)
     events.emit("supervisor", f"Process: “{s['title']}” does not scale — {text} ({by})", business_id=bid, run_id=run_id)
     return _step_out(b, s["key"], _changed(b))
@@ -1261,7 +1334,7 @@ def show(b: dict, key: str = "") -> dict:
 
 def schema() -> dict:
     """What `hcb process schema` prints: the document, a partner, a report, a review."""
-    from . import bizproc_code, bizproc_partner
+    from . import bizproc_code, bizproc_partner, bizproc_variant
     return {**P.schema_text(),
             "partner": {"fields": list(bizproc_partner.PARTNER_FIELDS),
                         "facts": {k: f["help"] for k, f in bizproc_partner.FACTS.items()},
@@ -1272,7 +1345,7 @@ def schema() -> dict:
                        "move": list(bizproc_code.MOVE_FIELDS), "entry": list(bizproc_code.ENTRY_FIELDS),
                        "action": list(bizproc_code.ACTION_FIELDS)},
             "request": [f for f in bizproc_code.ASK_FIELDS if f not in ("step", "run")],
-            "verdicts": P.WORDS["verdict"], "review": WORDS["reviewed"]["doc"]}
+            "verdicts": P.WORDS["verdict"], "review": WORDS["reviewed"]["doc"], "variant": bizproc_variant.schema()}
 
 
 
@@ -1323,14 +1396,15 @@ def _cmd_design(b, body, ctx):
 
 def _cmd_verdict(b, body, ctx):
     return set_verdict(b, body.get("step"), body.get("code"), body.get("why"), clear=body.get("clear") is True,
-                       also_on=body.get("also_on") is True, tried=body.get("tried"),
+                       also_on=body.get("also_on") is True, tried=body.get("tried"), for_good=body.get("for_good"),
                        by=_by(ctx), run_id=ctx.get("run_id"))
 
 
 def _cmd_way(b, body, ctx):
     from . import bizproc_auto
-    key = bizproc_auto.set_way(b, body.get("step"), body.get("how"), body.get("evidence"), by=_by(ctx),
-                               run_id=ctx.get("run_id"))
+    who = {"by": _by(ctx), "run_id": ctx.get("run_id")}
+    key = bizproc_auto.clear_way(b, body.get("step"), body.get("why"), **who) if body.get("clear") is True else \
+        bizproc_auto.set_way(b, body.get("step"), body.get("how"), body.get("evidence"), **who)
     return _step_out(b, key, _changed(b))
 
 
@@ -1338,7 +1412,7 @@ def _cmd_tried(b, body, ctx):
     from . import bizproc_auto
     key = bizproc_auto.set_tried(b, body.get("step"), ok=body.get("ok") is not False, by=_by(ctx),
                                  run_id=ctx.get("run_id"),
-                                 **{k: body.get(k) for k in ("how", "evidence", "needs", "waits", "task")})
+                                 **{k: body.get(k) for k in ("how", "evidence", "needs", "waits", "task", "again")})
     return _step_out(b, key, _changed(b))
 
 
@@ -1465,8 +1539,8 @@ def _cmd_statement(b, body, ctx):
 
 def _cmd_mail(b, body, ctx):
     from . import mailplug
-    op, kw = _op(body, ("list", "draft", "thread", "outcome", "template")), {"by": _by(ctx),
-                                                                             "run_id": ctx.get("run_id")}
+    op = _op(body, ("list", "draft", "thread", "outcome", "withdraw", "template"))
+    kw = {"by": _by(ctx), "run_id": ctx.get("run_id")}
     if op == "list":
         return {"plug": mailplug.active(b), **{who: [_mail_out(m) for m in items]
                                                for who, items in mailplug.waiting(b).items()}}
@@ -1474,6 +1548,8 @@ def _cmd_mail(b, body, ctx):
         return {"messages": [_mail_out(m) for m in mailplug.thread(b, body.get("id"))]}
     if op == "outcome":
         return {"ok": True, "message": _mail_out(mailplug.handled(b, body.get("id"), note=body.get("note"), **kw))}
+    if op == "withdraw":
+        return {"ok": True, "message": _mail_out(mailplug.withdraw(b, body.get("id"), by=kw["by"]))}
     if op == "template":
         if body.get("doc") is None:
             return {"templates": mailplug.templates(b)}
@@ -1500,6 +1576,13 @@ def _cmd_reviewed(b, body, ctx):
     return reviewed(b, body.get("doc"), by=_by(ctx), job=_job(ctx) or "review", run_id=ctx.get("run_id"))
 
 
+def _cmd_variant(b, body, ctx):
+    from . import bizproc_variant
+    r = db.q1("SELECT meta FROM runs WHERE id=?", (ctx["run_id"],)) if ctx.get("run_id") else None
+    return bizproc_variant.file(b, body.get("doc"), by=_by(ctx), run_id=ctx.get("run_id"),
+                                asked=bool(_meta(r or {}).get("member")))
+
+
 COMMANDS = {"process_show": _cmd_show, "process_schema": _cmd_schema, "process_set": _cmd_set,
             "process_channel": _cmd_channel, "process_design": _cmd_design, "process_verdict": _cmd_verdict,
             "process_way": _cmd_way, "process_tried": _cmd_tried,
@@ -1508,12 +1591,16 @@ COMMANDS = {"process_show": _cmd_show, "process_schema": _cmd_schema, "process_s
             "process_report": _cmd_report, "process_ask": _cmd_ask, "process_result": _cmd_result,
             "process_adjust": _cmd_adjust, "process_entry": _cmd_entry, "process_statement": _cmd_statement,
             "process_mail": _cmd_mail, "process_issue": _cmd_issue, "process_judged": _cmd_judged,
-            "process_reviewed": _cmd_reviewed}
+            "process_reviewed": _cmd_reviewed, "process_variant": _cmd_variant}
 READS = ("process_show", "process_schema", "process_rank", "process_work")
 WRITE_COMMANDS = tuple(c for c in COMMANDS if c not in READS)
-SCRIPT_COMMANDS = ("process_work", "process_report", "process_ask", "process_result", "note", "vault_get", "whoami")
+SCRIPT_COMMANDS = ("process_work", "process_report", "process_ask", "process_result", "note", "vault_get", "whoami",
+                   "image_add", "image_fetch", "image_status", "image_wait", "image_list", "image_show", "image_check",
+                   "image_prepare", "listing_content", "image_hosted")
 TALK_COMMANDS = (*READS, "process_partner", "process_report", "process_entry", "process_statement", "process_mail",
                  "process_issue")
+PICTURE_COMMANDS = ("image_create", "image_edit", "image_cutout", "image_fetch", "source_text", "rights_draft",
+                    "rights_request", "listing_set", "image_hosted")
 ROBOT_REFUSED = frozenset({
     "trade_pay_check", "portfolio_monitor", "position_upsert", "position_source_add", "p34_diagnose", "p34_budget",
     "p34_context", "p34_refit_held", "escalate", "menu_fail", "menu_reassemble", "menu_phase", "schedule_set",
@@ -1581,7 +1668,7 @@ def _mail_login(cmd: str, body: dict, ctx: dict) -> bool:
 
 
 def _talk_refusal(cmd: str, body: dict) -> str | None:
-    if cmd in COMMANDS and cmd not in TALK_COMMANDS:
+    if cmd in COMMANDS and cmd not in TALK_COMMANDS or cmd in PICTURE_COMMANDS:
         return WORDS["talk_refused"].format(cmd=cmd.replace("_", " "))
     if cmd == "process_partner":
         facts = body.get("facts") if isinstance(body.get("facts"), dict) else {}
@@ -1592,6 +1679,8 @@ def _talk_refusal(cmd: str, body: dict) -> str | None:
         return WORDS["talk_report"]
     if cmd == "process_mail" and body.get("op") == "template" and body.get("doc") is not None:
         return WORDS["talk_template"]
+    if cmd == "process_mail" and body.get("op") == "withdraw":
+        return WORDS["talk_withdraw"]
     return None
 
 
@@ -1609,7 +1698,7 @@ def command_refusal(cmd: str, body: Any, ctx: dict) -> str | None:
     r = db.q1("SELECT kind, role FROM runs WHERE id=?", (ctx["run_id"],)) if ctx.get("run_id") and not own else None
     role = ((r or {}).get("role") or "").split(":", 1)[0]
     if role in ROLES:
-        if cmd in ROBOT_REFUSED or cmd in execution.ROBOT_REFUSED:
+        if cmd in ROBOT_REFUSED or cmd in execution.ROBOT_REFUSED and cmd not in PICTURE_COMMANDS:
             return WORDS["robot_refused"].format(cmd=cmd)
         if role == TALK_ROLE and (why := _talk_refusal(cmd, body)):
             return why

@@ -473,6 +473,15 @@ def _start(run: dict) -> None:
             return
         if own:
             folder = own
+    from . import registration_records
+    registering = registration_records.is_role(run.get("role"))
+    if registering:
+        from . import registration_run
+        own = registration_run.run_folder(run)
+        if not own:
+            _not_ready(run, rid, registration_run.WORDS["wait_over"])
+            return
+        folder, run = own, registration_run.prepare(run)
     if b and run["kind"] == "main":
         from . import senior
         run = senior.before_start(run, b)
@@ -513,7 +522,7 @@ def _start(run: dict) -> None:
         events.emit("system", f"this run uses the robot model {robot_models.label(model)}; the previous conversation "
                               f"ran on {robot_models.label(owner_model)}, so it starts a fresh one", run_id=run_id,
                     business_id=run["business_id"])
-    if b:
+    if b and not registering:
         from . import businesses
         b = db.business(b["id"]) or b
         businesses.refresh_agent_files(b)
@@ -560,7 +569,7 @@ ROBOT_DROP_ENV = frozenset({"HCB_BROWSER_LINK_CDP", "HCB_BROWSER_LINK_RELAY"})
 
 
 def run_env(run: dict, launch: runtimes.Launch) -> dict[str, str]:
-    from . import ram
+    from . import ram, registration_records
     env = {k: v for k, v in os.environ.items()
            if k not in launch.drop_env and not k.startswith(launch.drop_prefixes) and k not in ROBOT_DROP_ENV}
     env.update(ram.scratch_env(run.get("business_id")))
@@ -587,6 +596,10 @@ def run_env(run: dict, launch: runtimes.Launch) -> dict[str, str]:
     if run.get("role") == "ugs_builder":
         from . import ugs_builder
         env = ugs_builder.builder_env(run, env, family=launch.family)
+    if registration_records.is_role(run.get("role")):
+        from . import registration_run, ugs_builder
+        env = ugs_builder.builder_env(run, registration_run.jail_env(run, launch, env), family=launch.family,
+                                      space=registration_run.space(run))
     return env
 
 
@@ -616,13 +629,14 @@ def _launch_codex(run: dict, launch: runtimes.Launch, folder: str) -> None:
 
 
 def jail_writable(run: dict, home: pathlib.Path | None) -> bool:
+    from . import registration_records
     role = (run or {}).get("role")
     if role in PRIVATE_ROLES:
         return True
-    if role == "ugs_builder" and home is not None:
+    if (role == "ugs_builder" or registration_records.is_role(role)) and home is not None:
         try:
-            from . import ugs_builder
-            own = (config.HOME / ugs_builder.AGENT_HOMES).resolve()
+            from . import registration_run, ugs_builder
+            own = (config.HOME / (ugs_builder.AGENT_HOMES if role == "ugs_builder" else registration_run.ROOT)).resolve()
             h = pathlib.Path(home).resolve()
             return h == own or own in h.parents
         except (OSError, ValueError, ImportError):
@@ -632,6 +646,7 @@ def jail_writable(run: dict, home: pathlib.Path | None) -> bool:
 
 def spawn(run: dict, launch: runtimes.Launch, cmd: list[str], folder: str, stdin=subprocess.DEVNULL):
     """Start one run's agent process — stderr to its log, registered for stop/stop_all, announced — the same for every runtime (start() already claimed the run)."""
+    from . import registration_records
     run_id = run["id"]
     if SHUTTING_DOWN.is_set():
         claim_run(run_id, ("running",), "queued", started_at=None, runtime=run.get("runtime") or "")
@@ -659,6 +674,14 @@ def spawn(run: dict, launch: runtimes.Launch, cmd: list[str], folder: str, stdin
         from . import ugs, ugs_builder
         try:
             cmd = ugs_builder.jail_cmd(run, launch, cmd, folder)
+        except ugs_builder.JailRefused as e:
+            _not_ready(run, launch.runtime, str(e))
+            return None
+        popen = ugs.jail_popen
+    elif registration_records.is_role(run.get("role")):
+        from . import registration_run, ugs, ugs_builder
+        try:
+            cmd = ugs_builder.jail_cmd(run, launch, cmd, folder, space=registration_run.space(run))
         except ugs_builder.JailRefused as e:
             _not_ready(run, launch.runtime, str(e))
             return None
@@ -704,8 +727,12 @@ def _not_ready(run: dict, rid: str, reason: str, *, model: str | None = None) ->
     events.state(run["business_id"], "runs")
     if ended:
         _release_notes(run["id"])
-    from . import item_investigations
+    from . import item_investigations, registration_records
     if item_investigations.is_run(run):
+        return
+    if registration_records.is_role(run.get("role")):
+        if ended:
+            _notify_supervisor(run["id"])
         return
     if ended and run["business_id"] and model is not None:
         from . import routine_model
@@ -1479,7 +1506,8 @@ def _finish(run_id: str, bid: str | None, code: int | None, st: dict, log_path: 
                 + (f" — {run.get('signal')}: {run.get('summary') or run.get('signal_reason') or ''}" if run.get("signal") else ""),
                 run_id=run_id, business_id=bid)
     events.state(bid, "runs")
-    if problem and bid:
+    from . import registration_records
+    if problem and bid and not registration_records.is_role(run.get("role")):
         events.emit("error", problem, run_id=run_id, business_id=bid)
         _agent_blocked(bid, rid, problem)
         return
@@ -1553,6 +1581,11 @@ def on_finish(fn) -> None:
 
 
 def _notify_supervisor(run_id: str) -> None:
+    try:
+        from . import registration_run
+        registration_run.run_over(run_id)
+    except Exception as e:
+        events.emit("error", f"a registration's run was not put away: {type(e).__name__}", run_id=run_id)
     for fn in _listeners:
         try:
             fn(run_id)

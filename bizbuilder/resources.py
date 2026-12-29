@@ -522,6 +522,7 @@ def app_dirs() -> dict[str, tuple[str, pathlib.Path]]:
                         pathlib.Path(ram.scratch_root())),
             "p34_requests": ("Prepared P34 requests (what was sent to P34, kept while in use)", p34_request.root()),
             "maintenance": ("Maintenance (its manual)", config.HOME / "maintenance"),
+            "identity": ("Company documents (encrypted)", config.HOME / "identity"),
             "db": ("App database", config.DB_PATH)}
 
 

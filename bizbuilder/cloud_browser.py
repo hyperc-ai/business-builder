@@ -63,6 +63,12 @@ WORDS = {
     "auto_line": "This machine's browser first — the cloud browser for a site that blocks it",
     "rung_cloud": "Cloud browser (Browser Use) · no proxy",
     "rung_residential": "Cloud browser (Browser Use) · {country} residential IP",
+    "refused": "{site} answered with its error page (403), not the page: its bot protection refuses some visits and "
+               "lets others through{tried}. There is no form or captcha on this page: type nothing into it. Try `open` "
+               "once more later, not in a loop; for a sign-in the member can do it by hand (`hcb browser handoff`)",
+    "refused_tried": " (reloaded {n} times just now)",
+    "refused_member": "{site} is showing its error page right now, not the sign-in or the page itself. Press “Take "
+                      "control”, then ⟳ until the page appears (it can take a few tries). Then: ",
     "climbed": "{site} showed a bot check on {where}: it opens in {next} from now on (for {days} days)",
     "redirected": "{site} (redirected to {to})",
     "where_local": "this machine's browser",
@@ -103,6 +109,9 @@ WORDS = {
     "wall_connecting": "{site} shows a bot check on {where}: it opens in Chrome on the member's computer (Browser "
                        "Link) from now on, and the browser is being connected there — run `hcb browser open {url}` "
                        "again in a moment (exit 75; nothing to fix in your command)",
+    "wall_connecting_link": "{site} shows a bot check on {where}: it opens in Chrome on the member's computer (Browser "
+                            "Link) from now on, and the browser is being connected there — run the same command again "
+                            "in a moment: it opens the mailed link there (exit 75; nothing to fix in your command)",
     "wall_connecting_manual": "{site} shows a bot check on {where}: it opens on your computer (Browser Link) from now "
                               "on — it is being connected: do it again in a moment",
     "member_moved_cmd": "the link to the member's computer ({device}) dropped{during}, and the computer does not serve "
@@ -250,6 +259,7 @@ WORDS = {
     "check_cooldown": "The cloud browser is unavailable ({why}): browsers that open before {until} run locally.",
     "check_orphans": "{n} cloud browser session{s} still marked running past {its} time limit: the next sweep stops "
                      "{them} and records {its} cost.",
+    "check_stale_notes": "{n} “no saved profile” bell mark(s) kept for businesses that were deleted",
     "agent_refused": "Only the member chooses the cloud browser and its settings ({who} may switch the browser to "
                      "this machine, nothing else): it costs money and sends the pages, and what is typed into them, "
                      "to Browser Use.",
@@ -325,6 +335,15 @@ WORDS = {
                    "command is a network round trip and page traffic is billed per GB — read pages, not media; "
                    "{captchas}",
     "robot_fallback": "this machine's headless Chromium for now ({why})",
+    "no_profile": "This business's cloud browser opened without a saved profile (at most 25 per HyperC account, across "
+                  "all your workspaces). The app restores its cookies and local site storage; a site that keeps its "
+                  "sign-in elsewhere, and Google itself, need signing in again — by its sign-in steps or by you. "
+                  "Deleting (not archiving) businesses you no longer use frees profiles.",
+    "no_profile_own": "Browser Use refused a new profile on your own key (your Browser Use plan's limit). The app "
+                      "restores this business's cookies and local site storage; a site that keeps its sign-in "
+                      "elsewhere, and Google itself, need signing in again.",
+    "no_profile_short": "No saved profile — cookies and site storage restored from the app's copy",
+    "no_profile_bell": "“{biz}”: {words}",
 }
 
 
@@ -369,6 +388,7 @@ _sweep = {"at": 0.0, "running": False}
 _urls: dict[str, set[str]] = {}
 _skeys: dict[str, str] = {}
 _retry: dict[str, str] = {}
+_profiles: dict[str, dict] = {}
 
 
 
@@ -702,7 +722,7 @@ def _acquire(bid: str, cls: str, rung: str, wait_s: float, initiator: str) -> di
         raise CloudUnavailable("no_key")
     proxy = proxy_for(rung)
     body = {"business": str(bid)[:64], "install": _install(), "class": cls, "wait_s": int(max(wait_s, 0)),
-            "minutes": CLASS_MINUTES.get(cls, 20), "proxy": proxy or "off", "captchas": setting("captchas"),
+            "minutes": CLASS_MINUTES.get(cls, 20), "proxy": proxy or "off", "captchas": captchas_for(bid),
             "profile": True, "screen": dict(SCREEN), "idem_key": _idem_key(bid)}
     try:
         r = _lease_post("/v1/browser/leases", body, k, bid, initiator, HUB_CREATE_TIMEOUT)
@@ -861,7 +881,8 @@ def _lease_start(bid: str, profile: bool, initiator: str, rung: str, cls: str | 
         _hkeys[sid] = k
         _sid_lease[sid] = lse["id"]
     out = {**_started(bid, sid, str(cdp), sess, want, bool(sess.get("captchas")),
-                      int(sess.get("minutes") or CLASS_MINUTES.get(lse["cls"], 20)), "hub", HUB_MARK),
+                      int(sess.get("minutes") or CLASS_MINUTES.get(lse["cls"], 20)), "hub", HUB_MARK,
+                      asked=True, got=_profile_got(sess)),
            "rung": rung, "lease": lse["id"]}
     st = _hub_state()
     note_once("hub_first", WORDS["hub_first"].format(country=setting("country").upper(),
@@ -906,7 +927,7 @@ def renew(bid: str, proxy: str | None = None, rung: str | None = None) -> dict |
         _record_stop(old, "renewed", None, "hub")
     return {**_started(bid, str(sess["id"]), str(sess["cdpUrl"]), sess,
                        (proxy if proxy is not None else lse.get("proxy")) or "", bool(sess.get("captchas")),
-                       int(sess.get("minutes") or 20), "hub", HUB_MARK),
+                       int(sess.get("minutes") or 20), "hub", HUB_MARK, asked=True, got=_profile_got(sess)),
             "rung": rung or lse.get("rung") or "cloud", "lease": lse["id"], "renewed_from": old}
 
 
@@ -1359,6 +1380,16 @@ def site_rung(url: str | None) -> str:
     return r["rung"] if r else "local"
 
 
+def walls_here(url: str | None) -> bool:
+    """A bot wall is known to keep this machine's own browser off the site: its ladder row, or — a site on the member's computer — the rung it came from, or the wall that moved it there."""
+    r = site_row(url)
+    if not r:
+        return False
+    if r["rung"] == MEMBER:
+        return r["by"] == "wall" or r["prev_rung"] in RUNGS[1:]
+    return r["rung"] != "local"
+
+
 def site_up(url: str, rung: str, reason: str, over_member: bool = False) -> None:
     """A bot wall on the rung below: the site opens on `rung` from now on (for SITE_DAYS)."""
     s = site_of(url)
@@ -1487,6 +1518,22 @@ def wall_of(title: str, text: str, status: int | None = None, dom: bool = False,
     return ""
 
 
+REFUSED_TITLES = ("error page | ebay",)
+REFUSED_RELOADS = 2
+REFUSED_WAIT_S = 3.0
+REFUSED_BUDGET_S = 20.0
+
+
+def refused_of(title: str | None, status: int | None) -> bool:
+    """The loaded page is the site's error page for a refused visit (REFUSED_TITLES)."""
+    return status == 403 and str(title or "").strip().lower().startswith(REFUSED_TITLES)
+
+
+def signin_host(url: str | None) -> bool:
+    """A site's own sign-in host (signin.ebay.com)."""
+    return (urlparse(str(url or "")).hostname or "").startswith("signin.")
+
+
 def _link() -> Any:
     """browser_link (the member's own computer), imported when first needed (it imports this module)."""
     from . import browser_link
@@ -1534,6 +1581,8 @@ def _link_allowed(bid: str | None, url: str | None) -> bool | None:
 def member_first(bid: str | None, url: str | None = None) -> bool:
     if link_why(bid):
         return False
+    if (_registration(bid) or {}).get("place", MEMBER) != MEMBER:
+        return False
     try:
         if not _link().setting("browser_link_first"):
             return False
@@ -1563,7 +1612,7 @@ def member_place(bid: str | None, url: str | None = None, choice: str | None = N
     if str(bid or "") == BOT_BID:
         return "", ""
     choice = choice or chosen(bid)
-    if choice == "local":
+    if choice == "local" or (_registration(bid) or {}).get("place", MEMBER) != MEMBER:
         return "", ""
     if row is False:
         row = site_row(url) if url else None
@@ -1701,10 +1750,33 @@ def bot_choice() -> str:
     return "cloud" if v == "cloud" else "local"
 
 
-def chosen(bid: str | None) -> str:
+def member_choice(bid: str | None) -> str:
     if str(bid or "") == BOT_BID:
         return bot_choice()
     return business_choice(bid) or setting("backend")
+
+
+def _registration(bid: str | None) -> dict | None:
+    """While a registration has the business's browser: {place, captchas}, what the member picked for it in the dialog (registration_run.place_now) — else None."""
+    if not bid or str(bid) == BOT_BID:
+        return None
+    try:
+        from . import registration_run
+        return registration_run.place_now(bid)
+    except Exception as e:
+        print(f"[cloud-browser] a registration's place was not read: {type(e).__name__}", flush=True)
+        return None
+
+
+def chosen(bid: str | None) -> str:
+    """Where this business's browser opens now: a registration's own place while it has the browser, else the member's choice (member_choice)."""
+    return (_registration(bid) or {}).get("place") or member_choice(bid)
+
+
+def captchas_for(bid: str | None) -> bool:
+    """Whether the cloud browser solves CAPTCHAs in this business's next session: a registration's own answer while it has the browser (that session alone: it is closed at the end), else the Settings one."""
+    reg = _registration(bid)
+    return bool(reg["captchas"]) if reg else setting("captchas")
 
 
 def cooldown(bid: str | None = None) -> dict | None:
@@ -1844,39 +1916,52 @@ def _profile_file(bid: str) -> pathlib.Path:
     return config.HOME / "browser" / bid / "cloud-profile.json"
 
 
+PROFILE_NOT_REFUSED = (401, 404, 408, 425, 429)
+
+
 def profile_id(bid: str, create: bool = True) -> str | None:
+    return _profile(bid, create)[0]
+
+
+def _profile(bid: str, create: bool = True) -> tuple[str | None, bool]:
     f = _profile_file(bid)
     try:
         pid = (json.loads(f.read_text()) or {}).get("id")
         if pid:
-            return str(pid)
+            return str(pid), False
     except (OSError, ValueError, AttributeError):
         pass
     if not create:
-        return None
+        return None, False
     try:
         r = httpx.post(f"{BROWSER_USE_URL}/profiles", headers=_headers(), timeout=CREATE_TIMEOUT_S,
                        json={"name": f"hcb {bid}"[:100], "userId": f"{_install()}:{bid}"[:255]})
     except httpx.HTTPError as e:
         print(f"[cloud-browser] profile not created for {bid}: {type(e).__name__}", flush=True)
-        return None
+        return None, False
     if r.status_code not in (200, 201):
         print(f"[cloud-browser] profile not created for {bid}: HTTP {r.status_code}", flush=True)
-        return None
-    pid = str((r.json() or {}).get("id") or "")
+        return None, 400 <= r.status_code < 500 and r.status_code not in PROFILE_NOT_REFUSED
+    try:
+        pid = str((r.json() or {}).get("id") or "")
+    except (ValueError, AttributeError):
+        pid = ""
     if not pid:
-        return None
+        return None, False
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f.name + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(json.dumps({"id": pid, "created_at": time.time()}))
     os.replace(tmp, f)
-    return pid
+    return pid, False
 
 
 def forget(bid: str) -> None:
     """A deleted business: its cloud browsers still recorded as running are stopped and its profile deleted, in the background (the profile's id is read now — the business's folder goes next)."""
+    with _lock:
+        _profiles.pop(str(bid), None)
+    _drop_notes([f"no_profile:{bid}"])
     pid = profile_id(bid, create=False)
     rows = db.q("SELECT id, via FROM cloud_browser_sessions WHERE business_id=? AND status='active'", (bid,))
     hub_used = bool(db.q1("SELECT 1 FROM cloud_browser_sessions WHERE business_id=? AND via='hub' LIMIT 1", (bid,)))
@@ -1918,7 +2003,7 @@ def start(bid: str, profile: bool = True, initiator: str = "robot", rung: str = 
         raise CloudUnavailable("no_key")
     proxy = proxy_for(rung)
     minutes = setting("minutes")
-    captchas = setting("captchas")
+    captchas = captchas_for(bid)
     body: dict[str, Any] = {
         "timeout": minutes,
         "proxyCountryCode": proxy or None,
@@ -1928,7 +2013,7 @@ def start(bid: str, profile: bool = True, initiator: str = "robot", rung: str = 
         "enableRecording": False,
         "metadata": _labels(bid),
     }
-    pid = profile_id(bid) if profile else None
+    pid, refused = _profile(bid) if profile else (None, False)
     if pid:
         body["profileId"] = pid
     r = None
@@ -1940,7 +2025,7 @@ def start(bid: str, profile: bool = True, initiator: str = "robot", rung: str = 
             raise CloudUnavailable("error", type(e).__name__) from None
         if r.status_code == 404 and "profileId" in body and attempt == 1:
             _profile_file(bid).unlink(missing_ok=True)
-            pid = profile_id(bid)
+            pid, refused = _profile(bid)
             if pid:
                 body["profileId"] = pid
             else:
@@ -1958,7 +2043,8 @@ def start(bid: str, profile: bool = True, initiator: str = "robot", rung: str = 
             stop(sid, "failed_connect")
         cool("error")
         raise CloudUnavailable("error", "no CDP address")
-    return {**_started(bid, sid, str(cdp), s, proxy, captchas, minutes, "own", key()), "rung": rung}
+    return {**_started(bid, sid, str(cdp), s, proxy, captchas, minutes, "own", key(), asked=bool(profile),
+                       got=(True if pid else False if refused else None) if profile else None), "rung": rung}
 
 
 HUB_CREATE_TIMEOUT = httpx.Timeout(connect=10, read=60, write=10, pool=10)
@@ -1968,7 +2054,7 @@ def _hub_start(bid: str, profile: bool, initiator: str = "robot", rung: str = "c
     k = _p34_key()
     if not k:
         raise CloudUnavailable("no_key")
-    proxy, minutes, captchas = proxy_for(rung), setting("minutes"), setting("captchas")
+    proxy, minutes, captchas = proxy_for(rung), setting("minutes"), captchas_for(bid)
     body = {"business": str(bid)[:64], "install": _install(), "minutes": minutes, "proxy": proxy or "off",
             "captchas": captchas, "profile": bool(profile), "screen": dict(SCREEN)}
     try:
@@ -1999,7 +2085,8 @@ def _hub_start(bid: str, profile: bool, initiator: str = "robot", rung: str = "c
         raise CloudUnavailable("hub_unavailable", "no CDP address")
     with _lock:
         _hkeys[sid] = k
-    out = {**_started(bid, sid, str(cdp), s, proxy, captchas, minutes, "hub", HUB_MARK), "rung": rung}
+    out = {**_started(bid, sid, str(cdp), s, proxy, captchas, minutes, "hub", HUB_MARK, asked=bool(profile),
+                      got=_profile_got(s)), "rung": rung}
     st = _hub_state()
     note_once("hub_first", WORDS["hub_first"].format(country=setting("country").upper(),
                                                      margin=f"{st['margin']:g}" if st.get("margin") else "HyperC's"),
@@ -2007,9 +2094,43 @@ def _hub_start(bid: str, profile: bool, initiator: str = "robot", rung: str = "c
     return out
 
 
+def _profile_got(s: dict) -> bool | None:
+    v = s.get("profile") if isinstance(s, dict) else None
+    return v if isinstance(v, bool) else None
+
+
+def _profile_seen(bid: str, sid: str, asked: bool, got: bool | None, own: bool) -> None:
+    from . import browser
+    if not bid or bid in (browser.BOT_BID, "_global"):
+        return
+    with _lock:
+        _profiles[str(bid)] = {"sid": sid, "asked": bool(asked), "got": got, "own": bool(own), "at": time.time()}
+    if not asked or got is not False:
+        return
+    text = WORDS["no_profile_own" if own else "no_profile"]
+    try:
+        name = (db.business(bid) or {}).get("name") or bid
+        if note_once(f"no_profile:{bid}", WORDS["no_profile_bell"].format(biz=name, words=text), every=86400,
+                     business_id=bid):
+            from . import vault
+            events.emit("supervisor", vault.redact("browser: " + text), business_id=bid)
+    except Exception as e:
+        print(f"[cloud-browser] no-profile notice not given for {bid}: {type(e).__name__}", flush=True)
+
+
+def profile_view(bid: str | None, open_kind: dict | None = None) -> dict:
+    with _lock:
+        p = dict(_profiles.get(str(bid or "")) or {})
+    if not p or not p.get("asked") or p.get("got") is not False:
+        return {}
+    if open_kind and open_kind.get("kind") != "cloud":
+        return {}
+    return {"profile": False, "no_profile_short": WORDS["no_profile_short"],
+            "no_profile": WORDS["no_profile_own" if p.get("own") else "no_profile"]}
+
+
 def _started(bid: str, sid: str, cdp: str, s: dict, proxy: str, captchas: bool, minutes: int, via: str,
-             stop_with: str) -> dict:
-    """A cloud browser that started: its URLs masked from now on, the key (or HUB_MARK) it is stopped with, its ledger row — `start`'s answer."""
+             stop_with: str, *, asked: bool | None = None, got: bool | None = None) -> dict:
     now = time.time()
     timeout_at = _iso(s.get("timeoutAt")) or _money(s.get("timeoutAt")) or now + minutes * 60
     caps = {str(u) for u in (cdp, s.get("liveUrl")) if u}
@@ -2024,8 +2145,91 @@ def _started(bid: str, sid: str, cdp: str, s: dict, proxy: str, captchas: bool, 
                                              "via": via})
     except Exception as e:
         print(f"[cloud-browser] session not recorded: {e}", flush=True)
+    if asked is not None:
+        _profile_seen(bid, sid, asked, got, via == "own")
     return {"id": sid, "cdp_url": cdp, "timeout_at": timeout_at, "proxy": proxy, "captchas": captchas,
             "started_at": now, "via": via}
+
+
+VERIFY_MINUTES = 5
+VERIFY_SUFFIX = ".verify"
+_verifies: set[str] = set()
+
+
+def verify_business(bid: str) -> str:
+    return f"{str(bid)[:64 - len(VERIFY_SUFFIX)]}{VERIFY_SUFFIX}"
+
+
+def verify_session(bid: str, rung: str = "cloud", initiator: str = "member") -> dict:
+    if _cloud_off():
+        raise CloudUnavailable("off")
+    prov = provider(wait=True)
+    if not prov:
+        raise CloudUnavailable("no_key")
+    vb = verify_business(bid)
+    proxy, captchas, minutes = proxy_for(rung), setting("captchas"), VERIFY_MINUTES
+    if prov == "hub":
+        k = _p34_key()
+        if not k:
+            raise CloudUnavailable("no_key")
+        body = {"business": vb, "install": _install(), "minutes": minutes, "proxy": proxy or "off",
+                "captchas": captchas, "profile": False, "screen": dict(SCREEN)}
+        try:
+            r = httpx.post(f"{config.HUB_URL}/v1/browser/sessions", headers=_hub_headers(k, bid, initiator),
+                           json=body, timeout=HUB_CREATE_TIMEOUT)
+        except httpx.HTTPError as e:
+            raise CloudUnavailable("hub_unavailable", type(e).__name__) from None
+        if r.status_code not in (200, 201):
+            raise CloudUnavailable(_classify_hub(r)[0], f"HTTP {r.status_code}")
+        try:
+            s = r.json() or {}
+        except ValueError:
+            s = {}
+        s = s if isinstance(s, dict) else {}
+        sid, cdp = str(s.get("id") or ""), s.get("cdpUrl")
+        if sid:
+            with _lock:
+                _hkeys[sid] = k
+        via, stop_with = "hub", HUB_MARK
+    else:
+        body = {"timeout": minutes, "proxyCountryCode": proxy or None,
+                "browserScreenWidth": SCREEN["width"], "browserScreenHeight": SCREEN["height"], "allowResizing": True,
+                "solveCaptchas": captchas, "enableRecording": False, "metadata": _labels(vb)}
+        try:
+            r = httpx.post(f"{BROWSER_USE_URL}/browsers", headers=_headers(), json=body, timeout=CREATE_TIMEOUT_S)
+        except httpx.HTTPError as e:
+            raise CloudUnavailable("error", type(e).__name__) from None
+        if r.status_code not in (200, 201):
+            raise CloudUnavailable(_classify(r)[0], f"HTTP {r.status_code}")
+        try:
+            s = r.json() or {}
+        except ValueError:
+            s = {}
+        s = s if isinstance(s, dict) else {}
+        sid, cdp = str(s.get("id") or ""), s.get("cdpUrl")
+        via, stop_with = "own", key()
+    if not sid or not cdp:
+        if sid:
+            stop(sid, "failed_connect", via=via)
+        raise CloudUnavailable("hub_unavailable" if via == "hub" else "error", "no CDP address")
+    out = {**_started(bid, sid, str(cdp), s, proxy, captchas, minutes, via, stop_with), "rung": rung}
+    with _lock:
+        _verifies.add(sid)
+    return out
+
+
+def verify_stop(sid: str | None, why: str = "verify", wait: bool = False) -> None:
+    """Stop a verify's session once (the runner's close and the worker's probe close both ask: the second does nothing)."""
+    if not sid:
+        return
+    with _lock:
+        if sid not in _verifies:
+            return
+        _verifies.discard(sid)
+    if wait:
+        stop(sid, why)
+    else:
+        stop_async(sid, why)
 
 
 def _record_stop(sid: str, why: str, s: dict | None, via: str | None = None) -> None:
@@ -2244,6 +2448,7 @@ def sweep(open_ids: set[str], since: float | None = None) -> dict:
         return {"ok": False, "stopped": 0}
     with _lock:
         held = set(open_ids) | {sid for sid, at in _live.items() if since is None or at >= since}
+        held |= set(_verifies)
     stopped = 0
     for via, active in lists.items():
         ids = set()
@@ -2483,7 +2688,9 @@ def business_view(bid: str) -> dict:
         options.append({"value": MEMBER, "label": WORDS["s_opt_member"]})
     return {"title": WORDS["b_title"], "label": WORDS["b_label"], "tip": WORDS["b_tip"], "save_label": WORDS["b_save"],
             "value": v["business_choice"], "line": v["line"], "note": WORDS["s_privacy"],
-            "why": v.get("why_line") or "", "options": options}
+            "why": v.get("why_line") or "",
+            **profile_view(bid, browser.backend_of(bid)),
+            "options": options}
 
 
 def _choice_words(choice: str) -> str:
@@ -2585,32 +2792,62 @@ def _captcha_words() -> str:
 def agents_line(b: dict | None) -> str:
     bid = (b or {}).get("id")
     off = (os.environ.get("HCB_CLOUD_BROWSER") or "").lower() in ("off", "0", "false", "no")
-    if chosen(bid) == MEMBER and _link_on():
+    if member_choice(bid) == MEMBER and _link_on():
         return "- browser: " + WORDS["agents_member"]
-    if off or chosen(bid) == "local" or not provider():
+    if off or member_choice(bid) == "local" or not provider():
         return "- browser: " + WORDS["robot_local"]
-    if chosen(bid) == "auto":
+    if member_choice(bid) == "auto":
         return "- browser: " + WORDS["agents_auto"].format(captchas=_captcha_words())
     proxy = proxy_for("cloud")
     return "- browser: " + WORDS["agents_cloud"].format(proxy=f", a {proxy.upper()} residential IP" if proxy else "",
                                                        captchas=_captcha_words())
 
 
-def note_once(code: str, text: str, every: float | None = NOTIFY_EVERY_S) -> None:
-    """The member's bell for an install-wide cause (a refused key, no credits): once a day per cause (`every` None: once ever — the first browser through HyperC)."""
+def note_once(code: str, text: str, every: float | None = NOTIFY_EVERY_S, business_id: str | None = None) -> bool:
     st = db.get_setting("cloud_browser_noted", {}) or {}
     if not isinstance(st, dict):
         st = {}
     if st.get(code) and (every is None or time.time() - float(st.get(code) or 0) < every):
-        return
+        return False
     st[code] = time.time()
     db.set_setting("cloud_browser_noted", st)
-    db.notify(None, "warn", text)
+    db.notify(business_id, "warn", text)
+    return True
+
+
+def _drop_notes(codes: list[str]) -> None:
+    """note_once's marks `codes` removed from the `cloud_browser_noted` setting (a deleted business's own)."""
+    try:
+        st = db.get_setting("cloud_browser_noted", {}) or {}
+        if isinstance(st, dict) and any(c in st for c in codes):
+            db.set_setting("cloud_browser_noted", {k: v for k, v in st.items() if k not in codes})
+    except Exception as e:
+        print(f"[cloud-browser] bell marks not dropped: {type(e).__name__}", flush=True)
+
+
+def stale_notes() -> list[str]:
+    """The `no_profile:<bid>` bell marks (note_once, _profile_seen) of businesses that no longer exist."""
+    st = db.get_setting("cloud_browser_noted", {}) or {}
+    if not isinstance(st, dict):
+        return []
+    marks = [k for k in st if isinstance(k, str) and k.startswith("no_profile:")]
+    if not marks:
+        return []
+    have = {r["id"] for r in db.q("SELECT id FROM businesses")}
+    return [k for k in marks if k.split(":", 1)[1] not in have]
 
 
 def review(now: float, apply: bool) -> list[dict]:
     """The state review's checks (reconcile.check_cloud_browser): [{check, problem, evidence, fix, applied}]."""
     out = []
+    stale = [] if screen()["off"] else stale_notes()
+    if stale:
+        if apply:
+            _drop_notes(stale)
+        out.append({"check": "cloud_browser_stale_notes", "problem": WORDS["check_stale_notes"].format(n=len(stale)),
+                    "evidence": f"{len(stale)} no_profile mark(s) of businesses that no longer exist: "
+                                + ", ".join(k.split(":", 1)[1][:40] for k in stale[:5]),
+                    "fix": "removed" if apply else "the next review removes them", "applied": apply})
     for f in findings():
         applied = False
         fix = "none — the browser runs locally meanwhile"

@@ -270,6 +270,44 @@ def test_the_vault_is_read(app):
     assert shared.gateway_secrets()["path"] not in m.text("x " + shared.gateway_secrets()["path"])
 
 
+def test_the_company_details_and_a_registrations_password_are_taken_out(app, monkeypatch):
+    from bizbuilder import db, identity, registration_records as records, vault
+    pid = db.new_id("ip")
+    db.x("INSERT INTO identity_profiles(id, label, created_at, updated_at) VALUES(?,?,1,1)", (pid, "Acme"))
+    try:
+        identity.save_facts(pid, {"first_name": "Marlene", "last_name": "Quastenflosser", "legal_name": "Tulpenhain Trading LLC", "country": "US",
+                                  "address_line1": "77 Quince Terrace", "city": "Tarrytown", "region": "NY", "postal_code": "10591", "ein": "12-3456789",
+                                  "date_of_birth": "1981-04-23", "ssn": "536-22-8147"})
+        reg = records.create({"business_id": "b1", "site": "shop.example", "url": "https://shop.example/join", "state": "ready", "address": "me@acme.example",
+                              "secret": vault.sealer(records.SEALED_INFO).encrypt(b"Grew-Violet-88-Lamp")})
+        said = ("Marlene Quastenflosser of Tulpenhain Trading LLC, 77 Quince Terrace, Tarrytown 10591, born 1981-04-23 or 04/23/1981, "
+                "SSN 536-22-8147 or 536228147, EIN 12-3456789, password Grew-Violet-88-Lamp, sells in the United States")
+        got = share_mask.from_app().text(said)
+        for gone in ("Marlene", "Quastenflosser", "Tulpenhain", "Quince", "Tarrytown", "10591", "1981", "8147", "3456789", "Violet"):
+            assert gone not in got, (gone, got)
+        assert "sells in the United States" in got
+        with monkeypatch.context() as p:                  # one of them cannot be read: nothing is shared
+            p.setattr(identity, "_open", lambda _b: identity._UNREADABLE)
+            with pytest.raises(CannotMask):
+                share_mask.from_app()
+        db.x("UPDATE registrations SET secret=? WHERE id=?", (b"broken", reg["id"]))
+        with pytest.raises(CannotMask):
+            share_mask.from_app()
+    finally:
+        for t in ("identity_facts", "identity_profiles", "registrations"):
+            db.x(f"DELETE FROM {t}")
+        vault._known.update(at=0.0, values=[])
+
+
+def test_the_new_kinds_of_the_vault_are_taken_out_too(app):
+    app.put("mail", kind="mailbox", username="post@acme.example", secret="abcd efgh ijkl mnop", notes="",
+            spec={"source": "imap", "host": "imap.acme.example", "port": 993, "authserv_id": "imap.acme.example"})
+    app.put("phone", kind="phone", username="+1 212 555 0142", secret="", notes="", spec={"manual": True})
+    got = share_mask.from_app().text("The mailbox post@acme.example with abcd efgh ijkl mnop, abcdefghijklmnop; the phone +1 212 555 0142 or +12125550142")
+    for gone in ("post@", "abcd", "mnop", "0142"):
+        assert gone not in got, (gone, got)
+
+
 def test_nothing_is_masked_when_a_secret_cannot_be_read(app, monkeypatch, tmp_path):
     from bizbuilder import cloud_browser, config, db, support
     from cryptography.fernet import Fernet

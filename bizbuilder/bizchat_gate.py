@@ -84,7 +84,7 @@ BROWSER_TAILS = frozenset({"browser", "browser-backend"})
 CREATE_TAILS = frozenset({"clone", "variants", "merge-from"})
 OTHERS_TAILS = frozenset({"merge-from", "family"})
 
-PROCESS_MEMBER = frozenset({"partner", "mail", "entry", "statement", "action"})
+PROCESS_MEMBER = frozenset({"partner", "mail", "entry", "statement", "action", "variant"})
 
 ID_ROUTES = {
     "tasks": ("tasks", True), "runs": ("runs", False), "fits": ("fits", False), "menus": ("menus", False),

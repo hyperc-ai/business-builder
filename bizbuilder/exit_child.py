@@ -212,7 +212,11 @@ def cycle(rep: Repricer, n: int, *, plan: int | None, dry: bool, token: str, che
     for d in decisions:
         if isinstance(d, dict) and isinstance(d.get("memo"), dict) and d.get("position") is not None:
             memo[str(d["position"])] = d["memo"]
-    body = {"plan": st.get("plan_id"), "cycle": n, "decisions": decisions,
+    head = st.get("content")
+    saw = {str(p["id"]): p["content"].get("sha") for p in st.get("positions") or []
+           if isinstance(p, dict) and p.get("id") and isinstance(p.get("content"), dict) and head.get("allowed")
+           and p["content"].get("state") in ("ready", "used")} if isinstance(head, dict) else None
+    body = {"plan": st.get("plan_id"), "cycle": n, "decisions": decisions, **({"content": saw} if saw is not None else {}),
             **({"memo": memo} if memo else {}), **({"dry": True, "token": token} if dry else {})}
     res = call("exit_decisions", body)
     if res.get("stop"):
@@ -274,7 +278,7 @@ def _acts(todo: list, act, st: dict, n: int, errors: list, out: dict) -> int:
             r = {"ok": None, "unknown": True, "error": _short(e)}
             errors.append("act: " + _short(e))
         if not _post_result({"event": a["event"], **{k: r.get(k) for k in ("ok", "venue_ref", "price_seen", "error",
-                                                                          "qty_filled", "unknown")}}):
+                                                                          "qty_filled", "unknown", "content_sha")}}):
             errors.append(f"the result of event {a['event']} did not reach the app — kept, posted again next cycle")
         out["acted"] += 1
         if r.get("ok") is None or r.get("unknown"):

@@ -110,6 +110,9 @@ export function linkCard(view, { onSettings } = {}) {
       if (r && r.said) toast(r.said, "success");
       if (r && r.settings) draw(r.settings);
     }) }, a.label))));
+  const uploadRow = b => h("li", { class: "bl-upload", "data-business": b.business },
+    h("div", null, h("b", null, b.name), h("span", { class: "small muted" }, ` · ${b.line}`)),
+    (b.sites || []).map(s => h("div", { class: "small muted bl-uploadsite", "data-site": s.site }, `${s.site}: ${s.line}`)));
   const switches = v => (v.switches || []).map(x => x.options
     ? (() => {
       const sel = h("select", { class: "bl-select", "aria-label": x.label, "data-key": x.key, onchange: e => saveSetting({ [x.key]: e.target.value }) },
@@ -131,6 +134,8 @@ export function linkCard(view, { onSettings } = {}) {
       (v.devices || []).length ? h("ul", { class: "bl-devices" }, v.devices.map(deviceRow)) : v.none ? h("p", { class: "small muted bl-none" }, v.none) : null,
       v.sites ? h("div", { class: "bl-sites" }, h("h4", null, v.sites.title),
         sites.length ? h("ul", null, sites.map(siteRow)) : h("p", { class: "small muted" }, v.sites.none)) : null,
+      v.uploads && (v.uploads.rows || []).length ? h("div", { class: "bl-sites bl-uploads" }, h("h4", null, v.uploads.title),
+        h("p", { class: "tiny muted" }, v.uploads.hint), h("ul", null, v.uploads.rows.map(uploadRow))) : null,
       v.switches ? h("div", { class: "bl-switches" }, switches(v)) : null);
   };
   draw(view);

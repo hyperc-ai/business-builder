@@ -120,6 +120,7 @@ function draw(root, v, ctx) {
   put(root,
     statusSec(v, W, ctx),
     toSetSec(v, W, ctx),
+    contentSec(v, W, ctx),
     positionsSec(v, W, ctx),
     h("div", { class: "ex-tiles", "data-sec": "tiles" }, tile(switchSec(v, W, ctx)), gateTile(v, W, ctx), tile(scheduleSec(v, W, ctx))),
     howSec(v, W, ctx));
@@ -436,8 +437,40 @@ function toSetSec(v, W, ctx) {
       r.reason ? clamp(r.reason, W, "tiny dim ex-reason") : null),
     h("div", { class: "ex-wprice" }, h("span", { class: "tiny dim" }, (W.set_at || {})[kind] || (W.actions || {})[kind] || kind || ""),
       kind === "cancel" ? null : h("b", { class: "ex-wval" }, money(price))),
-    h("div", { class: "ex-wacts" }, markBtn(r, W, ctx, true), plotLink(r, W)));
+    h("div", { class: "ex-wacts" }, markBtn(r, W, ctx, true), plotLink(r, W)),
+    r.listing ? listing(r.listing) : null);
   })));
+  return sec;
+}
+
+function listing(l) {
+  const box = h("div", { class: "ex-wlist" });
+  import("./listingbox.js").then(m => box.append(m.listingBox(l))).catch(() => {});
+  return box;
+}
+
+function contentSec(v, W, ctx) {
+  const C = v.content;
+  if (!C) return null;
+  const sec = section("content", C.title);
+  const say = on => busy(async () => {
+    try { const r = await api(C.consent.path, { body: { on } }); toast(r.said, "success"); } catch (e) { failed(e); }
+    await ctx.reload();
+  });
+  put(sec, h("p", { class: "small" }, C.line, " ", h("a", { href: C.link.href }, C.link.label, " →")),
+    C.waiting ? h("p", { class: "small dim" }, C.waiting) : null);
+  const K = C.consent;
+  if (K) put(sec, K.on ? h("button", { class: "btn sm ghost", type: "button", "data-op": "content-no", tip: K.no_tip, onclick: say(false) }, K.no)
+    : h("div", { class: "row" }, h("span", { class: "small" }, K.text),
+      h("button", { class: "btn sm primary", type: "button", "data-op": "content-yes", onclick: say(true) }, K.yes)));
+  if (C.items.length) {
+    const ul = h("ul", { class: "ex-wl" });
+    put(sec, h("p", { class: "small" }, h("b", null, C.items_words)), ul);
+    import("./taskact.js").then(m => ul.append(...C.items.map(i => h("li", { class: "ex-wrow", "data-pos": i.position },
+      h("div", { class: "ex-witem" }, h("b", null, i.item)),
+      h("div", { class: "ex-wacts" }, i.actions.map(a => m.actBtn(a, () => ctx.reload()))),
+      i.listing ? listing(i.listing) : null)))).catch(() => {});
+  }
   return sec;
 }
 
@@ -500,7 +533,8 @@ function markSet(r, W, ctx) {
       const p = Number(price.value);
       if (!down && !(isFinite(p) && p > 0)) { err.textContent = M.invalid; err.hidden = false; price.focus(); return; }
       try {
-        const res = await api(`businesses/${ctx.b.id}/exit/prices/set`, { body: { position: r.position, ...(down ? {} : { price: p }), note: note.value.trim() } });
+        const res = await api(`businesses/${ctx.b.id}/exit/prices/set`, { body: { position: r.position, ...(down ? {} : { price: p }), note: note.value.trim(),
+          ...(r.listing ? { content: r.listing.sha } : {}) } });
         toast(down ? fill(M.cancel_done, { item: r.item }) : fill(M.done, { item: r.item, price: money(p) }), "success");
         finish(true);
         if (res && res.view) ctx.reload(res.view);

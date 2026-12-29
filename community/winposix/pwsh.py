@@ -8,6 +8,10 @@ import re
 import shlex
 
 UTF8 = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}"
+# What a robot on Codex is told: Codex itself puts "<shell>powershell</shell>" into every conversation here, and robots then
+# began with Get-Content and its like, which bash does not know.
+RULE = ("This computer runs Windows, but your commands run in bash (Git for Windows), whatever the environment context says "
+        "about PowerShell: write bash with cat, ls, sed and rg, never PowerShell commands such as Get-Content.")
 _CALL = re.compile(r"""^\s*(?:"[^"]*[\\/]pwsh(?:\.exe)?"|'[^']*[\\/]pwsh(?:\.exe)?'|\S*pwsh(?:\.exe)?)\s+(?:-NoProfile\s+)?-Command\s+""", re.I)
 
 

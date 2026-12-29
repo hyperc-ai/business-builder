@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from typing import Any
 
@@ -31,6 +32,8 @@ WORDS = {
         "sold_early": "sold, as the portfolio's own record says; the sale came before the report of the step “{step}”",
         "listed": "its position is listed for sale",
         "sold_on_way": "sold, as the portfolio's own record says; on the way to the buyer",
+        "not_sold": "the market still shows them as held, so they were not sold",
+        "not_there_yet": "for sale already; whether they arrived is not reported yet",
         "ended_on_way": "sold before the portfolio ended; nobody reported the delivery",
         "step_gone": "the step “{old}” is no longer in the process",
         "not_to_buyer": "they were sold, and the step “{old}” no longer brings units to the buyer",
@@ -64,6 +67,8 @@ WORDS = {
         "ready": "P34 chose it. It waits for you to buy it.",
         "created": "A question has to be answered before you buy it.",
         "no_flow": "Bought. Its units are counted at the next check.",
+        "no_process": "Bought. Its units are not counted, because this business's process is not written down yet.",
+        "no_process_press": " Press “{button}” at the top of this tab to have it written down.",
         "at": "{units} at “{step}”",
         "late": "{units} late",
         "not_listed": "Nothing of it is for sale until units reach “{step}”.",
@@ -160,6 +165,21 @@ def _onward(steps: list[dict]) -> str | None:
     """The step units go to when they are sold: the first `to_buyer` one that every unit passes."""
     past = _after_sale(steps)
     return next((s["key"] for s in steps if s["key"] in past and s["required"]), None)
+
+
+def _next_all(steps: list[dict], i: int) -> str:
+    """The step every unit takes after the i-th one, the sale at the latest."""
+    return next((s for s in steps[i + 1:] if s["kind"] == "sell" or s["required"] and s["kind"] not in NOT_ENTRY),
+                steps[i + 1])["key"]
+
+
+def _listed_at(steps: list[dict]) -> str | None:
+    """The step units are at once their position is for sale: the one after the listing."""
+    last = max((i for i, s in enumerate(steps) if s["kind"] == "sell"), default=None)
+    if last is None:
+        return None
+    lists = [i for i, s in enumerate(steps[:last]) if s["kind"] == "list"]
+    return _next_all(steps, lists[-1]) if lists else next(s["key"] for s in steps if s["kind"] == "sell")
 
 
 def _sale_from(steps: list[dict]) -> int | None:
@@ -413,7 +433,7 @@ def _open_flow(b: dict, v: dict, t: dict, now: float, f: dict | None = None) -> 
         if f else set()
     steps = unit_steps(v)
     entry = _entry(bid, steps)
-    sell = next((s["key"] for s in steps if s["kind"] == "sell"), entry)
+    sell = _listed_at(steps) or entry
     at = float(t.get("committed_at") or now)
     before = at < _first_recorded(bid)
     listed = _listed(bid, tid, placed)
@@ -432,6 +452,22 @@ def _open_flow(b: dict, v: dict, t: dict, now: float, f: dict | None = None) -> 
     f["meta"] = db.jdump(meta)
     db.update("bizproc_flows", "id", f["id"], {"meta": f["meta"]})
     return f, len(placed)
+
+
+def _not_arrived(b: dict, f: dict, v: dict) -> int:
+    steps = unit_steps(v)
+    at, idx = _listed_at(steps), {s["key"]: i for i, s in enumerate(steps)}
+    if at is None or steps[idx[at]]["kind"] == "sell":
+        return 0
+    where, n = balances(f["id"]), 0
+    for m in db.q("SELECT line, dst, qty, at FROM bizproc_moves WHERE flow_id=? AND by='app' AND ref='placed' AND why=? "
+                  "AND NOT EXISTS (SELECT 1 FROM bizproc_moves x WHERE x.flow_id=bizproc_moves.flow_id AND "
+                  "x.line=bizproc_moves.line AND x.id!=bizproc_moves.id)", (f["id"], WORDS["why"]["placed_listed"])):
+        if idx.get(m["dst"], -1) > idx[at] and where.get(m["line"], {}).get(m["dst"], 0.0) >= m["qty"] - EPS:
+            _write(b, f, m["line"], m["dst"], at, m["qty"], "adjust", f"arrival:{_last_id(f['id'])}", at=m["at"],
+                   why=WORDS["why"]["not_there_yet"])
+            n += 1
+    return n
 
 
 def _conform(b: dict, f: dict, v: dict | None) -> int:
@@ -481,9 +517,12 @@ def _heir(bid: str, gone: str, v: dict, steps: list[dict], upto: int | None = No
         past, on_way = _after_sale(steps), gone in _after_sale(unit_steps(doc))
         was, now_ = {s["key"] for s in old}, {s["key"]: s for s in steps if (s["key"] in past) == on_way}
         kind, title = old[i]["kind"], old[i]["title"]
-        for x in old[i:]:
+        for x, branch in [(x, branch) for branch in (False, True) for x in old[i:]]:
+            branch = branch or x is old[i] and not x["required"]
             to = x["key"] if x["key"] in now_ else next((k for k, s in now_.items() if s["kind"] == x["kind"] and
-                                                         k not in was), None)
+                                                         k not in was and (branch or s["required"])), None)
+            if to and not branch and not now_[to]["required"]:
+                continue
             if to and (x is old[i] or kind in DISPOSAL or now_[to]["kind"] not in NOT_ENTRY):
                 return to, title
         if on_way:
@@ -512,7 +551,7 @@ def _reopen(b: dict, f: dict) -> int:
 
 
 def _sales(bid: str, t: dict, lines: Any) -> dict[str, dict]:
-    """{line: {units, lost, at, price, venue}} sold so far, as own_lines keeps it (the exit system's fills and the position reports)."""
+    """{line: {units, lost, at, price, venue, most}} sold so far, as own_lines keeps it (the exit system's fills and the position reports)."""
     from . import own_lines
     pos: dict[str, dict] | None = None
     key_of: dict[str, list[str]] = {}
@@ -535,7 +574,8 @@ def _sales(bid: str, t: dict, lines: Any) -> dict[str, dict]:
                          if k in lines), None)
             if line is None:
                 continue
-            o = out.setdefault(line, {"units": 0.0, "lost": 0.0, "at": None, "price": None, "venue": ""})
+            o = out.setdefault(line, {"units": 0.0, "lost": 0.0, "at": None, "price": None, "venue": "", "filled": 0.0})
+            o["filled"] += u if e.get("fill_id") else 0.0
             last = e.get("last") or e
             p = pos.get(e.get("position_id")) or {}
             if not e.get("fill_id") and p.get("status") in ("settled", "closed") and p.get("gone_at") is None and \
@@ -549,6 +589,12 @@ def _sales(bid: str, t: dict, lines: Any) -> dict[str, dict]:
             at = own_lines._f(last.get("at"))
             if at is not None and (o["at"] is None or at >= o["at"]):
                 o.update(at=at, price=own_lines._f(e.get("price")), venue=str(e.get("venue") or "")[:200])
+    placed = _placed(t) if out else {}
+    for line, o in out.items():
+        held_ = sum(own_lines._f(p.get("qty")) or 0.0 for pid, p in (pos or {}).items() if key_of[pid] == [line] and
+                    p["status"] not in ("settled", "closed", "cancelled") and p.get("gone_at") is None)
+        rest = placed.get(line, 0.0) - held_
+        o["most"] = max(o["filled"], rest) if held_ > EPS and rest > -EPS else None
     return out
 
 
@@ -641,8 +687,9 @@ def _book_sales(b: dict, f: dict, v: dict, t: dict, *, ended: bool = False) -> i
     steps = unit_steps(v)
     if _sells_first(steps) and not ended:
         return 0
-    where = balances(f["id"])
-    if not any(p not in bizproc.ENDS for places in where.values() for p in places):
+    where, journal = balances(f["id"]), _moves(f["id"])
+    if not any(p not in bizproc.ENDS for places in where.values() for p in places) and \
+            not any(m["by"] == "app" and m["ref"].startswith("sold:") for m in journal):
         return 0
     sales = _sales(b["id"], t, where)
     if not sales:
@@ -655,16 +702,31 @@ def _book_sales(b: dict, f: dict, v: dict, t: dict, *, ended: bool = False) -> i
     order = [*sells, *(s["key"] for s in reversed(steps[:last]) if s["key"] not in sells),
              *(s["key"] for s in sorted(steps[last + 1:], key=lambda s: s["kind"] in NOT_ENTRY)
                if s["key"] not in past)]
-    moves = _crossed(b["id"], _moves(f["id"]))
+    moves = _crossed(b["id"], journal)
     n = 0
     for line, s in sales.items():
         mine = [x for x in moves if x[0]["line"] == line]
-        booked = sum(m["qty"] for m, _, _ in mine if m["by"] == "app" and m["ref"].startswith("sold:"))
+        own = [m for m, _, _ in mine if m["by"] == "app" and m["ref"].startswith("sold:")]
+        booked = sum(m["qty"] for m in own) - sum(m["qty"] for m, _, _ in mine if m["by"] == "app" and
+                                                  m["ref"].startswith("unsold:"))
+        most = math.inf if s["most"] is None or ended else s["most"]
+        gone = sum(where[line].get(k, 0.0) for k in (*past, "sold", "liquidated"))
+        for m in reversed(own):
+            q = min(booked - most, gone - most, m["qty"], where[line].get(m["dst"], 0.0))
+            if q > EPS:
+                back = m["frm"] if m["frm"] in idx else sells[0]
+                if back in sells and not any(x["by"] != "app" for x, _, _ in mine):
+                    back = _listed_at(steps) or back
+                _write(b, f, line, m["dst"], back, q, "adjust", f"unsold:{_last_id(f['id'])}",
+                       why=WORDS["why"]["not_sold"])
+                where[line][m["dst"]] -= q
+                where[line][back] = where[line].get(back, 0.0) + q
+                booked, gone, n = booked - q, gone - q, n + 1
         told = sum(m["qty"] for m, was, to in mine if to and not was and
                    not (m["by"] == "app" and m["ref"].startswith("sold:")))
         told -= sum(m["qty"] for m, was, to in mine if was and not to and m["by"] == "app" and
                     m["ref"].startswith("reopened:"))
-        left = s["units"] - booked - told
+        left = min(s["units"] - booked - told, most - gone)
         at = min(s["at"] or time.time(), time.time())
         for key in order:
             q = min(left, where[line].get(key, 0.0))
@@ -674,9 +736,10 @@ def _book_sales(b: dict, f: dict, v: dict, t: dict, *, ended: bool = False) -> i
             early = idx[key] < last and step["kind"] not in ("sell", "list")
             booked += q
             left -= q
-            to = "liquidated" if step["kind"] == "liquidate" else onward or "sold"
-            _write(b, f, line, key, to, q, "adjust" if early else "advance" if to == onward else "end",
-                   f"sold:{round(booked, 6)!r}", at=at,
+            to, ref = "liquidated" if step["kind"] == "liquidate" else onward or "sold", f"sold:{round(booked, 6)!r}"
+            if any(m["ref"] == ref for m in own):
+                ref = f"{ref}:{_last_id(f['id'])}"
+            _write(b, f, line, key, to, q, "adjust" if early else "advance" if to == onward else "end", ref, at=at,
                    why=WORDS["why"]["sold_early" if early else "sold_on_way" if to == onward else "sold"].format(
                        step=step["title"]),
                    evidence={"sold_on_record": round(s["units"], 6), "price": s["price"], "venue": s["venue"]})
@@ -701,7 +764,7 @@ def _advance_listed(b: dict, f: dict, v: dict) -> int:
         up = _listed(b["id"], f["trade_id"], where) if up is None else up
         for line, q in here.items():
             if line in up:
-                _write(b, f, line, key, steps[i + 1]["key"], q, "advance", f"listed:{_last_id(f['id'])}",
+                _write(b, f, line, key, _next_all(steps, i), q, "advance", f"listed:{_last_id(f['id'])}",
                        why=WORDS["why"]["listed"])
                 n += 1
     return n
@@ -834,6 +897,8 @@ def _follow(b: dict, t: dict, now: float) -> dict[str, int]:
             out["moved"] += _reopen(b, f)
         out["moved"] += _conform(b, f, v)
         if live:
+            out["moved"] += _not_arrived(b, f, v)
+        if live:
             _settle_flow(f)
         out["moved"] += _advance_listed(b, f, v)
         if t["status"] in portfolio.DONE:
@@ -882,7 +947,7 @@ def sync(b: dict, now: float | None = None) -> dict[str, int]:
             return out
         L = portfolio.LIVE
         todo = db.q(f"SELECT t.id FROM trades t LEFT JOIN bizproc_flows f ON f.trade_id=t.id WHERE t.business_id=? AND "
-                    f"(f.status='open' OR (f.status='closed' AND t.status IN ({_marks(L)})) OR (f.id IS NULL AND "
+                    f"(f.status='open' OR (f.status!='open' AND t.status IN ({_marks(L)})) OR (f.id IS NULL AND "
                     f"(t.status IN ({_marks(L)}) OR (t.status IN ('settled','closed') AND t.committed_at>=?)))) "
                     "ORDER BY t.id", (bid, *L, *L, _first_recorded(bid)))
     except Exception as e:
@@ -1153,10 +1218,19 @@ def view(b: dict, now: float | None = None) -> dict:
     holds = orchestrator.portfolio_holds(b) if ready else {}
     can = ready and not archive.archived(b)
     steps, waits = unit_steps(v), _sale_waits(b, [t["id"] for t in trades if t["flow"] and t["status"] in L], now)
+    uncounted = WORDS["row"]["no_flow"] if v or not any(t["status"] in L for t in trades) else _no_process(b)
     rows = [_row(b, portfolio._parse(t), steps, bal.get(t["flow"]) or {}, passed.get(t["flow"]) or {},
-                 late.get(t["flow"]) or {}, t["flow"] in owed, t["id"] in holds, can, t["id"] in waits)
+                 late.get(t["flow"]) or {}, t["flow"] in owed, t["id"] in holds, can, t["id"] in waits, uncounted)
             for t in trades]
     return {"rows": rows, "more": max(0, total - len(rows))}
+
+
+def _no_process(b: dict) -> str:
+    """What a bought portfolio says while no process is written down: no pass counts its units (`sync`)."""
+    from . import bizproc_robot, bizproc_view as tab
+    W = WORDS["row"]
+    a = tab._part(b, "the first view", lambda: None if bizproc_robot.assessing(b, {}) else tab._none(b)[1], None) or {}
+    return W["no_process"] + (W["no_process_press"].format(button=a["label"]) if a.get("op") == "assess" else "")
 
 
 def _sale_waits(b: dict, tids: list[int], now: float) -> set[int]:
@@ -1172,7 +1246,7 @@ def _sale_waits(b: dict, tids: list[int], now: float) -> set[int]:
 
 
 def _row(b: dict, t: dict, steps: list[dict], bal: dict, touched: dict, late: dict, owed: bool, asked: bool,
-         can: bool, waits: bool) -> dict:
+         can: bool, waits: bool, uncounted: str) -> dict:
     from . import autopay, portfolio, sizing, test_trades
     W = WORDS["row"]
     to_buy = t["status"] in portfolio.READY
@@ -1182,7 +1256,8 @@ def _row(b: dict, t: dict, steps: list[dict], bal: dict, touched: dict, late: di
             at[k] = round(at.get(k, 0.0) + q, 9)
     here = {k: q for k, q in at.items() if k not in bizproc.ENDS}
     ends = {k: at[k] for k in bizproc.ENDS if k in at}
-    units = sum(at.values()) or sum(q for q in (sizing._loose(x.get("qty")) for x in t["lines"]) if q)
+    lines = portfolio.placement_lines(t) if t.get("committed_at") else t["lines"]
+    units = sum(at.values()) or sum(q for q in (sizing._loose(x.get("qty")) for x in lines) if q)
     stage = _stage(t, steps, here, touched, owed, asked)
     track = _track(t, steps, here, touched, late, stage, units)
     title_of = {s["key"]: s["title"] for s in steps}
@@ -1205,7 +1280,7 @@ def _row(b: dict, t: dict, steps: list[dict], bal: dict, touched: dict, late: di
         words = ", ".join(f"{_units(q) if i == 0 else _q(q)} {WORDS['ends'][k]}"
                           for i, (k, q) in enumerate(ends.items())) + "."
     else:
-        words = W["no_flow"]
+        words = uncounted
     titles = _titles(t["lines"])
     no_money = autopay.no_money(t)
     return {"trade_id": t["id"], "flow_id": t["flow"], "title": bizproc._text(t.get("title"), 200), "stage": stage,

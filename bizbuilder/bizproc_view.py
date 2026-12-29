@@ -19,7 +19,7 @@ LOG_EVERY_S = 600.0
 CELL = {"done": "passed", "now": "here", "overdue": "late", "ahead": "ahead"}
 HEAD_CELLS, LAST_CELL = ("created", "bought"), "settled"
 MEMBER_STEPS = ("request", "mail", "setup", "approve", "login", "pay", "once", "reply", "job", "switch", "selling",
-                "gate")
+                "gate", "variant")
 
 WORDS = {
     "none": {
@@ -46,15 +46,15 @@ WORDS = {
     },
     "unlimited": "no limit, as {name} says",
     "scale": {
-        "need": "A unit usually earns {profit} ({basis}), so {target} a month takes {need} units a day.",
-        "today": "A unit usually earns {profit} ({basis}). You already buy {need} units a day, more than {target} a "
+        "need": "A unit usually earns {profit} ({basis}), so {target} a month takes {need} a day.",
+        "today": "A unit usually earns {profit} ({basis}). You already buy {need} a day, more than {target} a "
                  "month takes, so every step must carry that.",
         "none": "How many units a day that takes is not known yet: the first portfolio P34 selects says what a unit "
                 "usually earns.",
         "silent": "How many units a day that takes is not known yet: the portfolios so far do not say what a unit earns. "
                   "Ask the robot to work it out.",
-        "now": "Now: {per_day} units a day ({basis}). At that profit a unit it is about {month} a month.",
-        "plan": "Expected: {per_day} units a day ({basis}). At that profit a unit it is about {month} a month.",
+        "now": "Now: {per_day} a day ({basis}). At that profit a unit it is about {month} a month.",
+        "plan": "Expected: {per_day} a day ({basis}). At that profit a unit it is about {month} a month.",
         "carries": "The services chosen now can carry enough for about {month} of profit a month. “{step}” carries the "
                    "least.",
     },
@@ -72,8 +72,10 @@ WORDS = {
                  "failed": "Check the message to {name}", "unconfirmed": "Check the message to {name}"},
         "setup": "Set up {name}", "approve": "Approve {name}", "pay": "Pay {name}", "issue": "Open the task",
         "login": "Save a login the robot needs", "test": "Do what the test needs", "exit": "Set a price",
+        "content": "Update a listing",
         "gate": "Decide on automatic selling", "selling": "Decide how the positions are sold",
         "once": "Do a step once", "reply": "Paste the reply from {name}", "job": "Start the robot again",
+        "variant": "Decide on a variant",
         "a_partner": "a partner",
     },
     "action_tip": {
@@ -157,7 +159,14 @@ def _plain(md: Any) -> str:
 
 
 def _n(v: float) -> str:
+    if 0 < v < 0.001:
+        return "less than 0.001"
     return f"{v:,.0f}" if abs(v) >= 100 else f"{v:,.1f}".rstrip("0").rstrip(".") if abs(v) >= 1 else f"{v:.2g}"
+
+
+def _of_units(v: float) -> str:
+    n = _n(v)
+    return f"{n} unit" if n == "1" else f"{n} units"
 
 
 def view(b: dict, guest: bool = False) -> dict:
@@ -235,9 +244,10 @@ def _scale(b: dict, sr: dict, ev: dict, load: dict | None) -> dict:
     target, general = P.target_of(b["id"]), P.general_target()
     earns, need = d.get("profit_unit"), d.get("need_per_day")
     said = [W["today" if d["by"] == "today" else "need"].format(
-        profit=money(earns), basis=d["profit_basis"], target=whole(target), need=_n(need))] if need else [W["silent" if d.get("silent") else "none"]]
+        profit=money(earns), basis=d["profit_basis"], target=whole(target), need=_of_units(need))] if need else [
+            W["silent" if d.get("silent") else "none"]]
     if d.get("profit_month") is not None:
-        said.append(W["now" if d["measured"] else "plan"].format(per_day=_n(d["per_day"]), basis=d["basis"],
+        said.append(W["now" if d["measured"] else "plan"].format(per_day=_of_units(d["per_day"]), basis=d["basis"],
                                                                 month=part.about(d["profit_month"], cur)))
     carries, step = _narrowest(b, ev) if earns else (None, None)
     if carries is not None:
@@ -613,15 +623,15 @@ def post_assess(bid: str, request: Request, body: dict = Body(default={})):
     from . import bizproc_robot
     b = _alive(bid)
     steer = _steer(body, empty=True)
-    ev = P.evaluate(b)
-    if ev["state"] == "unscalable":
+    ev, needs, want = P.evaluate(b), bizproc_robot.needs(b), body.get("job")
+    if isinstance(want, str) and want in needs:
+        job, step = want, ""
+    elif ev["state"] == "unscalable":
         red = [s["key"] for s in ev["version"]["doc"]["steps"] if s["required"] and
                ev["steps"][s["key"]]["state"] == "unscalable"]
         job, step = "source", red[0] if len(red) == 1 else ""
     else:
-        needs, want = bizproc_robot.needs(b), body.get("job")
-        job, step = want if isinstance(want, str) and want in needs else next(
-            (j for j in needs if j != "talk" or not steer), "review"), ""
+        job, step = next((j for j in needs if j != "talk" or not steer), "review"), ""
     return _done(bid, "asked", run_id=_queue(b, job, caller.label(request), steer=steer, step=step))
 
 
@@ -820,6 +830,20 @@ def post_action(bid: str, aid: int, op: str, request: Request, body: dict = Body
     else:
         raise HTTPException(404, WORDS["err"]["gone"])
     return _done(bid, f"action_{op}", status=a["status"])
+
+
+@router.post("/api/businesses/{bid}/process/variant/{vid}/try")
+def post_variant(bid: str, vid: int, request: Request, body: dict = Body(default={})):
+    """The copy of this business on the path the member chose ({n, sha}: the one the page showed)."""
+    from . import appstore, bizproc_variant
+    who = _member(request)
+    b = _alive(bid)
+    _own("bizproc_variants", bid, vid)
+    try:
+        got = _say(lambda: bizproc_variant.take(b, vid, body.get("n"), body.get("sha"), who))
+    except appstore.NotEntitled as e:
+        raise appstore.refusal(e, request)
+    return _done(bid, **got)
 
 
 @router.post("/api/businesses/{bid}/process/issue/{iid}/close")

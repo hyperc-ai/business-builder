@@ -452,7 +452,21 @@ html.calm .cy-ct.s-running .cy-ctb { animation: none; }
 .cy-ctdone > summary { cursor: pointer; color: var(--ink2); }
 @media (max-width: 760px) { .cy-ctrow { flex-wrap: wrap; } .cy-ctrow > .row { width: 100%; justify-content: flex-end; } }
 
-.cy { --cycle-css: 2; }
+.cy { --cycle-css: 3; }
+
+.cy-prog { margin: .5rem 0 0; padding: .55rem .65rem; border-radius: 8px; background: var(--panel2); min-width: 0; }
+.cy-prog .mtr-l { white-space: normal; }
+.cy-prog .bar { margin: 5px 0 3px; }
+.cy-prog-steps { list-style: none; display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin: .4rem 0 .25rem; padding: 0; font-size: .78rem; }
+.cy-prog-steps > li { position: relative; }
+.cy-prog-steps > li::before { content: "○"; content: "○" / ""; margin-right: .35rem; }
+.cy-prog-steps > li.cy-prog-done::before { content: "✓"; content: "✓" / ""; color: var(--green); }
+.cy-prog-steps > li.cy-prog-now::before { content: "●"; content: "●" / ""; color: var(--blue); }
+.cy-prog-next { color: var(--ink3); }
+.cy-prog-done { color: var(--ink2); }
+.cy-prog-now { color: var(--ink); font-weight: 600; }
+.cy-prog-sub { overflow-wrap: anywhere; }
+.cy-prog-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 [data-cc="critical"] { --cc: #ff3548; }
 [data-cc="low"] { --cc: #ff746e; }

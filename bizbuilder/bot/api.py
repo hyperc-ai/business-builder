@@ -767,6 +767,8 @@ def _save_for_bb(card: dict, request: Request, username: str, secret: str, notes
         answers_to = (entry or {}).get("answers_to") if entry else None
         url = (entry or {}).get("url") or view.get("url") or ""
         keep_user, keep_notes = (entry or {}).get("username") or "", (entry or {}).get("notes") or ""
+    if kind in ("mailbox", "signin", "phone") or view.get("kind") in ("mailbox", "signin", "phone"):
+        raise _err(422, "vault_bb_choose")
     if not name or str(name).startswith("__"):
         raise _err(422, "vault_internal")
     if totp_key:
@@ -800,6 +802,8 @@ def _save_bb_reply(ref: dict, task: dict | None, request: Request, username: str
     name = str(ref.get("vault_name") or "")
     if not task or not name or name.startswith("__"):
         raise _err(409, "vault_bb_gone")
+    if ref.get("kind") in ("mailbox", "signin", "phone"):
+        raise _err(422, "vault_bb_choose")
     bid = task.get("business_id")
     scope = ref.get("scope")
     if bid:

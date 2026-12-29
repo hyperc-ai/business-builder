@@ -69,7 +69,7 @@ WORDS = {
         "capacity": "the channel cannot carry the planned volume",
         "time": "it takes longer than the instrument leaves for it",
         "economics": "its cost leaves no profit",
-        "access": "the account, licence or terms refuse it and no other way is allowed",
+        "access": "the account, licence or terms refuse it for good and no other way is allowed",
     },
     "why": {
         "no_mode": "no channel is chosen yet",
@@ -88,6 +88,8 @@ WORDS = {
         "live_app": "done by this app",
         "buy_off": "it is tested and ready, and automatic buying is off: until it is on, the member places each order",
         "again": "the profit target is another one now, and a robot looks at this again. For the target before: {said}",
+        "again_access": "it was called refused, and not whether for good or only until something is set up. A robot looks "
+                        "at it again. What was said: {said}",
         "order_mail": "it works by letter, and each letter about money waits for the member's approval. A robot looks for a "
                       "way that needs none",
         "sell_more": "automatic selling is off. Once it is on, each price still waits for the member until its own checks "
@@ -333,9 +335,28 @@ CREATE TABLE IF NOT EXISTS bizproc_notes (
   at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bizproc_notes_business ON bizproc_notes(business_id, id);
+CREATE TABLE IF NOT EXISTS bizproc_variants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  business_id TEXT NOT NULL,
+  version TEXT NOT NULL DEFAULT '',
+  mark TEXT NOT NULL,
+  blockers TEXT NOT NULL DEFAULT '[]',
+  doc TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL,
+  chosen INTEGER,
+  variant_bid TEXT NOT NULL DEFAULT '',
+  by TEXT NOT NULL DEFAULT '',
+  run_id TEXT,
+  taken_by TEXT NOT NULL DEFAULT '',
+  taken_at REAL,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bizproc_variants_business ON bizproc_variants(business_id, id);
 """)
 TABLES = ("bizproc_state", "bizproc_versions", "bizproc_steps", "bizproc_partners", "bizproc_flows", "bizproc_moves",
-          "bizproc_actions", "bizproc_entries", "bizproc_statements", "bizproc_issues", "bizproc_notes")
+          "bizproc_actions", "bizproc_entries", "bizproc_statements", "bizproc_issues", "bizproc_notes",
+          "bizproc_variants")
 workflow_schema.BUSINESS_TABLES = (*workflow_schema.BUSINESS_TABLES,
                                    *(t for t in TABLES if t not in workflow_schema.BUSINESS_TABLES))
 db.ensure_column("businesses", "process", "TEXT NOT NULL DEFAULT ''")
@@ -348,11 +369,19 @@ db.register_post_schema(f"INSERT OR IGNORE INTO settings(key, value) VALUES ('{S
                         "CAST(ROUND((julianday('now') - 2440587.5) * 86400.0, 3) AS TEXT));")
 TARGET_SINCE = "bizproc_target_since"
 AGAIN = "again"
+AGAIN_ACCESS = "again_access"
+LOOK_AGAIN = (AGAIN, AGAIN_ACCESS)
 db.register_post_schema(f"INSERT OR IGNORE INTO settings(key, value) VALUES ('{TARGET_SINCE}', "
                         "CAST(ROUND((julianday('now') - 2440587.5) * 86400.0, 3) AS TEXT));"
                         f"UPDATE bizproc_steps SET verdict='{AGAIN}' WHERE verdict IN "
                         "('capacity','economics') AND verdict_at < (SELECT CAST(value AS REAL) FROM settings WHERE "
                         f"key='{TARGET_SINCE}');")
+db.register_post_schema(
+    "UPDATE bizproc_steps SET verdict='', verdict_why='', verdict_at=NULL WHERE verdict='access' AND "
+    "json_valid(auto) AND json_extract(auto, '$.refused') IS NULL AND json_extract(auto, '$.way.for')=mode||'|'||engine||'|'||"
+    "COALESCE(partner_id, 0);"
+    f"UPDATE bizproc_steps SET verdict='{AGAIN_ACCESS}' WHERE verdict='access' AND json_valid(auto) AND "
+    "json_extract(auto, '$.refused') IS NULL;")
 
 _lock = threading.RLock()
 
@@ -410,7 +439,10 @@ def schema_text() -> dict:
             "what": "what happens, to what standard",
             "done_when": "the check code can make that a unit passed it (a scan, a count, an order state)",
             "after": "keys of the steps before it (default: the step above; [] for the first)",
-            "required": "false for a branch only some units take",
+            "required": "false for a branch only some units take. The code or the robot of the step before it sends "
+                        "them there; a step this app does itself (the purchase, the listing) sends every unit to the "
+                        "next required step. Two ways goods can arrive after such a step are one step, with the "
+                        "longer days",
             "per": " | ".join(PER) + " (once: set up one time, such as an account)",
             "days": {"typical": "number", "max": "number: later than this is overdue"},
             "needs": {"service": "what a partner must do for it, or null when no partner is needed",
@@ -692,6 +724,28 @@ def copy_from(src_bid: str, dst: dict) -> None:
         events.emit("error", f"the process was not copied: {e}", business_id=dst.get("id"))
 
 
+def forget_copied(b: dict) -> bool:
+    """A copy made to take another path (bizproc_variant) starts without the process copied with it: that one describes the path that is blocked."""
+    from pathlib import Path
+    bid = b["id"]
+    with _lock:
+        if not current(bid) or any(db.q1(f"SELECT 1 FROM {t} WHERE business_id=? {more} LIMIT 1", (bid,)) for t, more in (
+                ("bizproc_versions", "AND source!='copied'"), ("bizproc_partners", ""), ("bizproc_flows", ""))):
+            return False
+        for t in TABLES:
+            db.x(f"DELETE FROM {t} WHERE business_id=?", (bid,))
+        db.update_business(bid, process="")
+    for name in (FILE, DOC_FILE):
+        try:
+            (Path(b["folder"]) / name).unlink(missing_ok=True)
+        except OSError as e:
+            events.emit("error", f"{name} of the copied process was not removed: {e}", business_id=bid)
+    events.emit("system", "The process copied with this business was taken away: this copy takes another path, and its "
+                          "robot writes its own", business_id=bid)
+    events.state(bid, SIGNAL)
+    return True
+
+
 
 def step_rows(bid: str) -> dict[str, dict]:
     """The current version's step rows by key, their JSON parsed."""
@@ -804,7 +858,7 @@ def upsert_task(b: dict, ref: str, title: str, body: str, *, links: list | None 
 
 SECTION = {"partner": "partners", "process-terms": "partners", "process-pay": "money", "process-action": "mail",
            "mail": "mail", "process-once": "process", "process-switch": "process",
-           "process-gate": "selling"}
+           "process-gate": "selling", "process-variant": "process"}
 
 
 def _section(ref: str) -> str:
@@ -973,8 +1027,8 @@ def step_state(b: dict, step: dict, row: dict, partners: dict[int, dict], issues
     def out(state: str, why: str, reason: str = "") -> dict:
         return {"state": state, "why": why, "reason": reason, "works": state == "live"}
 
-    if row["verdict"] == AGAIN:
-        return out("searching", _why("again", said=row["verdict_why"]))
+    if row["verdict"] in LOOK_AGAIN:
+        return out("searching", _why(row["verdict"], said=row["verdict_why"]))
     person = row["verdict"] == "manual" or row["mode"] == "member" and step["per"] != "once" and not row["verdict"]
     if person and not bizproc_auto.looked(row):
         said = row["verdict_why"] or row["channel_why"] or WORDS["verdict"]["manual"]

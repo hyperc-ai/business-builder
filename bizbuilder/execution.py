@@ -31,16 +31,20 @@ SCRIPT_PREFIX = "exit:"
 PLAN_FILE, SCRIPT_FILE, RETRO_FILE, KIT_FILE = "exit/plan.json", "exit/repricer.py", "exit/retro.json", "exit/hcb_exit.py"
 SKILL = "skills/exit.md"
 KIT_SRC = pathlib.Path(__file__).resolve().parent / "data" / "exit_kit" / "hcb_exit.py"
+IMAGES_KIT_SRC = KIT_SRC.with_name("hcb_images.py")
+IMAGES_KIT_FILE = "exit/hcb_images.py"
 
 STATUSES = ("building", "gated", "ready", "running", "paused", "held", "stale", "failed", "retired")
 ACTIVE = ("ready", "running", "paused", "held", "stale")
 DRAFT = ("building", "gated", "failed")
-KINDS = ("reference", "target", "list", "reprice", "order", "accept", "fill", "cancel", "hold", "closeout", "verify")
-ACTIONS = ("list", "reprice", "order", "accept", "cancel", "hold", "closeout")
+KINDS = ("reference", "target", "list", "reprice", "order", "accept", "fill", "cancel", "hold", "closeout", "verify",
+         "revise")
+ACTIONS = ("list", "reprice", "order", "accept", "cancel", "hold", "closeout", "revise")
 PRICED = ("list", "reprice", "order", "accept", "closeout")
 WAIT_HELD = ("list", "reprice", "order", "accept")
-VENUE_ACTIONS = ("list", "reprice", "order", "accept", "cancel", "closeout")
+VENUE_ACTIONS = ("list", "reprice", "order", "accept", "cancel", "closeout", "revise")
 DECISION_FIELDS = ("position", "action", "price", "qty", "reason", "reference", "venue", "data")
+DECISIONS_MAX = 5000
 MODES = ("auto", "checklist", "dry", "member")
 EVENT_STATUSES = ("planned", "sent", "confirmed", "failed", "task", "skipped", "mismatch", "unknown")
 SALE_KINDS = ("accept", "closeout")
@@ -122,7 +126,7 @@ LOG_ROTATE_CHECK_S = 10.0
 EVIDENCE_ITEMS_KEPT = 50
 EVIDENCE_CHARS = 1000
 TEXT_MAX = 2000
-EXIT_CONSENT_VERSION = 1
+EXIT_CONSENT_VERSION, EXIT_CONSENT_BASE = 2, 1
 EXIT_SCOPE = ("list", "reprice", "sell", "accept_bid", "cancel_listing")
 CONSENT_KEY = "autopilot_exit_consent"
 HAS_PLANS = "exit_plans"
@@ -220,6 +224,9 @@ CREATE TABLE IF NOT EXISTS exit_gate_checks (
 CREATE INDEX IF NOT EXISTS exit_gate_checks_business ON exit_gate_checks(business_id, id);
 """)
 db.ensure_column("businesses", "autopilot_exit", "INTEGER NOT NULL DEFAULT 0")
+db.ensure_column("exit_prices", "content_sha", "TEXT")
+db.register_post_schema("CREATE INDEX IF NOT EXISTS exit_prices_content ON exit_prices(business_id, position_id, id) "
+                        "WHERE content_sha IS NOT NULL;")
 TABLES = ("exit_plans", "exit_prices", "exit_health", "exit_gate_checks")
 workflow_schema.BUSINESS_TABLES = (*workflow_schema.BUSINESS_TABLES,
                                    *(t for t in TABLES if t not in workflow_schema.BUSINESS_TABLES))
@@ -371,6 +378,9 @@ WORDS = {
     "d_action": "decisions[{i}].action: one of " + "|".join(ACTIONS),
     "d_position": "decisions[{i}].position: {pid!r} is not an open position of this business",
     "d_twice": "decisions[{i}]: a second decision for position {pid} in one cycle",
+    "d_over": ("{n} decisions over the {most} of one look were not read: decide them at the next look. The first of "
+               "them: {ids}"),
+    "v_over": "{n} positions over the {most} of one venue check were not read. The first of them: {ids}",
     "d_price": "decisions[{i}].price: a positive finite number for {action}",
     "d_qty": "decisions[{i}].qty: more than 0 and at most the position's {qty}",
     "d_qty_filled": ("decisions[{i}].qty: more than 0 and at most the {qty} still held — {filled} of the position's "
@@ -518,6 +528,7 @@ WORDS = {
     "task_order": "Place a sell order for {qty} × {item} at {price}",
     "task_accept": "Accept the bid of {price} for {qty} × {item}",
     "task_cancel": "Take the listing of {item} down",
+    "task_revise": "Update the title, text or pictures of {item}",
     "task_closeout": "Sell {qty} × {item} at {price} — the horizon is here",
     "task_closeout_any": "Sell {qty} × {item} at {price} — close the position out",
     "task_body": ("The exit service computed this for {item} ({why}).\n\n{table}\n\nSet it on {venue}, then press "
@@ -1001,6 +1012,7 @@ WORDS_UI = {
                  "unknown": "No answer — the venue check settles it"},
     "actions": {"list": "List", "reprice": "Reprice", "order": "Sell order", "accept": "Accept bid",
                 "cancel": "Take down", "hold": "Hold", "closeout": "Close out", "fill": "Sold",
+                "revise": "Title, text and pictures",
                 "reference": "Reference", "target": "Target", "verify": "Venue check"},
     "empty_table": "No open position to sell.",
     "switch_on_checklist": ("ON — but the exit gate allows the checklist only ({wait}): the repricer computes the "
@@ -1059,7 +1071,8 @@ WORDS_UI = {
     "folds": {"instrument": "The instrument's exit", "plan": "The exit plan", "gate": "Exit gate items",
               "service": "Exit service", "recent": "Price changes"},
     "set_at": {"list": "List at", "reprice": "Reprice to", "order": "Sell order at", "accept": "Accept the bid at",
-               "closeout": "Close out at", "cancel": "Take the listing down"},
+               "closeout": "Close out at", "cancel": "Take the listing down",
+               "revise": "Update title, text or pictures"},
     "facts": {"qty": "qty {v}", "cost": "cost {v}", "profit": "predicted profit {v}", "close": "close-out {v}"},
     "row_state": {"toset": "To set", "live": "At the target", "held": "Held"},
     "close_out": "Close-out",
@@ -1077,7 +1090,9 @@ WORDS_UI = {
                   "reprice": "change their prices as the repricer decides (never below the floor nor above the cap)",
                   "sell": "sell — place sell orders, or take a close-out sale at the horizon",
                   "accept_bid": "accept a dealer's or a buyer's bid at the reserve or above",
-                  "cancel_listing": "take a listing down"},
+                  "cancel_listing": "take a listing down",
+                  "content": ("put the titles, texts and pictures shown under Pictures on your listings, and update "
+                              "them")},
         "never": ("It never buys, never sells what this business does not hold, never goes below the floor (except "
                   "the policy's close-out at the horizon) and never uses a manipulative pattern (no shill bids, no "
                   "wash trades, no pushing a reference price down)."),
@@ -1352,13 +1367,15 @@ def ensure_draft(b: dict, by: str = "the exit robot", *, steer: str = "", run_id
 
 
 FIELDS = ("reference", "price_formula", "floor", "cap", "tick", "cadence", "cadence_why", "verify", "data_needs",
-          "venue", "memory_mb", "task_tolerance_pct", "pid", "buy_box", "dealer", "book", "terminal", "labels", "notes")
+          "venue", "memory_mb", "task_tolerance_pct", "pid", "buy_box", "dealer", "book", "terminal", "labels",
+          "content", "notes")
 SECTIONS = {"pid": ("gain", "acceleration", "max_step_pct", "curve"),
             "buy_box": ("undercut_pct", "restore_pct", "time_under_min", "cycle_min"),
             "dealer": ("tier_basis", "walk", "step_min", "liquidate_by_h", "reserve"),
             "book": ("tolerance_pct", "depth_terms", "limit", "tranche_pct"),
             "terminal": ("final_sale", "residual", "salvage", "terms"),
-            "labels": ("fill", "close", "identity", "window_days")}
+            "labels": ("fill", "close", "identity", "window_days"),
+            "content": ("required", "venue", "account")}
 LABEL_IDENTITIES = ("exact", "similar")
 
 
@@ -1500,6 +1517,9 @@ def validate_plan(doc: Any, ex: dict | None) -> tuple[dict, list[str]]:
                 errs.append(WORDS["plan_labels_window"])
             else:
                 lab["window_days"] = _plain(w)
+    if isinstance(out.get("content"), dict):
+        from . import exit_content
+        out["content"] = exit_content.check_plan(out["content"], errs)
     out["notes"] = _text(doc.get("notes"), "notes", errs, most=TEXT_MAX, required=False)
     return out, errs
 
@@ -1660,7 +1680,7 @@ def recently_closed(b: dict, plan: dict | None, now: float | None = None) -> lis
 def _last_events(bid: str, pids: list[str], per: int = 20) -> dict[str, list[dict]]:
     if not pids:
         return {}
-    rows = db.q(f"SELECT * FROM exit_prices WHERE business_id=? AND mode!='dry' AND position_id IN "
+    rows = db.q(f"SELECT * FROM exit_prices WHERE business_id=? AND mode!='dry' AND kind!='revise' AND position_id IN "
                 f"({','.join('?' * len(pids))}) ORDER BY id DESC LIMIT ?", (bid, *pids, per * len(pids) + 50))
     out: dict[str, list[dict]] = {}
     for r in rows:
@@ -2991,6 +3011,11 @@ def state(b: dict, plan: dict, mode: str, *, cycle: int = 0, dry: bool = False) 
             p["target_level"] = _target_level(p, lim)
         if lim.get("clear_pct"):
             p["clear_at"] = _clear_at(plan, p, lim)
+    content = None
+    if (plan.get("plan") or {}).get("content"):
+        from . import exit_content
+        content = exit_content.Look(b, plan, pos, "dry" if dry else mode, {pid: x["seen"] for pid, x in px.items()})
+        content.put(pos)
     ex = plan.get("policy") or {}
     vs = float(plan.get("verify_s") or VERIFY_DEFAULT_MIN_S)
     lag = _settle_lag(b)
@@ -3017,7 +3042,9 @@ def state(b: dict, plan: dict, mode: str, *, cycle: int = 0, dry: bool = False) 
             "positions": pos, "data": {"folder": b["folder"],
                                        "tables": [t.get("path") for t in ((plan.get("plan") or {}).get("reference")
                                                                           or {}).get("tables") or []]},
-            "script": plan.get("script") or SCRIPT_FILE, "kit_version": 2}
+            "script": plan.get("script") or SCRIPT_FILE, "kit_version": 2,
+            **({"content": content.head()} if content else {}),
+            **({"decisions_max": DECISIONS_MAX} if content or len(pos) > 500 else {})}
 
 
 def sample_positions(b: dict, n: int = 10) -> list[dict]:
@@ -3069,14 +3096,16 @@ def _ago(s: float) -> str:
     return every_words(round(s)) if s >= 1 else "0 s"
 
 
-def check_decisions(b: dict, plan: dict, decisions: Any, positions: list[dict]) -> tuple[list[dict], list[dict]]:
+def check_decisions(b: dict, plan: dict, decisions: Any, positions: list[dict],
+                    content: Any = None) -> tuple[list[dict], list[dict]]:
     by_id = {p["id"]: p for p in positions}
     lim = limits(plan, _instrument(b))
-    ok, bad, seen = [], [], set()
+    ok, bad, seen, revised = [], [], set(), set()
     now = time.time()
     if not isinstance(decisions, list):
         return [], [{"decision": decisions, "errors": [WORDS["d_object"].format(i=0)]}]
-    ids = [str(d.get("position")) for d in decisions[:500] if isinstance(d, dict) and str(d.get("position")) in by_id]
+    ids = [str(d.get("position")) for d in decisions[:DECISIONS_MAX]
+           if isinstance(d, dict) and str(d.get("position")) in by_id]
     real = [by_id[i] for i in dict.fromkeys(ids) if not by_id[i].get("sample")]
     px = _prices(b["id"], [p["id"] for p in real])
     fills = _fills(b["id"], real)
@@ -3090,7 +3119,7 @@ def check_decisions(b: dict, plan: dict, decisions: Any, positions: list[dict]) 
     opening: dict[str, dict] | None = None
     fixed_open: dict[str, float] | None = None
     lastset: dict[str, dict] | None = None
-    for i, d in enumerate(decisions[:500]):
+    for i, d in enumerate(decisions[:DECISIONS_MAX]):
         errs: list[str] = []
         if not isinstance(d, dict):
             bad.append({"decision": d, "errors": [WORDS["d_object"].format(i=i)]})
@@ -3104,13 +3133,26 @@ def check_decisions(b: dict, plan: dict, decisions: Any, positions: list[dict]) 
             errs.append(WORDS["d_sell_only"].format(i=i))
         if not p:
             errs.append(WORDS["d_position"].format(i=i, pid=pid))
-        elif pid in seen:
+        elif pid in (revised if act == "revise" else seen):
             errs.append(WORDS["d_twice"].format(i=i, pid=pid))
         reason = d.get("reason")
         if reason is not None and (not isinstance(reason, str) or len(reason) > 500):
             errs.append(WORDS["d_reason"].format(i=i))
         if act == "hold" and not (isinstance(reason, str) and reason.strip()):
             errs.append(WORDS["d_reason"].format(i=i))
+        if act == "revise":
+            from . import exit_content
+            errs += exit_content.refusal(b, plan, positions, content, i, d) if p else []
+            if errs:
+                bad.append({"decision": d, "errors": errs})
+                continue
+            revised.add(pid)
+            ok.append({"position": pid, "action": act, "price": None, "qty": None, "qty_given": False,
+                       "reason": (reason or "").strip()[:500], "reference": None,
+                       "venue": str(d.get("venue") or (plan.get("plan") or {}).get("venue") or "")[:120],
+                       "key": p.get("key") or "", "data": d.get("data") if isinstance(d.get("data"), dict) else {},
+                       "own": {k: v for k, v in d.items() if k not in DECISION_FIELDS}})
+            continue
         price = _num(d.get("price"))
         if act in PRICED:
             if price is None or price <= 0:
@@ -3338,7 +3380,16 @@ def check_decisions(b: dict, plan: dict, decisions: Any, positions: list[dict]) 
                    "venue": str(d.get("venue") or (plan.get("plan") or {}).get("venue") or "")[:120],
                    "key": (p or {}).get("key") or "", "data": d.get("data") if isinstance(d.get("data"), dict) else {},
                    "own": {k: v for k, v in d.items() if k not in DECISION_FIELDS}})
+    if len(decisions) > DECISIONS_MAX:
+        bad.append({"decision": None, "errors": [_over("d_over", decisions)]})
     return ok, bad
+
+
+def _over(key: str, rows: list) -> str:
+    """The words for what one look brought over DECISIONS_MAX: how many, and the first positions left out."""
+    left = rows[DECISIONS_MAX:]
+    return WORDS[key].format(n=len(left), most=DECISIONS_MAX,
+                             ids=", ".join(str(d.get("position"))[:80] for d in left[:5] if isinstance(d, dict)))
 
 
 def _same_target(d: dict, last: dict | None, tol: float) -> bool:
@@ -3457,8 +3508,8 @@ def _settle_unknown(b: dict, pids: list[str]) -> int:
         return 0
     n = 0
     marks = ",".join("?" * len(pids))
-    rows = db.q(f"SELECT * FROM exit_prices WHERE business_id=? AND status='unknown' AND mode='auto' AND position_id "
-                f"IN ({marks})", (b["id"], *pids))
+    rows = db.q(f"SELECT * FROM exit_prices WHERE business_id=? AND status='unknown' AND mode='auto' AND kind!='revise' "
+                f"AND position_id IN ({marks})", (b["id"], *pids))
     for r in rows:
         v = db.q1("SELECT price, ts FROM exit_prices WHERE business_id=? AND position_id=? AND kind='verify' AND id>? "
                   "ORDER BY id DESC LIMIT 1", (b["id"], r["position_id"], r["id"]))
@@ -3488,6 +3539,8 @@ def _settle_unknown(b: dict, pids: list[str]) -> int:
                        if done else {"error": WORDS["unknown_not_done"], "resend": True}))
         db.update("exit_prices", "id", r["id"], {"status": "confirmed" if done else "failed", "data": db.jdump(data)})
         n += 1
+        if done:
+            _content_settled(b, r)
         _put_away_act_question(b["id"], r["id"], WORDS["unknown_settled"] if done else WORDS["unknown_not_done"])
     for r in db.q(f"SELECT e.* FROM exit_prices e WHERE e.business_id=? AND e.status='failed' AND e.mode='auto' AND "
                   f"e.kind IN ('list','reprice','order','cancel','accept','closeout') AND e.position_id IN ({marks}) "
@@ -3509,7 +3562,15 @@ def _settle_unknown(b: dict, pids: list[str]) -> int:
             data.update(settled_at=time.time(), settled=WORDS["failed_shown"], idem=data.get("idem") or r["id"])
             db.update("exit_prices", "id", r["id"], {"status": "confirmed", "data": db.jdump(data)})
             n += 1
+            _content_settled(b, r)
     return n
+
+
+def _content_settled(b: dict, r: dict, eid: Any = None) -> None:
+    """An act went through (`r`: its event's row; `eid`: the member's own event of it): the title, text and pictures it put on the listing are in use, a take-down ends that (exit_content.settled)."""
+    if r["kind"] == "cancel" or r.get("content_sha"):
+        from . import exit_content
+        exit_content.settled(b, r, eid)
 
 
 def _rest_of(bid: str, pid: str, r: dict, tol: float) -> list[float]:
@@ -3601,26 +3662,35 @@ def _backoff_wait(b: dict, plan: dict, p: dict, d: dict, last: dict | None, tol:
 
 
 def record_decisions(b: dict, plan: dict, decisions: Any, *, mode: str, cycle: int = 0, token: str = "",
-                     memo: dict | None = None) -> dict:
+                     memo: dict | None = None, content: dict | None = None) -> dict:
     """The child's decisions of one cycle: checked, then recorded as exit_prices events — unchanged ones (_same) are not recorded again."""
     dry = mode == "dry"
     positions = open_positions(b) if not dry or not token else (open_positions(b) or sample_positions(b))
     if not dry:
         _settle_unknown(b, [p["id"] for p in positions])
-    ok, bad = check_decisions(b, plan, decisions, positions)
+    look = None
+    if (plan.get("plan") or {}).get("content"):
+        from . import exit_content
+        look = exit_content.Look(b, plan, positions, mode, saw=content)
+    ok, bad = check_decisions(b, plan, decisions, positions, look)
+    revise = [d for d in ok if d["action"] == "revise"]
+    ok = [d for d in ok if d["action"] != "revise"]
     own = {d["position"]: d.pop("own", None) or {} for d in ok}
     if not dry and data_wait(plan):
         ok = [d if d["action"] not in WAIT_HELD else
               {**d, "action": "hold", "price": None, "qty": None, "qty_given": False, "reason": WORDS["wait_hold"],
                "data": {**(d.get("data") or {}), "held": {"action": d["action"], "price": d["price"], "qty": d["qty"]}}}
               for d in ok]
+    if look:
+        ok = [look.hold(d) for d in ok]
     by_id = {p["id"]: p for p in positions}
     pids = [d["position"] for d in ok]
     lastdec = {} if dry else _latest(b["id"], pids, DECISION_SQL)
     px = {} if dry else _prices(b["id"], pids)
     pr = _procs.get(b["id"])
     born = float(pr["started"]) - 1.0 if mode == "auto" and pr and _alive(pr) and pr.get("started") else None
-    unk = _latest(b["id"], pids, "(x.status='unknown'" + (f" OR (x.status='sent' AND x.ts<{born!r})" if born else "")
+    unk = _latest(b["id"], pids + [d["position"] for d in revise],
+                  "(x.status='unknown'" + (f" OR (x.status='sent' AND x.ts<{born!r})" if born else "")
                   + ") AND x.mode='auto' AND x.kind IN ('list','reprice','order','accept','cancel','closeout')") \
         if mode == "auto" else {}
     lastact = _latest(b["id"], pids, "x.mode='auto' AND x.kind IN ('list','reprice','order','accept','cancel',"
@@ -3679,19 +3749,26 @@ def record_decisions(b: dict, plan: dict, decisions: Any, *, mode: str, cycle: i
                              "waits": WORDS["tranche_waits"].format(used=_plain(room["used"]), most=_plain(room["most"]),
                                                                     every=every_words(lim["tranche_min"] * 60.0))})
             continue
+        keys = full = None
+        if look:
+            keys, full, moved = look.attach(d, read=status == "sent")
+            if moved:
+                accepted.append({"event": (last or {}).get("id"), "unchanged": True, **d, "waits": moved})
+                continue
+            d["data"] = exit_content.own_data(d.get("data"))
         data = {**(d.get("data") or {}), "cycle": cycle, **({"test_token": token} if token else {}),
                 **({"why_skipped": WORDS["simulated"]} if sim and status == "skipped" else {}),
-                **({"ledger_qty": _num(p.get("qty"))} if not dry and p.get("qty") is not None else {})}
+                **({"ledger_qty": _num(p.get("qty"))} if not dry and p.get("qty") is not None else {}), **(keys or {})}
         eid = db.insert("exit_prices", {
             "business_id": b["id"], "plan_id": plan["id"], "position_id": d["position"], "key": d["key"],
             "venue": d["venue"], "ts": now, "kind": d["action"], "price": d["price"],
             "prev_price": seen if dry or d["price"] is None else _prev_ask(b["id"], d["position"], seen),
             "qty": d["qty"], "reference": d["reference"], "floor": lim["floor"], "cap": lim["cap"],
             "reason": d["reason"], "policy_revision": lim["revision"], "mode": mode, "status": status,
-            "data": db.jdump(data)})
+            "data": db.jdump(data), **({"content_sha": keys.get("content_sha", "")} if keys is not None else {})})
         if status == "task":
             p["price"] = seen
-            tid = upsert_task(b, plan, p, d, eid)
+            tid = upsert_task(b, plan, p, d, eid, content=bool(keys))
             db.update("exit_prices", "id", eid, {"task_id": tid})
             db.x("UPDATE exit_prices SET status='skipped' WHERE task_id=? AND status='task' AND id<?", (tid, eid))
         accepted.append({"event": eid, **d})
@@ -3704,10 +3781,17 @@ def record_decisions(b: dict, plan: dict, decisions: Any, *, mode: str, cycle: i
             a = {**own.get(d["position"], {}), "event": eid, "idem": idem, **d,
                  "position_row": {k: p.get(k) for k in (
                      "id", "key", "title", "qty", "market_ref", "url", "detail", "trade_id")}}
+            if look:
+                a.update(look.act(d["position"], full) if full else look.ref(d["position"]))
             if la and la.get("status") == "failed" and (la.get("data") or {}).get("resend"):
                 later.append((int(la["id"]), a))
             else:
                 acts.append(a)
+    after: list[dict] = []
+    if revise:
+        down = {d["position"] for d in ok if d["action"] in ("cancel", "closeout")}
+        said, after = exit_content.revises(look, revise, cycle=cycle, token=token, lim=lim, sim=sim, held=unk, down=down)
+        accepted += said
     if memo and isinstance(memo, dict) and not dry:
         old = dict((plan.get("meta") or {}).get("memo") or {})
         cur = dict(old)
@@ -3724,10 +3808,14 @@ def record_decisions(b: dict, plan: dict, decisions: Any, *, mode: str, cycle: i
         _withdraw(b, mode, set(by_id), {d["position"]: d for d in ok})
         if data_wait(plan):
             _withdraw_wait_held(b)
+        if look:
+            exit_content.sync(look, lim)
+            if mode == "auto" and not look.allowed:
+                exit_content.ask(b, plan)
         if any(not a.get("unchanged") for a in accepted):
             events.state(b["id"], "exit")
     return {"mode": mode, "accepted": accepted, "refused": bad,
-            "act": acts + [a for _, a in sorted(later, key=lambda x: x[0])]}
+            "act": acts + [a for _, a in sorted(later, key=lambda x: x[0])] + after}
 
 
 def _withdraw(b: dict, mode: str | None, open_ids: set, decided: dict[str, dict]) -> int:
@@ -3813,16 +3901,28 @@ def record_result(b: dict, body: dict) -> dict:
         data.update(nothing_filled=True, error=data.get("error") or WORDS["nothing_filled"])
     if status == "unknown":
         data.update(idem=data.get("idem") or r["id"], no_answer=True)
-    db.update("exit_prices", "id", r["id"], {"status": status, "data": db.jdump(data)})
+    unsaid = ""
+    if status in ("confirmed", "mismatch") and r.get("content_sha"):
+        from . import exit_content
+        if exit_content.unsaid(r, data, body.get("content_sha")):
+            unsaid = exit_content.WORDS["unsaid"]
+            r = {**r, "content_sha": ""}
+            if r["kind"] == "revise":
+                status = "failed"
+                data["error"] = unsaid[:ERROR_MAX]
+    db.update("exit_prices", "id", r["id"], {"status": status, "data": db.jdump(data),
+                                             **({"content_sha": ""} if unsaid and r["kind"] != "revise" else {})})
     if r["status"] == "unknown" and status != "unknown":
         _put_away_act_question(b["id"], r["id"], WORDS["act_late_answer"].format(status=status))
+    if status in ("confirmed", "mismatch"):
+        _content_settled(b, r)
     if r["kind"] in SELLS and filled is not None and filled > 0:
         _book_sale(b, r, filled, seen, data.get("venue_ref"))
     elif status in ("confirmed", "mismatch") and r["kind"] in SALE_KINDS and not filled_given:
         _book_sale(b, r, None, seen, data.get("venue_ref"))
-    if status in ("failed", "mismatch", "unknown"):
+    if status in ("failed", "mismatch", "unknown") or unsaid:
         _fail_row(b["id"], r["plan_id"], f"{r['kind']} of {r['position_id']}: {status}",
-                  str(body.get("error") or "")[:300])
+                  str(body.get("error") or unsaid)[:300])
     events.state(b["id"], "exit")
     return {"ok": True, "status": status}
 
@@ -3993,8 +4093,8 @@ def may_act(b: dict, plan: dict, body: dict) -> dict:
     W = WORDS["may_act_no"]
     if not _svc_ok(plan, body):
         return {"act": False, "stop": True, "why": WORDS["svc_other"]}
-    r = db.q1("SELECT id, status, data, kind, qty, position_id FROM exit_prices WHERE id=? AND business_id=?",
-              (body.get("event"), b["id"]))
+    r = db.q1("SELECT id, status, data, kind, qty, position_id, content_sha FROM exit_prices WHERE id=? AND "
+              "business_id=?", (body.get("event"), b["id"]))
     why = W["event"] if not r or r["status"] != "sent" else \
         W["plan"] if plan["id"] != (active_plan(b["id"]) or {}).get("id") else \
         W["mode"] if mode_of(db.business(b["id"]) or b, plan)[0] != "auto" else \
@@ -4010,6 +4110,9 @@ def may_act(b: dict, plan: dict, body: dict) -> dict:
             may = max(0.0, _num(pos["qty"]) - f["unbooked"] - max(0.0, f["committed"] - own))
             if _num(r["qty"]) > may + 1e-9:
                 why = W["qty"].format(qty=_plain(_num(r["qty"])), may=_plain(round(may, 6)))
+    if why is None and (r["content_sha"] or r["kind"] == "revise"):
+        from . import exit_content
+        why = exit_content.may_not(b, plan_by_id(plan["id"]) or plan, r) or None
     if why is None:
         return {"act": True}
     if r and r["status"] == "sent":
@@ -4025,11 +4128,12 @@ def record_verify(b: dict, plan: dict, items: Any) -> dict:
     pos = {p["id"]: p for p in open_positions(b)}
     open_ids = list(pos)
     pos.update({c["id"]: c for c in recently_closed(b, plan) if c["id"] not in pos})
-    asked = [str(it.get("position")) for it in items[:500] if isinstance(it, dict) and str(it.get("position")) in pos]
+    asked = [str(it.get("position")) for it in items[:DECISIONS_MAX]
+             if isinstance(it, dict) and str(it.get("position")) in pos]
     px = _prices(b["id"], asked)
     last_v = _latest(b["id"], asked, "x.kind='verify'")
-    unk = _latest(b["id"], asked, "x.mode='auto' AND (x.status='unknown' OR (x.status='failed' AND x.kind IN ('list',"
-                                  "'reprice','order','accept','cancel','closeout')))")
+    unk = _latest(b["id"], asked, "x.mode='auto' AND x.kind!='revise' AND (x.status='unknown' OR (x.status='failed' "
+                                  "AND x.kind IN ('list','reprice','order','accept','cancel','closeout')))")
     fl = _fills(b["id"], [pos[a] for a in dict.fromkeys(asked)])
     lastpx = _latest(b["id"], asked, PRICE_SQL)
     known_all: dict[str, set] = {}
@@ -4046,7 +4150,8 @@ def record_verify(b: dict, plan: dict, items: Any) -> dict:
     now = time.time()
     lim = limits(plan)
     lag_s = _settle_lag(b)
-    for it in items[:500]:
+    went, back = [], []
+    for it in items[:DECISIONS_MAX]:
         if not isinstance(it, dict) or str(it.get("position")) not in pos:
             continue
         pid = str(it["position"])
@@ -4072,6 +4177,10 @@ def record_verify(b: dict, plan: dict, items: Any) -> dict:
         lvd = (lv or {}).get("data") or {}
         since = (_num(lvd.get("gone_since")) or float(lv["ts"])) if gone and lv and lvd.get("gone") and \
             int(lv["id"]) > int((lastpx.get(pid) or {}).get("id") or 0) else now
+        if gone and not lvd.get("gone"):
+            went.append(pid)
+        elif seen is not None and lvd.get("gone"):
+            back.append(pid)
         u = unk.get(pid)
         u_lag = u is not None and u.get("status") == "unknown" and u["kind"] in SELLS and lv is not None and \
             float(lv["ts"]) < float(u["ts"]) + lag_s <= now
@@ -4085,6 +4194,8 @@ def record_verify(b: dict, plan: dict, items: Any) -> dict:
                                       "policy_revision": lim["revision"], "mode": "auto",
                                       "status": "mismatch" if bad else "confirmed",
                                       "data": db.jdump({"verify": True, "ledger_qty": _num(pos[pid].get("qty")),
+                                                        **({"venue_ref": str(it["venue_ref"])[:300]}
+                                                           if it.get("venue_ref") and seen is not None else {}),
                                                         **({"gone": True, "gone_since": since,
                                                             **({"explained": True} if explained else {})}
                                                            if gone else {})})})
@@ -4138,6 +4249,12 @@ def record_verify(b: dict, plan: dict, items: Any) -> dict:
             out["fills"] += 1
     if out.get("refused"):
         _fail_row(b["id"], plan["id"], "verify(): fills with no time", out["refused"][0])
+    if len(items) > DECISIONS_MAX:
+        out.setdefault("refused", []).append(_over("v_over", items))
+        _fail_row(b["id"], plan["id"], "verify(): too many positions", out["refused"][-1])
+    if went or back:
+        from . import exit_content
+        exit_content.checked(b, went, back)
     settled = _settle_unknown(b, list(dict.fromkeys(asked)))
     oset = set(open_ids)
     read = {a for a in asked if a in oset}
@@ -4222,6 +4339,11 @@ def record_event(b: dict, body: dict, *, by: str, run_id: str | None = None) -> 
     lim = limits(plan) if plan else {"floor": None, "cap": None, "revision": ""}
     now = time.time()
     data = {"by": by, "run_id": run_id, "test": bool(body.get("test"))}
+    keys = None
+    if kind == "revise" or ((plan or {}).get("plan") or {}).get("content") or body.get("content_sha"):
+        from . import exit_content
+        keys = exit_content.recorded(bb, plan, pos[pid], kind, status, body.get("content_sha"))
+        data.update(keys or {})
     if kind == "fill":
         data.update(pos_qty=pos[pid].get("qty"), recorded_at=now)
     eid = db.insert("exit_prices", {"business_id": b["id"], "plan_id": plan["id"] if plan else None,
@@ -4232,7 +4354,10 @@ def record_event(b: dict, body: dict, *, by: str, run_id: str | None = None) -> 
                                     "qty": _num(body.get("qty")), "floor": lim["floor"],
                                     "cap": lim["cap"], "reason": str(body.get("note") or "")[:500],
                                     "policy_revision": lim["revision"], "mode": "auto", "status": status,
-                                    "data": db.jdump(data)})
+                                    "data": db.jdump(data),
+                                    **({"content_sha": keys.get("content_sha", "")} if keys is not None else {})})
+    if status == "confirmed" and (keys or kind == "cancel"):
+        _content_settled(b, db.q1("SELECT * FROM exit_prices WHERE id=?", (eid,)))
     events.state(b["id"], "exit")
     return {"ok": True, "event": eid}
 
@@ -4269,7 +4394,7 @@ def tab_link(bid: str) -> str:
     return f"#/b/{bid}/execute?show=selling"
 
 
-def upsert_task(b: dict, plan: dict, p: dict, d: dict, eid: int) -> int:
+def upsert_task(b: dict, plan: dict, p: dict, d: dict, eid: int, *, content: bool = False) -> int:
     """ONE open price item per position (ref exit:<position>): rewritten in place when the target moved by more than the tolerance or the action changed — never a second one."""
     ref = f"{TASK_REF}{p['id']}"
     title = _task_title(d, p, plan)
@@ -4277,6 +4402,9 @@ def upsert_task(b: dict, plan: dict, p: dict, d: dict, eid: int) -> int:
                                      table=_task_table(plan, p, d),
                                      venue=d.get("venue") or (plan.get("plan") or {}).get("venue") or
                                      WORDS["task_venue_default"])
+    if content:
+        from . import exit_content
+        body = exit_content.with_note(body, True)
     links = [{"title": WORDS_UI["tab"], "url": tab_link(b["id"])}]
     if isinstance(p.get("url"), str) and re.match(r"^https?://", p["url"]):
         links.append({"title": (p.get("title") or "the listing")[:120], "url": p["url"][:2000]})
@@ -4302,6 +4430,10 @@ def task_closed(t: dict, op: str, who: str) -> None:
     """app.task_op: a price item done (the price is recorded as set by the member) or dismissed (skipped)."""
     try:
         ref = str(t.get("ref") or "")
+        if ref.startswith("exit-content:") and t.get("list") == "checklist":
+            from . import exit_content
+            exit_content.item_closed(t, op, who)
+            return
         if not ref.startswith(TASK_REF) or t.get("list") != "checklist" or op not in ("done", "dismiss"):
             return
         bid = t["business_id"]
@@ -4329,6 +4461,10 @@ def task_closed(t: dict, op: str, who: str) -> None:
 def _confirm_item(b: dict, tid: int, e: dict, price: float | None, who: str, note: str) -> int:
     """The member set the item's target (or `price`) on the venue: the item's event is confirmed and the member's own event records what the venue shows now (its kind the item's: a take-down sets no price)."""
     pid = e["position_id"]
+    keys = {}
+    if e.get("content_sha") is not None:
+        from . import exit_content
+        keys = exit_content.keys_of(e)
     db.update("exit_prices", "id", e["id"], {"status": "confirmed"})
     eid = db.insert("exit_prices", {
         **{k: e[k] for k in ("business_id", "plan_id", "position_id", "key", "venue", "kind", "qty", "reference",
@@ -4336,7 +4472,9 @@ def _confirm_item(b: dict, tid: int, e: dict, price: float | None, who: str, not
         "price": None if e["kind"] == "cancel" else price,
         "prev_price": _prev_ask(b["id"], pid, _prices(b["id"], [pid])[pid]["seen"]), "ts": time.time(),
         "reason": (note or WORDS["set_by"].format(who=caller.third_person(who)))[:500], "mode": "member",
-        "status": "confirmed", "task_id": tid, "data": db.jdump({"by": who, "from_event": e["id"]})})
+        "status": "confirmed", "task_id": tid, "data": db.jdump({"by": who, "from_event": e["id"], **keys}),
+        **({"content_sha": e["content_sha"]} if e.get("content_sha") is not None else {})})
+    _content_settled(b, e, eid)
     if e["kind"] in SALE_KINDS:
         _book_sale(b, e, e["qty"], price, f"member:{eid}", member=True)
     return eid
@@ -4369,7 +4507,9 @@ def mark_set(b: dict, pid: str, price: Any, who: str, note: str = "") -> dict:
                                         "cap": lim["cap"],
                                         "reason": (note or WORDS["set_by"].format(who=caller.third_person(who)))[:500],
                                         "policy_revision": lim["revision"], "mode": "member", "status": "confirmed",
-                                        "task_id": t["id"] if t else None, "data": db.jdump({"by": who})})
+                                        "task_id": t["id"] if t else None, "data": db.jdump({"by": who}),
+                                        **({"content_sha": ""} if px["seen"] is None and
+                                           ((plan or {}).get("plan") or {}).get("content") else {})})
     if t:
         db.x("UPDATE tasks SET status='done', updated_at=? WHERE id=? AND status='open'", (time.time(), t["id"]))
         db.x("UPDATE exit_prices SET status='skipped' WHERE task_id=? AND status='task'", (t["id"],))
@@ -4657,11 +4797,23 @@ def summary(b: dict, open_tasks: list[dict] | None = None) -> dict | None:
 
 def consent_record(b: dict | None) -> dict | None:
     c = ((b or {}).get("meta") or {}).get(CONSENT_KEY)
-    return c if isinstance(c, dict) and int(c.get("version") or 0) >= EXIT_CONSENT_VERSION else None
+    return c if isinstance(c, dict) and int(c.get("version") or 0) >= EXIT_CONSENT_BASE else None
 
 
 def scope_now(b: dict) -> list[str]:
-    return list(EXIT_SCOPE)
+    """What the dialog lists: `content` (the listings' titles, texts and pictures) only when an exit plan of the business puts them there."""
+    return [*EXIT_SCOPE, *(("content",) if _puts_content(b) else ())]
+
+
+def consent_version(b: dict) -> int:
+    return EXIT_CONSENT_VERSION if _puts_content(b) else EXIT_CONSENT_BASE
+
+
+def _puts_content(b: dict) -> bool:
+    if not (b.get("meta") or {}).get(HAS_PLANS):
+        return False
+    from . import exit_content
+    return exit_content.wanted(b)
 
 
 def _switch_line(b: dict, mode: Any = False) -> tuple[str, bool]:
@@ -4692,7 +4844,7 @@ def consent_view(b: dict, *, mode: Any = False) -> dict:
     line, waits = _switch_line(b, mode)
     return {"title": w["title"], "intro": w["intro"], "items": [{"key": k, "text": w["scope"][k]} for k in scope_now(b)],
             "never": w["never"], "ok": w["ok"], "cancel": w["cancel"], "off_note": w["off_note"],
-            "on": on, "consent": rec, "version": EXIT_CONSENT_VERSION, "scope": scope_now(b),
+            "on": on, "consent": rec, "version": consent_version(b), "scope": scope_now(b),
             "patch": f"businesses/{b['id']}", "label": WORDS_UI["switches"]["exit"],
             "alias": WORDS_UI["switches"]["exit_alias"], "line": line, "waits": waits,
             "tip": WORDS_UI["switch_tip"],
@@ -4728,8 +4880,8 @@ def check_patch(b: dict, body: dict, who: str) -> None:
         ver = int(body.get("autopilot_exit_consent") or 0)
     except (TypeError, ValueError):
         ver = 0
-    if ver < EXIT_CONSENT_VERSION:
-        raise HTTPException(422, {"errors": [WORDS["consent_needed"].format(v=EXIT_CONSENT_VERSION)],
+    if ver < consent_version(b):
+        raise HTTPException(422, {"errors": [WORDS["consent_needed"].format(v=consent_version(b))],
                                   "consent": consent_view(b)})
     sent = body.get("autopilot_exit_scope")
     if not isinstance(sent, list) or [str(x) for x in sent] != scope_now(b):
@@ -4741,9 +4893,19 @@ def on_patch(b_old: dict, on_now: bool, body: dict, who: str) -> str | None:
     bid = b_old["id"]
     changed = bool(on_now) != bool(b_old.get("autopilot_exit"))
     if on_now and caller.is_member(who) and body.get("autopilot_exit_consent") is not None:
-        db.merge_meta(bid, **{CONSENT_KEY: {"version": EXIT_CONSENT_VERSION, "at": time.time(), "by": who,
-                                            "scope": scope_now(b_old)}})
+        sent = body.get("autopilot_exit_scope")
+        had = (consent_record(b_old) or {}).get("scope") or []
+        scope = [k for k in scope_now(b_old) if k in EXIT_SCOPE or k in had or isinstance(sent, list) and k in sent]
+        db.merge_meta(bid, **{CONSENT_KEY: {"version": EXIT_CONSENT_VERSION if "content" in scope else EXIT_CONSENT_BASE,
+                                            "at": time.time(), "by": who,
+                                            "scope": scope}})
+        if "content" in scope:
+            from . import exit_content
+            exit_content.put_question_away(bid, "yes")
     elif not on_now:
+        if changed and _puts_content(b_old):
+            from . import exit_content
+            exit_content.put_question_away(bid, "off")
         with db._write_lock:
             bb = db.business(bid) or {}
             meta = dict(bb.get("meta") or {})
@@ -5022,6 +5184,11 @@ def _end(bid: str, *, reason: str, grace: float = STOP_GRACE_S, outcome: str | N
 def _orphan_acts(bid: str, plan_id: Any) -> int:
     rows = db.q("SELECT id FROM exit_prices WHERE business_id=? AND status='sent' AND mode='auto' AND kind IN "
                 "('list','reprice','order','accept','cancel','closeout')", (bid,))
+    lost = db.q("SELECT id FROM exit_prices WHERE business_id=? AND status='sent' AND mode='auto' AND kind='revise'",
+                (bid,))
+    if lost:
+        from . import exit_content
+        exit_content.lost([r["id"] for r in lost])
     if not rows:
         return 0
     db.x(f"UPDATE exit_prices SET status='unknown' WHERE status='sent' AND id IN ({','.join('?' * len(rows))})",
@@ -5120,6 +5287,9 @@ def _ask_held(b: dict, plan: dict, n: int, err: str) -> None:
 def answer_hook(task: dict, answer: str) -> bool:
     if task.get("category") == CATEGORY and str(task.get("ref") or "").startswith("exit-act:"):
         return _unknown_sale_answer(task, answer)
+    if task.get("category") == CATEGORY and task.get("ref") == "exit-content-consent":
+        from . import exit_content
+        return exit_content.answered(task, answer)
     if task.get("category") != CATEGORY or not str(task.get("ref") or "").startswith("exit-plan:"):
         return False
     bid = task.get("business_id")
@@ -6173,23 +6343,29 @@ class Refused(Exception):
 
 
 def refresh_kit(b: dict) -> bool:
-    """exit/hcb_exit.py in the business folder: written when missing, replaced while it is still a copy the app wrote (the hash the app recorded) — a copy the robot edited stays as it is."""
+    """exit/hcb_exit.py and exit/hcb_images.py in the business folder (write_kit)."""
+    a = write_kit(b, KIT_SRC, KIT_FILE, "exit_kit_sha")
+    return write_kit(b, IMAGES_KIT_SRC, IMAGES_KIT_FILE, "exit_images_kit_sha") or a
+
+
+def write_kit(b: dict, src: pathlib.Path, file: str, key: str) -> bool:
+    """A kit's file in the business folder: written when missing, replaced while it is still a copy the app wrote (the hash the app recorded: meta `key`) — a copy the robot edited stays as it is."""
     try:
         folder = pathlib.Path(b["folder"])
         if not folder.is_dir():
             return False
-        dest = folder / KIT_FILE
-        data = KIT_SRC.read_bytes()
+        dest = folder / file
+        data = src.read_bytes()
         new = _sha(data)
         bb = db.business(b["id"]) or b
-        rec = ((bb.get("meta") or {}).get("exit_kit_sha")) or ""
+        rec = ((bb.get("meta") or {}).get(key)) or ""
         if dest.exists():
             if dest.is_symlink() or not dest.is_file():
                 return False
             cur = _sha(dest.read_bytes())
             if cur == new:
                 if rec != new:
-                    db.merge_meta(b["id"], exit_kit_sha=new)
+                    db.merge_meta(b["id"], **{key: new})
                 return False
             if cur != rec:
                 return False
@@ -6197,11 +6373,10 @@ def refresh_kit(b: dict) -> bool:
         tmp = dest.with_name(f".{dest.name}.tmp")
         tmp.write_bytes(data)
         os.replace(tmp, dest)
-        db.merge_meta(b["id"], exit_kit_sha=new)
+        db.merge_meta(b["id"], **{key: new})
         return True
     except Exception as e:
-        events.emit("error", f"exit/hcb_exit.py could not be written: {type(e).__name__}: {e}",
-                    business_id=b.get("id"))
+        events.emit("error", f"{file} could not be written: {type(e).__name__}: {e}", business_id=b.get("id"))
         return False
 
 
@@ -6273,8 +6448,14 @@ def run_test(b: dict, plan: dict | None = None, *, by: str = "the exit robot", r
                 pass
             break
     pos = open_positions(b) or sample_positions(b)
-    decided = {r["position_id"] for r in rows}
+    decided = {r["position_id"] for r in rows if r["kind"] != "revise"}
+    content = None
+    if (plan.get("plan") or {}).get("content"):
+        from . import exit_content
+        content = exit_content.dry_run(b, plan, pos)
     errors = [str(e)[:500] for e in report.get("errors") or []]
+    if content is not None and (unused := exit_content.uses_content(b, plan)):
+        errors.append(unused)
     if code != 0 and not errors:
         tail = [x for x in ((err or "") + "\n" + (out or "")).strip().splitlines() if x.strip()]
         errors.append(f"exit code {code}: " + (tail[-1][:400] if tail else "no output"))
@@ -6286,6 +6467,7 @@ def run_test(b: dict, plan: dict | None = None, *, by: str = "the exit robot", r
           "with_reference": len({r["position_id"] for r in rows if r.get("reference") is not None}),
           "errors": errors[:10], "heartbeat": hb, "ms": report.get("ms"), "plan_fp": plan_fp(b, plan),
           **({"has_verify": bool(report["has_verify"])} if "has_verify" in report else {}),
+          **({"content": {k: v for k, v in content.items() if k != "shows"}} if content else {}),
           "decisions": [{k: r[k] for k in ("position_id", "kind", "price", "qty", "reference", "reason")}
                         for r in rows[:EVIDENCE_ITEMS_KEPT]]}
     if record:
@@ -6296,7 +6478,7 @@ def run_test(b: dict, plan: dict | None = None, *, by: str = "the exit robot", r
     events.state(bid, "exit")
     return {"ok": not errors and not ev["missing"] and hb, **{k: ev[k] for k in (
         "positions", "decided", "holds", "missing", "errors", "heartbeat", "sample", "decisions",
-        "with_reference")}, **({} if record else {"evidence": ev})}
+        "with_reference")}, **({"content": content} if content else {}), **({} if record else {"evidence": ev})}
 
 
 def _test_waits(plan: dict, record: bool, why: str) -> None:
@@ -6907,6 +7089,9 @@ def status_of(v: dict, bid: str, *, asking: Any = None, auto_build: bool = False
                     take("notice_data_wait") or take("notice_data_unchecked_wait") or nxt, pill=pill_mode)
         elif (S.get("venue_quiet") or {}).get("kind") == "held":
             s = out("venue", "app", W["venue"]["head"], take("notice_venue_quiet") or nxt, pill=pill_mode)
+        elif held := (v.get("content") or {}).get("held"):
+            take("notice_checklist")
+            s = out("content", held["tone"], held["head"], held["line"], held["action"], pill=pill_mode)
         else:
             bad = st == "degraded" and bool(S.get("errors") or _num((S.get("verify") or {}).get("mismatch")) or
                                             (S.get("restarts") or 0) >= 2)
@@ -7022,12 +7207,21 @@ def view(b: dict) -> dict:
                    WORDS["rebuild_busy"] if running else unbuildable},
          "next": next_words(b, act, draft), "notices": h.get("notices") or [],
          "positions_link": f"#/b/{bid}/positions"}
+    if pdoc.get("content"):
+        from . import exit_content
+        v["content"] = exit_content.tab(bb, plan, h.get("mode"), table)
     v["status"] = status_of(v, bid, asking=asking,
                             auto_build=bool(ex and not act and not draft and not running and not unbuildable and
                                             build_due(bb)),
                             stale_how=_rebuild_blocker(b, ex) if act and act["status"] == "stale" else "",
                             data_wait=bool(dw))
     return v
+
+
+def content_view(b: dict) -> dict:
+    """For the Pictures tab: the plan's `content` field, whether the member allowed it, the content each listing that is up has, and how many positions wait for theirs (exit_content.view)."""
+    from . import exit_content
+    return exit_content.view(b)
 
 
 def prices(bid: str, position: str | None = None, since: float | None = None, limit: int = 1000) -> dict:
@@ -7047,7 +7241,8 @@ def prices(bid: str, position: str | None = None, since: float | None = None, li
             "series": {"ask": ask,
                        "target": [[e["ts"], e["price"]] for e in evs if e["kind"] in PRICED and e["price"] is not None],
                        "reference": [[e["ts"], e["reference"]] for e in evs if e.get("reference") is not None],
-                       "floor": [[e["ts"], e["floor"]] for e in evs if e.get("floor") is not None],
+                       "floor": [[e["ts"], e["floor"]] for e in evs if e.get("floor") is not None and
+                                 e["kind"] != "revise"],
                        "fills": [[e["ts"], e["price"], e["qty"]] for e in evs if e["kind"] == "fill"]},
             "words": {k: WORDS_UI[k] for k in ("actions", "statuses", "modes", "price_changes", "plot", "columns")}}
 
@@ -7058,7 +7253,7 @@ def summaries(bids: Any, pids: list[str]) -> dict[str, dict]:
         return {}
     bl = [bids] if isinstance(bids, str) else [x for x in (bids or []) if x]
     pm = ",".join("?" * len(pids))
-    where = f"position_id IN ({pm}) AND mode!='dry' AND kind!='verify'"
+    where = f"position_id IN ({pm}) AND mode!='dry' AND kind NOT IN ('verify','revise')"
     args: list[Any] = list(pids)
     if bl:
         where = f"business_id IN ({','.join('?' * len(bl))}) AND " + where
@@ -7119,6 +7314,9 @@ def review(b: dict, now: float, apply: bool) -> list[dict]:
                                                                  why=str(gw.get("detail") or "—")[:300]),
                     "fix": "reported — the app runs the gate again by itself when its memory is free (Resources panel)",
                     "applied": False})
+    if (b.get("meta") or {}).get(HAS_PLANS):
+        from . import exit_content
+        out += exit_content.review(b, now, apply)
     if not plan:
         return out
     cad = plan.get("cadence_s") or CADENCE_DEFAULT_S
@@ -7174,6 +7372,12 @@ def review(b: dict, now: float, apply: bool) -> list[dict]:
     sent = [r for r in db.q("SELECT id, position_id, kind, ts, json_extract(data,'$.cycle') cycle FROM exit_prices "
                             "WHERE business_id=? AND status='sent' AND ts<?", (bid, now - SENT_CONFIRM_S))
             if not spared(r)]
+    if lost := [r["id"] for r in sent if r["kind"] == "revise"]:
+        from . import exit_content
+        if apply:
+            exit_content.lost(lost)
+        out.append(exit_content.lost_finding(lost, apply))
+        sent = [r for r in sent if r["kind"] != "revise"]
     if sent:
         if apply:
             db.x(f"UPDATE exit_prices SET status='unknown' WHERE status='sent' AND id IN ({','.join('?' * len(sent))})",
@@ -7289,6 +7493,9 @@ def withdraw_closed(b: dict) -> int:
                       "'exit-act:%'", (b["id"],)):
             if t["position_id"] not in ids:
                 _put_away_act_question(b["id"], str(t["ref"]).split(":", 1)[1], WORDS["act_position_closed"])
+        if (b.get("meta") or {}).get(HAS_PLANS):
+            from . import exit_content
+            exit_content.closed(b)
         return n
     except Exception as e:
         events.emit("error", f"the exit price items of closed positions were not put away: {type(e).__name__}: {e}",
@@ -7306,7 +7513,7 @@ def _unsettled(bid: str, plan: dict | None, now: float, *, limit: int | None = 2
                 "FROM exit_prices v WHERE v.business_id=e.business_id AND v.position_id=e.position_id AND "
                 "v.kind='verify' AND v.id>e.id) checked FROM exit_prices e JOIN positions o ON o.id=e.position_id AND "
                 f"o.business_id=e.business_id AND o.status IN ({','.join('?' * len(OPEN_POS))}) AND o.gone_at IS NULL "
-                "WHERE e.business_id=? AND e.status='unknown' AND e.mode='auto' AND e.ts<? "
+                "WHERE e.business_id=? AND e.status='unknown' AND e.mode='auto' AND e.kind!='revise' AND e.ts<? "
                 + ("AND e.kind IN ('accept','closeout','order') AND NOT EXISTS (SELECT 1 FROM tasks t WHERE "
                    "t.business_id=e.business_id AND t.list='question' AND t.ref='exit-act:'||e.id) "
                    if sells_checked else "") + "ORDER BY e.id" + (f" LIMIT {int(limit)}" if limit else ""),
@@ -7380,7 +7587,7 @@ def stage_line(b: dict) -> str:
 
 SCRIPT_COMMANDS = frozenset({"exit_state", "exit_decisions", "exit_result", "exit_verify", "exit_heartbeat",
                              "exit_may_act", "position_list", "vault_get", "vault_list", "embed", "datagw", "whoami",
-                             "note"})
+                             "note", "listing_content", "image_hosted"})
 EXIT_WRITE_COMMANDS = ("exit_plan", "exit_gate", "exit_test", "exit_record", "exit_discover", "exit_retro")
 CHILD_COMMANDS = frozenset({"exit_decisions", "exit_result", "exit_verify", "exit_heartbeat", "exit_may_act"})
 ROBOT_REFUSED = frozenset({"trade_propose", "trade_commit", "trade_cart", "trade_size", "pay_check", "p34_fit",
@@ -7388,7 +7595,8 @@ ROBOT_REFUSED = frozenset({"trade_propose", "trade_commit", "trade_cart", "trade
                            "instrument_competition_set", "instrument_bounds_set", "instrument_regroup_none",
                            "instrument_proposal_withdraw", "instrument_discrepancy_withdraw",
                            "groups_review", "portfolio_status",
-                           "costs_set", "costs_rebuilt", "risk_paths", "risk_propose", "risk_rebuilt", "recon_score"})
+                           "costs_set", "costs_rebuilt", "risk_paths", "risk_propose", "risk_rebuilt", "recon_score",
+                           "image_create", "image_edit", "image_cutout"})
 
 
 def _role(ctx: dict) -> str:
@@ -7415,7 +7623,7 @@ def command_refusal(cmd: str, body: dict, ctx: dict) -> str | None:
     if cmd == "checklist_done" and ctx.get("business_id"):
         r = db.q1("SELECT ref FROM tasks WHERE id=? AND business_id=? AND list='checklist'",
                   ((body or {}).get("id"), ctx["business_id"]))
-        if r and str(r.get("ref") or "").startswith(TASK_REF):
+        if r and str(r.get("ref") or "").startswith((TASK_REF, "exit-content:")):
             return WORDS["price_item_member"].format(id=(body or {}).get("id"))
     if cmd in ROBOT_REFUSED and _role(ctx) == ROLE:
         return WORDS["robot_refused"].format(cmd=cmd)
@@ -7529,7 +7737,7 @@ def _cmd_decisions(ctx, body):
     if not mode or plan["id"] != (active_plan(b["id"]) or {}).get("id") or not _svc_ok(plan, body):
         return {"stop": True, "mode": None, "accepted": [], "refused": [], "act": []}
     return record_decisions(b, plan, body.get("decisions"), mode=mode, cycle=int(_num(body.get("cycle")) or 0),
-                            memo=body.get("memo"))
+                            memo=body.get("memo"), content=body.get("content"))
 
 
 def _cmd_result(ctx, body):
@@ -7563,6 +7771,20 @@ def _cmd_embed(ctx, body):
         raise _embed_refusal(e, e.words) from None
 
 
+def _cmd_listing_content(ctx, body):
+    """{positions: [ids]} -> {position id: its title, text, pictures…} of the business's own open positions; {waiting: true} -> what the kit's prepare() reads of the exit system's state."""
+    from . import exit_content
+    if body.get("waiting"):
+        return exit_content.pictures_state(_ctx_b(ctx))
+    return exit_content.full_for(_ctx_b(ctx), body.get("positions"))
+
+
+def _cmd_image_hosted(ctx, body):
+    """{venue, account, images: [ids]} -> where the marketplace keeps them; with `save` the addresses it gave."""
+    from . import listing_hosting
+    return listing_hosting.command(_ctx_b(ctx), body)
+
+
 def _embed_refusal(e: Any, words: str) -> Invalid:
     from . import embeddings
     if e.temporary:
@@ -7575,7 +7797,8 @@ def _embed_refusal(e: Any, words: str) -> Invalid:
 COMMANDS = {"exit_show": _cmd_show, "exit_plan": _cmd_plan, "exit_test": _cmd_test, "exit_discover": _cmd_discover,
             "exit_retro": _cmd_retro, "exit_gate": _cmd_gate, "exit_record": _cmd_record, "exit_state": _cmd_state,
             "exit_decisions": _cmd_decisions, "exit_result": _cmd_result, "exit_verify": _cmd_verify,
-            "exit_heartbeat": _cmd_heartbeat, "exit_may_act": _cmd_may_act, "embed": _cmd_embed}
+            "exit_heartbeat": _cmd_heartbeat, "exit_may_act": _cmd_may_act, "embed": _cmd_embed,
+            "listing_content": _cmd_listing_content, "image_hosted": _cmd_image_hosted}
 
 
 def register_agent_commands() -> None:
@@ -7587,8 +7810,13 @@ def register_agent_commands() -> None:
 
 
 @router.get("/api/businesses/{bid}/exit")
-def get_exit(bid: str):
-    return view(_biz(bid))
+def get_exit(bid: str, request: Request = None):
+    v = view(_biz(bid))
+    if v.get("content") and request is not None:
+        from . import app_access, exit_content
+        if app_access.viewer(request)["guest"]:
+            return exit_content.for_guest(v)
+    return v
 
 
 @router.get("/api/businesses/{bid}/exit/prices")
@@ -7606,6 +7834,27 @@ def get_logs(bid: str, n: int = 200):
 @router.get("/api/businesses/{bid}/exit/consent")
 def get_consent(bid: str):
     return consent_view(_biz(bid))
+
+
+@router.post("/api/businesses/{bid}/exit-content-consent")
+def post_content_consent(bid: str, body: dict = Body(default={}), request: Request = None):
+    from . import bizproc_view, exit_content
+    if request is not None:
+        bizproc_view.member_only(request)
+    b = _biz(bid)
+    on = (body or {}).get("on")
+    if not isinstance(on, bool):
+        raise HTTPException(422, exit_content.WORDS["err"]["on"])
+    return {"said": exit_content.allow(b, on, caller.label(request))}
+
+
+@router.get("/api/businesses/{bid}/exit/content/{task}")
+def get_item_content(bid: str, task: int, request: Request = None):
+    """What an open listing item puts on its listing: the title, the text, the pictures."""
+    from . import app_access, exit_content
+    if request is not None and app_access.viewer(request)["guest"]:
+        raise HTTPException(403, exit_content.WORDS["err"]["guest"])
+    return exit_content.item_view(_biz(bid), task)
 
 
 @router.post("/api/businesses/{bid}/exit/schedule")
@@ -7663,6 +7912,12 @@ def post_accept(bid: str, body: dict = Body(default={}), request: Request = None
 def post_mark_set(bid: str, body: dict = Body(default={}), request: Request = None):
     b = _biz(bid)
     body = body or {}
+    if body.get("content"):
+        from . import exit_content
+        t = db.q1("SELECT * FROM tasks WHERE business_id=? AND list='checklist' AND ref=? AND status='open' ORDER BY id "
+                  "DESC LIMIT 1", (bid, f"{TASK_REF}{body.get('position') or ''}"))
+        if t and (refusal := exit_content.item_refusal(t, "done", body)):
+            raise HTTPException(409, refusal)
     out = mark_set(b, str(body.get("position") or ""), body.get("price"), caller.label(request),
                    str(body.get("note") or ""))
     return {**out, "view": view(db.business(bid))}

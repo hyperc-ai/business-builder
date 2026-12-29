@@ -1102,8 +1102,8 @@ def check(b: dict, *, kind: str = "fix", auto: bool = False, p: dict | None = No
     if p["charged"]:
         spent, day = spent_today(), daily_cap()
         if spent >= day:
-            raise Refused(f"Today's senior limit is used up ({spent:.2f} of {_cr(day)}) — raise it in Agents → Senior "
-                          "robot, or wait until tomorrow.")
+            raise Refused(f"Today's senior limit is used up ({spent:.2f} of {_cr(day)}) — it counts the last 24 hours "
+                          "and frees up as they pass; to go on now, raise it in Agents → Senior robot.")
         if review and auto and trigger in AUTO_REVIEW_TRIGGERS:
             short = outcome_review_short(spent, day)
             if short:

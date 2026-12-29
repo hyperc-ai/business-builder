@@ -292,7 +292,8 @@ WORDS: dict[str, Any] = {
          "tip": "A numeric menus column outside the contract: P34 learns from it (it must be on the task rows too)"},
         {"id": "provenance", "label": "Provenance",
          "tip": "How an outcome or a sale was obtained (label_source, label_method, sale_source, sale_method): "
-                "stripped before P34, never a feature"},
+                "stripped before P34, never a feature. A P34 that knows the column is told each outcome's class as "
+                "profit_source, written into the request from label_source"},
         {"id": "text", "label": "Text",
          "tip": "A text menus column outside the contract: P34 is sent it and refuses it (422) — make it numeric or "
                 "drop it"},
@@ -567,6 +568,8 @@ CONTRACT_MEANINGS = {
     "historically_chosen": "The option the business actually took (at most one per menu and key)",
     "profit": ("The realized profit of the row — blank when unknown, never 0: a blank is an unknown outcome, not "
                "missing data to fill; never on the task rows"),
+    "profit_source": ("Where the row's profit comes from, in P34's words (observed, calculated, estimated, own). The app "
+                      "writes it into each request from label_source: a column of this name in the tables is not used"),
     "price": "The price of the sale",
     "unit_holding_cost": "The cost per unit in stock per T step",
     "unit_fee": "Charged once on every unit ordered, at order time — one value per key",

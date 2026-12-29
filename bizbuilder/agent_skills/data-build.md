@@ -52,9 +52,9 @@ Every labelled history row says how its outcome was obtained, in two text column
 | `ours` | the realized outcome of our own trade (settled positions) |
 
 `label_method` (≤ 40 characters, a-z 0-9 . _ -) is the method's id in `research/LABELS.md` (a data pack's rows:
-`pack:<market>@v<N>:<method>` — `skills/market-merge.md`). A row with a `profit` and no `label_source` counts as
-"not classified yet". The Sales tape may carry `sale_source` (same four words) and `sale_method`. The app strips
-these four columns before P34 (they are never features) — keep them as text.
+`pack:<market>@v<N>:<method>` — `skills/market-merge.md`). A `profit` without a `label_source` counts as "not
+classified yet". Sales may carry `sale_source` (same words) and `sale_method`. All are text, never features:
+the app strips them; a P34 that knows `profit_source` gets each `profit`'s class.
 
 ### The standard for a reconstructed outcome (`speculated`)
 What THIS deal would have earned if taken (declined or not), under the business's exit policy, from what the

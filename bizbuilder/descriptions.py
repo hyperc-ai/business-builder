@@ -378,7 +378,7 @@ def sent_schema(folder: Any) -> str | None:
     info = datastream.tables(folder)
     if not info:
         return None
-    drop = set(p34.LABEL_COLS) | set(p34.SALE_COLS)
+    drop = set(p34.NOT_SENT) | set(p34.SALE_COLS)
     menus = set((info.get("menus") or {}).get("columns") or []) | set((info.get("current_menu") or {}).get("columns")
                                                                        or [])
     canon = {"menus": sorted(menus - drop), "sales": sorted(set((info.get("sales") or {}).get("columns") or []) - drop)}
@@ -1030,6 +1030,18 @@ def _holds(b: dict, proposed: str | None, text: str | None) -> bool:
     return _same(proposed, text) or (add <= have if add else bool(gone) and not gone & have)
 
 
+def in_force(b: dict) -> bool:
+    from . import businesses
+    prop = _meta(b).get("description_proposal")
+    if not isinstance(prop, dict) or not prop.get("text"):
+        return False
+    text = prop["text"]
+    if not businesses.sync_params_from_text(text):
+        text = businesses.replace_params_block(text, b.get("params") or {})
+    new, acc = ([x for x in t.splitlines() if x.strip()] for t in (text, accepted_text(b)))
+    return new == acc
+
+
 def decide_proposal(bid: str, apply: bool, *, question: int | None = None, who: str = caller.MEMBER) -> dict:
     from . import business_change, businesses
     with db._write_lock:
@@ -1040,9 +1052,10 @@ def decide_proposal(bid: str, apply: bool, *, question: int | None = None, who: 
         if question is not None and prop.get("question") != question:
             raise LookupError(f"the robot's proposal changed since question #{question} was asked")
         late = business_change.overtaken(bid, prop.get("at")) if apply or who == APP else ""
-        if who == APP and not late:
+        same = in_force(b) if late or who == APP else False
+        if who == APP and not late and not same:
             return prop
-        if late and _same(prop["text"], accepted_text(b)):
+        if same or late and _same(prop["text"], accepted_text(b)):
             late = business_change.WORDS["overtaken_same"]
         if apply and not late:
             businesses.set_description(bid, prop["text"], who="robot (approved by the member)", promote=True)

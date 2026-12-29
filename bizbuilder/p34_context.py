@@ -82,6 +82,7 @@ REASONS = {
     "build_in_flight": "another context is being built and will not be ready in time — a full fit, no second build",
     "ahead_wait": "a context built ahead is being sent to P34 and will be ready in time — the fit goes once P34 has it",
     "absent": "P34's v3 API is not available — v2",
+    "v1": "{words}",
     "planned": "built ahead of the next menu (a full fit would answer too late on this market)",
     "preload": ("built ahead at once: the menu's fit had to build a context and could not answer before its expiry — "
                 "the next menu reuses it"),
@@ -100,7 +101,8 @@ WORDS = {
                            "blank, model, a rebuilt history, P34's expiry) — never refreshed for new data alone"},
     "decision": {"reuse": "reused the kept context", "create": "built a fresh context",
                  "full": "a full fit (no context kept)", "wait": "waits for the context being built",
-                 "v2": "v2 (no context cache)"},
+                 "v2": "v2 (no context cache)",
+                 "v1": "no context built or reused, the fit went to P34's v1"},
     "line_none": "no context kept — the next fit sends the whole history and P34 keeps it",
     "line_ready": ("context {id} — built {built} from {menus} menus{split}, reused {uses}×, {behind}, P34 keeps it "
                    "until {exp}"),
@@ -1413,8 +1415,7 @@ def decide(b: dict, m: dict | None = None, *, model: str | None = None, now: flo
 def _record(b: dict, m: dict, dec: dict) -> None:
     try:
         from . import menus
-        rec = {k: dec.get(k) for k in ("action", "role", "code", "why", "context_id", "staleness", "growth", "k",
-                                       "at") if dec.get(k) is not None}
+        rec = {k: dec.get(k) for k in ("action", "role", "code", "why", "context_id", "staleness", "growth", "k", "at")}
         old = (m.get("meta") or {}).get("context") if isinstance((m.get("meta") or {}).get("context"), dict) else {}
         menus._patch_meta(m["id"], {"context": rec})
         if [old.get(k) for k in ("action", "code", "context_id")] == [rec.get(k) for k in ("action", "code",
@@ -1424,6 +1425,16 @@ def _record(b: dict, m: dict, dec: dict) -> None:
         _too_late(b, m, dec)
     except Exception as e:
         events.emit("error", f"recording the P34 context decision failed: {e}", business_id=b.get("id"))
+
+
+def on_v1(b: dict, menu_id: str | None, why: str) -> None:
+    try:
+        from . import menus
+        m = menus.get(menu_id) if menu_id else None
+        if m and isinstance((m.get("meta") or {}).get("context"), dict):
+            _record(b, m, _out("v1", "v1", now=time.time(), words=why))
+    except Exception as e:
+        events.emit("error", f"correcting the P34 context record of a v1 fit failed: {e}", business_id=b.get("id"))
 
 
 def _too_late(b: dict, m: dict, dec: dict) -> None:
@@ -1933,7 +1944,7 @@ def retry_after(e: Any) -> float:
     return min(max(v, WAIT_MIN_S), WAIT_MAX_S)
 
 
-OUTCOME_COLS = {"profit", "historically_chosen", "historically_available", "T_lead"}
+OUTCOME_COLS = {"profit", "historically_chosen", "historically_available", "T_lead", p34.PROFIT_SOURCE}
 
 
 def check_menu(b: dict, dec: dict | None) -> dict:
@@ -2470,6 +2481,7 @@ def build_ahead(bid: str, *, reason: str, why: str, by: str) -> dict | None:
     except p34.P34Error as e:
         if p34.v3_absent(e):
             p34.mark_v3_absent(f"POST /v3/context answered HTTP {e.status}", bid)
+        p34.source_refused(e.detail)
         _plan_failed(b, p34_refusal_words(e), by=by, reason=reason, sig=sig, permanent=never_builds(e))
         return None
     except p34.SubmissionUnknown as e:
@@ -3503,7 +3515,8 @@ def review(b: dict, now: float, apply: bool) -> list[dict]:
             out.append({"check": "p34_context_stuck", "problem": f"P34 context {row['id']} has been building for "
                         f"{_span(age)}", "evidence": f"over {STUCK_FACTOR} × this business's full fit time "
                         f"({_span(full)}); P34 last said: {json.dumps(row.get('p34') or {}, default=str)[:200]}",
-                        "fix": "asked P34 for its state" + (" — it ended" if done else ""), "applied": apply})
+                        "fix": "asked P34 for its state" + (" — it ended" if done else ""),
+                        "applied": done})
     for f in db.q("SELECT id, request, context_id FROM fits WHERE business_id=? AND api='v3' AND submitted_at>? AND "
                   "context_id IS NOT NULL", (b["id"], now - 2 * 86400)):
         req = db.jload(f.get("request"), {}) or {}

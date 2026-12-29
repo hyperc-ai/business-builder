@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 import traceback
 
@@ -77,6 +78,20 @@ def _shadow_tick() -> None:
     shadow.tick()
 
 
+_registrations: dict[str, threading.Thread | None] = {"thread": None}
+
+
+def _registration_tick() -> None:
+    """In a thread of its own, one at a time: it may start robots and have pages closed for every business."""
+    from . import registration
+    t = _registrations["thread"]
+    if t is not None and t.is_alive() or not registration.due():
+        return
+    t = _registrations["thread"] = threading.Thread(target=_guard, args=("registration", registration.tick), daemon=True,
+                                                    name="registration-pass")
+    t.start()
+
+
 def tick() -> None:
     """Called by orchestrator.tick() every few seconds; cheap, never raises."""
     _guard("hooks", ensure_hooks)
@@ -108,6 +123,7 @@ def tick() -> None:
     _guard("process_robot", _process_robot_tick)
     _guard("process", _process_tick)
     _guard("member_asks", _member_asks_tick)
+    _guard("registration", _registration_tick)
     _guard("partner_mail", _partner_mail_tick)
     _guard("groups_inbox", _groups_inbox_tick)
     _guard("ugs_reask", _ugs_reask_tick)
@@ -116,6 +132,33 @@ def tick() -> None:
     _guard("regroup", _regroup_tick)
     _guard("investigations", _investigations_tick)
     _guard("action_alerts", _alerts_tick)
+    _guard("content_rights", _content_rights_tick)
+    _guard("images", _images_tick)
+    _guard("listing_content", _listings_tick)
+    _guard("mail_waits", _mail_waits_tick)
+
+
+def _content_rights_tick() -> None:
+    from . import content_rights
+    content_rights.tick()
+
+
+def _images_tick() -> None:
+    from . import image_make, images
+    images.tick()
+    image_make.tick()
+
+
+def _listings_tick() -> None:
+    from . import listing_content
+    listing_content.tick()
+
+
+def _mail_waits_tick() -> None:
+    from . import mailbox
+    if mailbox._waits:
+        from . import agent_api
+        agent_api.mail_sweep()
 
 
 _risk_ticked: dict = {}

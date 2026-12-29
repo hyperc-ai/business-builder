@@ -7,6 +7,7 @@
 .bb-card .bb-note { margin: .5rem 0 0; }
 .bb-status { margin: 0 0 .5rem; }
 .bb-status[hidden] { display: none; }
+@media (max-width: 700px) { .banner.bb-need { flex-wrap: wrap; } .banner.bb-need > .grow { flex: 1 1 100%; } }
 
 @media (max-width: 760px) {
   .bb-card .bb-pick { grid-template-columns: minmax(0, 1fr); }

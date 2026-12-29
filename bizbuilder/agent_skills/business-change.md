@@ -71,10 +71,12 @@ with the rest; the exit check of Discover and Collect data waits until every one
 - **a login or an API key**: `hcb ask "…" --vault NAME --kind login|api_key --url <its sign-up page>`. The member
   saves it on the Passwords & Keys page, and that answers you. Never ask for a password or a key in the question's
   text. An entry already saved and usable here needs no question (`hcb vault list`).
-- **an account to open, a registration, KYC or a licence** (a seller account, a buyer's registration, an
-  exchange's verification, a dealer's licence): a question with options (`hcb ask "…" --option …`) or a
-  registration checklist item (`hcb checklist add --category registration --title "Open a seller account on …"
-  --link <its sign-up page>`). Name the venue in it.
+- **an account to open** (a seller account, a buyer's registration): `hcb register request SITE --url <its sign-up
+  page> --why "…" --title "Open a seller account on …"` (`--vault NAME` when you need its login). Never create one
+  yourself: the member opens it or lets the agent do it. Name the venue in the title.
+- **KYC or a licence** (an exchange's verification, a dealer's licence): a question with options (`hcb ask "…"
+  --option …`) or a registration checklist item (`hcb checklist add --category registration --title "Verify your
+  account on …" --link <its page>`). Name the venue in it.
 - **anything else the member must do there**: the same. The venue is `needs_member` until it is done.
 
 Never collect around a missing login, and never use another venue's account for it.

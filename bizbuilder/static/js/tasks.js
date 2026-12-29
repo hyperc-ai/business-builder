@@ -95,28 +95,58 @@ export function legend(W) {
     h("span", { class: `tl-key k-${x.kind}`, title: x.tip || null }, h("i", { "aria-hidden": "true" }), x.label)));
 }
 
-export function drawTimeline(box, { cards = [], plan = null, words = {}, showBiz = false, after = [], failed = false }) {
+export function drawTimeline(box, { cards = [], agent = [], told = 0, plan = null, words = {}, showBiz = false, after = [], failed = false, loading = false }) {
   const W = (plan && plan.words) || words || {};
-  const S = W.sections || {}, T = W.section_tips || {};
-  const by = Object.fromEntries(SECTIONS.map(s => [s, []]));
-  const now = Date.now() / 1000;
-  for (const e of (plan && plan.items) || []) by[e.section === "planned" ? bucket(e.at, now) : e.section].push(planEntry(e, W, { showBiz }));
-  const sec = (name, kids, count = kids.length) => h("section", { class: `tl-sec s-${name}`, "data-sec": name },
-    h("h3", { class: "tl-head", title: T[name] || null }, S[name] || name, count ? h("span", { class: "tl-n" }, count) : null),
-    h("div", { class: "tl-items", role: "list" }, kids));
-  const out = {};
   const needs = cards.length ? cards : plan && plan.first_market ? [firstMarketCard(plan.first_market)] : [];
-  out.needs = sec("needs", [...needs, ...(needs.length ? [] : [h("div", { class: "tl-empty" }, W.empty_needs || "")]), ...after],
-    cards.length);
-  const parts = [out.needs];
-  for (const name of SECTIONS.slice(1)) if (by[name].length) parts.push(out[name] = sec(name, by[name]));
-  const planned = SECTIONS.slice(1).some(n => by[n].length);
-  if (failed) parts.push(h("p", { class: "small muted tl-none" }, W.plan_failed || ""));
-  else if (plan && !planned && !plan.first_market) parts.push(h("p", { class: "small muted tl-none" }, W.empty_plan || ""));
-  box.replaceChildren(...parts);
+  const out = { needs: section("needs", [...needs, ...(needs.length ? [] : [h("div", { class: "tl-empty" }, W.empty_needs || "")]), ...after],
+    W, cards.length - told) };
+  if (agent.length) out.agent = section("agent", agent, W);
+  box.replaceChildren(out.needs, ...(out.agent ? [out.agent] : []), ...planParts({ plan, W, showBiz, failed, loading }, out));
   return out;
 }
 
-export function urgentFirst(rows) {
-  return [...rows].sort((a, b) => (b.blocking ? 1 : 0) - (a.blocking ? 1 : 0));
+export function drawPlan(box, { plan = null, words = {}, showBiz = false, failed = false }) {
+  const needs = box.querySelector(":scope > .tl-sec.s-needs");
+  if (!needs) return;
+  const none = plan && plan.first_market ? needs.querySelector(".tl-empty") : null;
+  if (none) none.replaceWith(firstMarketCard(plan.first_market));
+  const last = box.querySelector(":scope > .tl-sec.s-agent") || needs;
+  while (last.nextSibling) last.nextSibling.remove();
+  last.after(...planParts({ plan, W: (plan && plan.words) || words || {}, showBiz, failed }));
 }
+
+function section(name, kids, W, count = kids.length) {
+  return h("section", { class: `tl-sec s-${name}`, "data-sec": name },
+    h("h3", { class: "tl-head", title: (W.section_tips || {})[name] || null }, (W.sections || {})[name] || name,
+      count ? h("span", { class: "tl-n" }, count) : null),
+    h("div", { class: "tl-items", role: "list" }, kids));
+}
+
+function planParts({ plan, W, showBiz, failed = false, loading = false }, out = {}) {
+  const by = Object.fromEntries(SECTIONS.map(s => [s, []]));
+  const now = Date.now() / 1000, parts = [];
+  for (const e of (plan && plan.items) || []) by[e.section === "planned" ? bucket(e.at, now) : e.section].push(planEntry(e, W, { showBiz }));
+  for (const name of SECTIONS.slice(1)) if (by[name].length) parts.push(out[name] = section(name, by[name], W));
+  const said = failed ? W.plan_failed : loading ? W.plan_loading
+    : plan && !parts.length && !plan.first_market ? W.empty_plan : null;
+  if (said != null) parts.push(h("p", { class: "small muted tl-none", role: loading ? "status" : null }, said));
+  return parts;
+}
+
+export function urgentFirst(rows) {
+  const units = [], at = new Map();
+  for (const t of rows) {
+    const reg = t.group && t.group.reg;
+    if (reg && at.has(reg)) { at.get(reg).push(t); continue; }
+    const unit = [t];
+    if (reg) at.set(reg, unit);
+    units.push(unit);
+  }
+  for (const u of at.values()) u.sort((a, b) => a.group.n - b.group.n);
+  const urgent = u => u.some(t => t.blocking) ? 1 : 0;
+  return units.sort((a, b) => urgent(b) - urgent(a)).flat();
+}
+
+export const onlySays = t => t.wait === "agent" && !withAgent(t);
+
+export const withAgent = t => t.wait === "agent" && !!t.registration && t.registration.tone !== "you";

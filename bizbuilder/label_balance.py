@@ -1032,7 +1032,7 @@ def validate_note(b: dict) -> str | None:
             notes.append(price["detail"])
         notes.extend(f["detail"] for f in (losses_finding(bal, b), restated_finding(bal, b), take_all_finding(bal))
                      if f)
-        if investigated(b, bal):
+        if take_all_positive(bal) and investigated(b, bal):
             notes.append("The take-all warning has been investigated and remains visible on the Data tab.")
     return " ".join(notes) or None
 

@@ -23,13 +23,14 @@ WORDS = {
     "dropped_unknown": "Already held ({by}), quantity not reported: nothing is ordered while it is held",
     "reply": ("{n} line{s} netted against what we already hold ({units}): the portfolio orders only the rest, its "
               "expected profit scaled in proportion. Build the market's cart for the STORED quantities (`hcb trade "
-              "size --id {tid}` → selection), then `hcb trade cart --id {tid} --size SIG --checkout-url URL`."),
+              "size --id {tid}` → selection), then `hcb trade cart --id {tid} --size SIG "
+              "--checkout-url URL --availability FILE`."),
     "refuse_line": ("line {i}: “{key}” — {held} of this line already held ({by}): order {qty} (expected_profit "
                     "{profit}), not {before}"),
     "refuse_drop": "line {i}: “{key}” — already held ({by}): nothing is left to order",
     "refuse_tail": ("The cart you sent holds units we already hold. Propose again WITHOUT --checkout-url/--cart-url "
                     "— the app nets every line itself — then build the market's cart for the stored quantities "
-                    "and report it with `hcb trade cart --id N --size SIG --checkout-url URL`."),
+                    "and report it with `hcb trade cart --id N --size SIG --checkout-url URL --availability FILE`."),
     "all_held_line": "line {i}: “{key}” is held ({by}) — nothing is left to order of it",
     "all_held": "every line is already held — nothing is left to order: end with `hcb menu no-trade --reason …`",
     "card": "{n} line{s} ordered fewer units: {units} already held",

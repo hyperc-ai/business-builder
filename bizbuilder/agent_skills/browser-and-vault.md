@@ -27,8 +27,9 @@ Recipe for a JavaScript page:
 ## Browser commands
 A persistent profile per business (logins and cookies survive restarts).
 `open URL` → `text` (page text) / `shot` (screenshot the member sees in the Browser tab and the console) →
-`click SELECTOR` (waits for the page it opens) / `type SELECTOR TEXT` / `press Enter` / `wait SELECTOR` /
-`eval JS`. Screenshot each meaningful step on a site the member cares about, so they can follow.
+`click SELECTOR` (waits for the page it opens) / `type SELECTOR TEXT` / `select SELECTOR --value TEXT` (a
+drop-down list, `<select>`) / `press Enter` / `wait SELECTOR` / `eval JS`. Screenshot each meaningful step on
+a site the member cares about, so they can follow.
 
 Where it runs: this machine's Chromium first; a site showing a bot check moves by itself to Browser Use's cloud
 (stealth Chromium, a residential IP of the member's chosen country when needed) — `open` says `rung`, `hcb whoami`
@@ -69,8 +70,9 @@ When selectors fail (canvas apps, shadow DOM, odd widgets) drive by coordinates:
 3. "Wrong password" / "invalid credentials" / an expired key: do not retry in a loop. Ask the member for a new
    value: `hcb ask "The market login was refused — please check it" --vault NAME --replace`, then `hcb blocked
    --reason need_user` (you are resumed when they save it again).
-4. A 2FA code, a CAPTCHA, "approve this sign-in", a "Sign in with Google/Apple" consent, or a site the member
-   must log in to themselves → hand it over (next section).
+4. A step a sign-in recipe or the vault answers (authenticator, e-mailed code, Google's own login) →
+   `skills/sign-in.md`; a CAPTCHA, a phone approval, a consent, or a step the vault cannot answer → hand it over
+   (next section).
 5. The session stays in this business's profile: next time open the page and check whether you are still
    logged in before typing anything.
 
@@ -90,10 +92,10 @@ When selectors fail (canvas apps, shadow DOM, odd widgets) drive by coordinates:
 The member drives this page in the Browser tab. While they hold control **every browser command except
 `control`, `tabs` and `handoff` is refused with HTTP 423** — even a read or a screenshot. Never retry a 423 in a loop: do other work, or check `hcb browser control` later. Control comes back when they give it back or after 10 idle minutes.
 
-Hand over to the member when you meet: a captcha, 2FA, a login with credentials not in the vault, a payment
-form, a KYC/identity check, terms that need the member's acceptance, or anything that would spend money
-without autopilot. Never try to solve or bypass these. (A cart robot preparing a cart in the browser — the
-member's "Prepare the cart in the browser" — never hands over: it stops at the cart or checkout page, reports
+Hand over to the member when you meet: a captcha, 2FA the vault cannot answer, a login with credentials not in
+the vault, a payment form, a KYC/identity check, terms that need the member's acceptance, or anything that would
+spend money without autopilot. Never try to solve or bypass these. (A cart robot preparing a cart in the browser — the
+member's "Prepare the cart" — never hands over: it stops at the cart or checkout page, reports
 `hcb trade cart … --in-browser` and the member pays it in the Browser tab; what only the member can do goes into
 `hcb blocked`.) Two robots submit a payment form: an Execute run on its tested way
 (execution.md "Autopilot"; never on the member's computer), and the app's pay robot (`cart_pay:<id>`: autopilot, their consent) — the member's checkout code from the Vault on the market's pay form, after `hcb trade
@@ -108,10 +110,9 @@ whose checkout the app knows (t5market) a robot's payment, terms, grant or accou
 3. When the member gives the browser back you are resumed: continue in the same browser (the logins stay).
 
 ## Asking for credentials
-The member enters keys, logins and passwords ONLY on the app's **Passwords & Keys** page (the vault: main menu →
-Passwords & Keys; fields
-Name, Kind, Usable by, Username / login, Password / key / secret, URL, Notes). Never ask for a secret in a
-question, an answer or a note: answers are stored as plain text — `hcb ask` refuses such a question.
+The member enters keys, logins and passwords ONLY on the app's **Passwords & Keys** page (the vault, in the main menu;
+fields Name, Kind, Usable by, Username / login, Password / key / secret, URL, Notes). Never ask for a secret in a
+question, an answer or a note: they are stored as plain text — `hcb ask` refuses such a question.
 - First `hcb vault list`. Then ONE request per credential (asking again for the same NAME returns the open
   request; never add a second checklist item for it):
   - `hcb vault request NAME --kind api_key|login|totp --why "what it is for; where on the site to create it
@@ -121,6 +122,9 @@ question, an answer or a note: answers are stored as plain text — `hcb ask` re
     https://market.example/account/api`, then `hcb blocked --reason need_user`, when nothing useful can go on
     without it. Saving the entry answers and resumes you; the member may also answer "I don't have one —
     continue without it".
+- No account there yet: never create one yourself. ONE `hcb register request SITE --url SIGNUP --why "what the
+  business needs it for" [--vault NAME]` in place of the request above. It starts nothing: the member opens the
+  account or lets the agent do it (this browser answers you 423 while it works), and the login is then in the vault.
 - Name it for what it is (`ebay-api`, `market-login`) and use exactly that NAME with `--vault` / `vault get`.
 - Kinds: `login` = Username / login + Password / key / secret; `api_key` = one key in Password / key / secret;
   `note` = anything else (an account id). A key pair (public + secret) is ONE entry — say in `--why` that the
@@ -140,11 +144,4 @@ stored value, a file does not.
 Group-shared entries are READ-ONLY `<group>.<name>`; one missing: `hcb vault get` says why; never ask for
 or request it.
 
-## 2FA & Authenticator (kind `totp`)
-Request the setup with `hcb vault request example-2fa --kind totp --why "Complete this site's login"`: the member
-saves the Base32 master / setup key, an `otpauth://totp` link or a QR screenshot on Passwords & Keys — never ask
-for one in a question or chat.
-`hcb vault get example-2fa --field secret` returns the current digits, never the master key (without `--field`:
-also `expires_at`, `valid_for`, `period`, `digits`, `algorithm`). Retrieve right before use (about to expire: wait
-for the next period; expired: fetch a new one, never a new seed); type it with `hcb browser type '#otp'
---vault example-2fa`.
+2FA & Authenticator (kind totp), e-mailed codes (kind mailbox) → `skills/sign-in.md`

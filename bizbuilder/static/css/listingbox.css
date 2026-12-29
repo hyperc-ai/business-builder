@@ -1,0 +1,15 @@
+.lb { --listingbox-css: 1; margin: .5rem 0; }
+.lb-box { margin-top: .6rem; display: grid; gap: .8rem; min-width: 0; }
+.lb-box[hidden] { display: none; }
+.lb-item { margin: .4rem 0 0; font-size: .95rem; }
+.lb-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.lb-title { overflow-wrap: anywhere; }
+.lb-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
+.lb-more { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .15rem .8rem; margin: 0; }
+.lb-more dt { opacity: .7; }
+.lb-more dd { margin: 0; overflow-wrap: anywhere; }
+.lb-pics { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; gap: .7rem;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
+.lb-pics li { display: grid; gap: .25rem; align-content: start; min-width: 0; }
+.lb-pics img { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 6px; background: rgba(127, 127, 127, .12); }
+.ex-tab .ex-wlist { grid-column: 1 / -1; min-width: 0; }

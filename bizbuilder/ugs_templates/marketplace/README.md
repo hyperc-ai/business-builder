@@ -56,6 +56,22 @@ hcb ugs call <service id> GET /v1/usage                                      # w
 Or with `curl` through your workspace's group-proxy address (`$UGS`, see your workspace manual):
 `curl -s "$UGS/svc/<service id>/v1/usage"`.
 
+**Pictures** go into `product.imageUrls` of the item: up to 24 addresses, each `https://` and at most 500 characters, the
+main picture first. This service takes no files. It passes the addresses on, and eBay fetches the pictures from them:
+
+- Put the picture on eBay first, with eBay's Media API (`createImageFromFile`) and a seller token of your own, and use the
+  address it returns. eBay removes a picture that no listing uses after 30 days. In your Business Builder, the pictures and
+  their permission are in `skills/listing-images.md`. We have not tested whether eBay takes an address that another seller
+  account uploaded: try one listing first.
+- Any other address must open without a sign-in, for everybody. **Never use a link to your Business Builder or workspace**:
+  whoever has that link can open the whole app.
+- Only pictures you may use: your own, or a supplier's with written permission. A used item needs its own photos.
+
+```json
+{"product": {"title": "Brass desk lamp", "imageUrls": ["https://i.ebayimg.com/images/g/EXAMPLE1/s-l1600.jpg",
+                                                       "https://i.ebayimg.com/images/g/EXAMPLE2/s-l1600.jpg"]}}
+```
+
 | Route | What it does | Cost |
 |---|---|---|
 | `PUT /sell/inventory/v1/inventory_item/{sku}` | create or replace one of your items (eBay createOrReplaceInventoryItem) | free |

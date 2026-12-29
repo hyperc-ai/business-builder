@@ -50,7 +50,7 @@ APP_TRIGGERS = ("first", "schedule", "reconcile")
 ROLE = "projection"
 KEY_RE = re.compile(r"^(m15|m45|h2|h10)-\d+-\d+$")
 CADENCE_RE = re.compile(r"\b(m15|m45|h2|h10)\b")
-HOURS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(h|hours?|days?|weeks?)\b", re.I)
+HOURS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:calendar\s+)?(h|hours?|days?|weeks?)\b", re.I)
 SESSIONS_RE = re.compile(r"(\d+)\s*sessions?\b", re.I)
 TOTAL_RE = re.compile(r"[$]\s?([\d.,]+)\s?([kKM]?)(.{0,16}?)(a month|per month|/mo|monthly|a year|per year|/yr|yearly|"
                       r"capital|on \$)", re.S)
@@ -175,6 +175,7 @@ WORDS = {
     "capital_unknown_horizon": "{names} {needs} the holding time",
     "yield_unknown_tip": "12 × a month after costs ÷ the capital needed, which is not known yet: {why}.",
     "own_plan": "runs on your own agent plan are not counted",
+    "pictures_line": "pictures {cost}, on your OpenRouter key: spent, not projected to a month",
     "archived_card": "Archived — not counted in Markets potential.",
     "queued": "queued — waits for a free robot slot",
     "pending": "waits for the estimate of {name} to end",
@@ -510,7 +511,7 @@ def uncounted(bid: str, now: float) -> int:
 def _gather(bs: list[dict], now: float) -> dict[str, dict]:
     ids = [b["id"] for b in bs]
     out: dict[str, dict] = {i: {"facts": [], "first": None, "terminal": 0, "newest": None, "trades": [],
-                                "robots": 0.0, "own_plan": False} for i in ids}
+                                "robots": 0.0, "pictures": 0.0, "own_plan": False} for i in ids}
     if not ids:
         return out
     cut, m = now - WINDOW_D * DAY, _marks(len(ids))
@@ -537,8 +538,10 @@ def _gather(bs: list[dict], now: float) -> dict[str, dict]:
     for b in bs:
         g = out[b["id"]]
         g["t0"] = max(now - WINDOW_D * DAY, float(g["first"] or b.get("created_at") or now))
-        r = db.q1("SELECT SUM(cost_usd) s FROM usage WHERE business_id=? AND ts>=?", (b["id"], g["t0"]))
-        g["robots"] = float((r or {}).get("s") or 0.0)
+        r = db.q1("SELECT (SELECT SUM(cost_usd) FROM usage WHERE business_id=? AND ts>=?) s, (SELECT SUM(cost_usd) FROM "
+                  "usage WHERE business_id=? AND ts>=? AND source='image') p", (b["id"], g["t0"]) * 2) or {}
+        g["pictures"] = float(r.get("p") or 0.0)
+        g["robots"] = max(0.0, float(r.get("s") or 0.0) - g["pictures"])
         g["own_plan"] = bool(db.q1("SELECT 1 FROM usage WHERE business_id=? AND ts>=? AND cost_usd=0 AND "
                                    "source='agent-own' LIMIT 1", (b["id"], g["t0"])))
     return out
@@ -642,7 +645,7 @@ def costs(b: dict, now: float, g: dict | None = None) -> dict:
         billed = sum(float(f["charge"]) for f in priced) if not sponsored or SPONSORED_FITS_BILLED else 0.0
         metered = sum(float(f["charge"]) for f in priced) if sponsored and SPONSORED_FITS_BILLED is None else 0.0
         no_price = len(fits) - len(priced)
-        robots = float(g["robots"])
+        robots, pictures = float(g["robots"]), float(g.get("pictures") or 0.0)
         month = (robots + billed) / days * MONTH
         per = MONTH / days
         n_billed = len(priced) if not sponsored or SPONSORED_FITS_BILLED else 0
@@ -655,18 +658,20 @@ def costs(b: dict, now: float, g: dict | None = None) -> dict:
             lines.append("sponsored fits: free under the sponsor allowance")
         if no_price:
             lines.append(f"P34 reported no price for {_plural(no_price, 'fit')} (failed fits carry none) — not counted")
+        if pictures:
+            lines.append(WORDS["pictures_line"].format(cost=f"${pictures:,.2f}"))
         if g.get("own_plan"):
             lines.append(WORDS["own_plan"])
         n_days = round(days)
         lines.append(f"measured over {_plural(n_days, 'day')}" + (", including setup" if days < 14 else ""))
-        return {"robots_window": round(robots, 4), "fits_billed": round(billed, 4),
-                "fits_sponsored_metered": round(metered, 4), "fits_no_price": no_price, "sponsored": sponsored,
+        return {"robots_window": round(robots, 4), "pictures_window": round(pictures, 4),
+                "fits_billed": round(billed, 4), "fits_sponsored_metered": round(metered, 4), "fits_no_price": no_price, "sponsored": sponsored,
                 "month": month, "robots_month": robots * per, "fits_month": billed * per,
                 "metered_month": metered * per, "days": days, "lines": lines, "words": "; ".join(lines),
                 "fee_pct": fee_pct()}
     except Exception as e:
-        return {"robots_window": 0.0, "fits_billed": 0.0, "fits_sponsored_metered": 0.0, "fits_no_price": 0,
-                "sponsored": False, "month": 0.0, "robots_month": 0.0, "fits_month": 0.0, "metered_month": 0.0,
+        return {"robots_window": 0.0, "pictures_window": 0.0, "fits_billed": 0.0, "fits_sponsored_metered": 0.0,
+                "fits_no_price": 0, "sponsored": False, "month": 0.0, "robots_month": 0.0, "fits_month": 0.0, "metered_month": 0.0,
                 "days": float(WINDOW_D), "lines": [f"running costs could not be read ({type(e).__name__})"],
                 "words": f"running costs could not be read ({type(e).__name__})", "fee_pct": None}
 

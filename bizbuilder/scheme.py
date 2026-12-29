@@ -647,20 +647,16 @@ def draft(b: dict) -> dict | None:
                           "who": "app" if robot_pays else "member", "status": "unknown"})
     if len(steps) < 2 or not any(s["role"] != "decision" for s in steps):
         return None
-    sites = {}
-    for v in sorted((v for v in _vault(b) if v.get("kind") != "code"),
-                    key=lambda v: (v.get("kind") != "login", str(v.get("name") or ""))):
-        h = host(v.get("url"))
-        if h:
-            sites.setdefault(h, v["name"])
+    sites = [(v.get("kind") != "login", host(v.get("url")), v["name"]) for v in _vault(b)
+             if v.get("kind") not in ("code", "mailbox", "signin", "phone") and host(v.get("url"))]
     for i, s in enumerate(steps, 1):
         s["n"] = i
         s["next_n"] = i + 1 if i < len(steps) else None
         s["next"] = f"Step {i + 1} — {steps[i]['party']}"[:NEXT_MAX] if i < len(steps) else ""
         h = host(s.get("url"))
-        name = next((n for x, n in sites.items() if _same_site(h, x)), None) if h else None
-        if name:
-            s["vault"] = name
+        same = [(other, x != h, name) for other, x, name in sites if _same_site(h, x)] if h else []
+        if same:
+            s["vault"] = min(same)[2]
     from . import businesses
     try:
         summ = businesses.summary(b, SUMMARY_MAX)

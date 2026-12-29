@@ -314,7 +314,9 @@ def _is_range(r: dict) -> bool:
 
 
 def _side(r: dict, k: str) -> float | None:
-    return float(r[k]) if r[k] is not None else (float(r["value"]) if r["value"] is not None else None)
+    """A row's low or high in a sum of several: its value when it has one (a band beside a value is the estimator's doubt, not a range: _is_range), else that end of its range."""
+    v = r["value"] if r["value"] is not None else r[k]
+    return float(v) if v is not None else None
 
 
 def _ratio(r: dict) -> tuple[float | None, list[float] | None]:

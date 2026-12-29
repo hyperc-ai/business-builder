@@ -1,8 +1,9 @@
-import { api, h, toast, busy, failed, modal, isNum, safeUrl, copyText } from "./core.js";
+import { api, h, toast, busy, failed, modal, isNum, safeUrl, copyText, confirmAction } from "./core.js";
 
 export const errText = e => {
   const d = e && e.detail;
   if (d && typeof d === "object" && Array.isArray(d.errors)) return d.errors.join("\n");
+  if (d && typeof d === "object" && typeof d.said === "string") return d.said;
   return typeof d === "string" ? d : String((e && e.message) || e || "");
 };
 
@@ -13,6 +14,15 @@ export function said(r, fallback = "") {
   const text = (r && r.said) || fallback, link = r && r.link && safeUrl(r.link.href, { hash: true });
   hush();
   if (text) told = toast(link ? h("span", null, text, " ", h("a", { href: link, onclick: hush }, r.link.label)) : text, "success", link ? 12000 : 5000) || null;
+}
+
+export async function backToTask(task, kind, here = () => true) {
+  if (!/^\d{1,12}$/.test(task || "")) return "";
+  const r = await api(`tasks/${task}/register/saved`, { body: { kind } }).catch(() => null);
+  const to = r && r.go && safeUrl(r.go, { hash: true });
+  if (!to) return (r && r.bad && r.said) || "";
+  if (here()) { said(r); location.hash = to; }
+  return true;
 }
 
 export const field = (label, input, hint) => h("label", { class: "exc-field" }, h("span", null, label), input,
@@ -73,6 +83,10 @@ function control(f) {
     const el = h("input", { type: "text", maxlength: "8", class: "exc-cur", value: v });
     return { el, get: () => { const c = el.value.trim().toUpperCase(); return /^[A-Z][A-Z0-9]{2,7}$/.test(c) ? c : undefined; } };
   }
+  if (f.type === "line") {
+    const el = h("input", { type: "text", maxlength: "320", inputmode: f.inputmode, autocomplete: f.autocomplete || "off", autocapitalize: "off", spellcheck: "false", value: v });
+    return { el, get: () => el.value.trim() || (f.need ? undefined : "") };
+  }
   const el = h("textarea", { rows: 4, maxlength: "8000" });
   return { el, get: () => el.value.trim() || (f.need ? undefined : "") };
 }
@@ -103,11 +117,15 @@ async function run(a, after, fallback) {
       } });
     return;
   }
+  if (a.confirm) {
+    const c = typeof a.confirm === "string" ? { text: a.confirm } : a.confirm;
+    if (!await confirmAction({ title: c.title || a.label, extra: c.text ? h("p", { class: "dim" }, c.text) : null, okText: c.ok || a.label, danger: !!c.danger, steer: false })) return;
+  }
   try {
     said(await api(a.path, { body: a.body || {} }), fallback);
     await after();
   } catch (e) {
-    failed(e);
+    if (e && e.detail && typeof e.detail.said === "string") toast(e.detail.said, "error", 8000); else failed(e);
     if (e && e.status === 409) await after();
   }
 }

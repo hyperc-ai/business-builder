@@ -885,7 +885,7 @@ def _next_of(b: dict, doc: dict | None, source: str, row: dict | None, now: floa
     from . import no_data_hold
     if (going := no_data_hold.next_going(b, nxt, now)):
         nxt = _next_dict(going, _tz(doc), now) if going["at"] != nxt["at"] else nxt
-        return {**nxt, "label": no_data_hold.NEXT.format(label=nxt["label"])}
+        return {**nxt, "one_a_day": True, "label": no_data_hold.NEXT.format(label=nxt["label"])}
     return nxt
 
 
@@ -961,6 +961,10 @@ def _stats(xs: list) -> dict | None:
     p90 = xs[max(0, math.ceil(0.9 * n) - 1)] if n >= P90_MIN_N else None
     return {"seconds": int(round(statistics.median(xs))), "p90": int(round(p90)) if p90 is not None else None,
             "source": "measured", "n": n}
+
+
+db.register_schema("CREATE INDEX IF NOT EXISTS schedule_runs_main ON runs(created_at, started_at) "
+                   "WHERE kind='main' AND started_at IS NOT NULL;")
 
 
 def _queue_samples() -> list[float]:
@@ -1114,6 +1118,7 @@ def _other_businesses(b: dict) -> list[dict]:
 
 def _machine(b: dict, tz: zoneinfo.ZoneInfo, start: float, end: float, queue: list[float]) -> list[dict]:
     """Other businesses' planned menus in the window: they share this machine's robot slots."""
+    from . import no_data_hold
     out = []
     for o in _other_businesses(b):
         odoc, osrc, _row = _effective(o)
@@ -1121,8 +1126,9 @@ def _machine(b: dict, tz: zoneinfo.ZoneInfo, start: float, end: float, queue: li
             continue
         est = estimates(o, odoc, _queue=queue)
         ready, robot = _total(est), _total(est, ROBOT_PHASES)
-        for occ in _planned_starts(o, odoc, osrc, start - ready, end,
-                                   since=_saved_since(o["id"]) if osrc == "schedule" else None):
+        starts = _planned_starts(o, odoc, osrc, start - ready, end,
+                                 since=_saved_since(o["id"]) if osrc == "schedule" else None)
+        for occ in no_data_hold.going(o, starts, time.time()):
             out.append({"business_id": o["id"], "name": o["name"], "run_name": occ["name"], "start": occ["at"],
                         "end": occ["at"] + ready, "_robot_end": occ["at"] + robot,
                         "label": f"“{o['name']}”: {occ['name']} {_fmt(occ['at'], tz)} → ready "
@@ -1203,15 +1209,15 @@ def _conflicts_of(occ: dict, prev: dict | None, run: dict, later: list[dict], ma
 
 
 def timeline(b: dict, start: float, hours: float, doc: dict | None = None, compact: bool = False,
-             chat: bool = False) -> dict:
+             chat: bool = False, est: dict | None = None) -> dict:
     now, preview = time.time(), doc is not None
     if preview:
         source, row = "schedule", None
     else:
         doc, source, row = _effective(b)
     tz, end = _tz(doc), start + float(hours) * 3600
-    queue = _queue_samples()
-    est = estimates(b, doc, _queue=queue)
+    queue = [] if compact and est is not None else _queue_samples()
+    est = estimates(b, doc, _queue=queue) if est is None else est
     place, ready = _place_s(b, doc), _total(est)
     finish, p90_finish = ready + place, _total(est, p90=True) + place
     runs = {r.get("id"): r for r in (doc or {}).get("runs") or [] if isinstance(r, dict)}
@@ -1226,11 +1232,15 @@ def timeline(b: dict, start: float, hours: float, doc: dict | None = None, compa
     cap, slots = _fit_cap(b), max(1, robot_slots())
     per_day: dict[dt.date, int] = {}
     planned, found, prev, truncated, shown_days, last = [], [], None, False, set(), {}
+    from . import no_data_hold
+    go = {(o["run_id"], o["at"]) for o in (starts if preview else no_data_hold.going(b, starts, now))}
     for occ in starts:
+        same, last[occ["run_id"]] = last.get(occ["run_id"]), occ
+        if (occ["run_id"], occ["at"]) not in go:
+            continue
         day = dt.datetime.fromtimestamp(occ["at"], tz).date()
         per_day[day] = per_day.get(day, 0) + 1
         before, prev = prev, occ
-        same, last[occ["run_id"]] = last.get(occ["run_id"]), occ
         if occ["at"] + finish <= start or occ["at"] >= end:
             continue
         if listed_from is not None and occ["at"] < listed_from:

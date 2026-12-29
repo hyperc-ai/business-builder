@@ -123,9 +123,39 @@ def test_the_sign_in_is_never_copied_for_a_services_builder(tmp_path):
         codex = runtimes.Launch("codex", "codex", "codex", runtimes.home("codex"), "m", "l", {})
         codex.home.mkdir(parents=True, exist_ok=True); (codex.home / "config.toml").write_text("x = 1")
         print((ugs_builder.agent_home(codex, "svc1") / "config.toml").read_text())        # (the others as before)
+        reg = ugs_builder.agent_home(codex, "work", homes="registrations/7/agent")        # (a registration's robot: its own place)
+        print(reg.relative_to(config.HOME), ugs_builder.agent_home(prepare({"id": "r3"}), "work", homes="registrations/7/agent").relative_to(config.HOME))
     """)
     assert out == ["True ['agents/claude/config/.credentials.json']", "ugs-agents/svc1/claude True ['agents/claude/config/.credentials.json']",
-                   "x = 1"]
+                   "x = 1", "registrations/7/agent/codex registrations/7/agent/claude"]
+
+
+def test_a_registrations_conversations_go_with_it_wherever_they_stand(tmp_path):
+    """On a Claude plan, and where there is no jail, a robot's conversation stands in the folder that all robots share."""
+    out = app(tmp_path, """
+        from bizbuilder import agent_api, codex_runner, registration_records as R, registration_run
+        reg = R.create({"business_id": "b1", "site": "shop.example", "url": "https://shop.example/join", "state": "ready", "address": "me@acme.example"})
+        projects, codex = runtimes.CLAUDE_CONFIG / "projects/-work", runtimes.home("codex") / "sessions/2026/12/28"
+        def talk(role, runtime, thread, f, folder=None):
+            rid = codex_runner.new_run("b1", kind="subtask", role=role, title="t", prompt="p")
+            db.update("runs", "id", rid, {"runtime": runtime, "thread_id": thread, "status": "running", "started_at": 1})
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_text("{}")
+            if folder: folder.mkdir(); (folder / "x.jsonl").write_text("{}")
+            return rid
+        mine = registration_run.role(reg)
+        runs = [talk(mine, "claude", "aaaaaaaa-1111", projects / "aaaaaaaa-1111.jsonl", projects / "aaaaaaaa-1111"),
+                talk(mine, "codex", "bbbbbbbb-2222", codex / "rollout-2026-bbbbbbbb-2222.jsonl"),
+                talk(mine, "claude", "*", projects / "star.jsonl")]
+        talk("main", "claude", "cccccccc-3333", projects / "cccccccc-3333.jsonl")
+        talk("main", "codex", "dddddddd-4444", codex / "rollout-2026-dddddddd-4444.jsonl")
+        left = lambda: sorted(p.name for d in (projects, codex) for p in d.iterdir())
+        registration_run.forget(reg)                     # its robot is still at work
+        print(len(left()))
+        for r in runs: db.update("runs", "id", r, {"status": "done", "ended_at": 2})
+        registration_run.forget(reg)
+        print(left())
+    """)
+    assert out == ["6", "['cccccccc-3333.jsonl', 'rollout-2026-dddddddd-4444.jsonl', 'star.jsonl']"]
 
 
 def test_copies_of_an_earlier_build_go_at_the_start_and_at_the_sign_out(tmp_path):

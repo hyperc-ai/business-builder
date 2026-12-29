@@ -51,6 +51,10 @@ FACTS: dict[str, dict[str, str]] = {
     "api": {"type": "text", "label": "API", "help": "its API: the documentation's address, or what it can do"},
     "mail": {"type": "text", "label": "Orders by mail", "help": "how orders are sent to it by mail"},
     "terms_days": {"type": "days", "label": "Days to pay", "help": "days until its bill is due"},
+    "fees_from_sales": {"type": "bool", "label": "Fees out of your sales", "help": "true when it takes its fees out of "
+                        "the sales money it holds for you, as most marketplaces do: the app books them as paid (a "
+                        "credit it put there already is reported as settled). false when it sends a bill that somebody "
+                        "has to pay"},
     "statement_days": {"type": "days", "label": "Days between statements", "help": "how often it sends a statement"},
     "insured_limit": {"type": "money", "label": "Insured up to", "help": "what it pays at most for goods it loses"},
     "countries": {"type": "list", "label": "Countries", "help": "the countries it works in"},
@@ -233,6 +237,8 @@ def short_names(bid: str) -> dict[int, str]:
 
 
 def _n(v: float) -> str:
+    if 0 < v < 0.001:
+        return "less than 0.001"
     return f"{v:,.0f}" if v == int(v) else f"{v:,.2f}".rstrip("0").rstrip(".") if abs(v) >= 1 else f"{v:,.4g}"
 
 
@@ -457,7 +463,8 @@ def _say(f: dict) -> str:
     if isinstance(v, list):
         return ", ".join(str(x) for x in v)
     if isinstance(v, (int, float)):
-        return f"{_n(v)} {str(f.get('unit') or '').replace('/', ' a ')}".strip()
+        n = f"{v:.{3 - math.floor(math.log10(v))}f}".rstrip("0") if 0 < v < 0.001 else _n(v)
+        return f"{n} {str(f.get('unit') or '').replace('/', ' a ')}".strip()
     return str(v or "")
 
 
@@ -1154,7 +1161,7 @@ def _nothing_to_set_up(b: dict, p: dict) -> list[dict]:
     """The steps it carries, when none of them is ever carried out by itself: a person does each one every time, or it was given up."""
     rows, steps = bizproc.step_rows(b["id"]), _carried(b["id"], p["id"])
     return steps if all(s["per"] != "once" and (rows[s["key"]]["mode"] == "member" or rows[s["key"]]["verdict"] not in
-                                                         ("", bizproc.AGAIN))
+                                                         ("", *bizproc.LOOK_AGAIN))
                         for s in steps) else []
 
 

@@ -1240,12 +1240,15 @@ REFUSED_COMMANDS = ("p34_fit", "p34_diagnose", "p34_budget", "escalate", "trade_
                     "costs_set",
                     "costs_rebuilt",
                     "exit_plan", "exit_gate", "exit_test", "exit_record", "exit_discover", "exit_retro",
+                    "image_create", "image_edit", "image_cutout", "image_fetch", "source_text", "rights_draft",
+                    "rights_request", "listing_set",
                     "risk_paths", "risk_propose", "risk_rebuilt", "recon_score",
                     "process_set", "process_channel", "process_design", "process_verdict", "process_way",
                   "process_tried", "process_done",
                     "process_partner", "process_choose", "process_test", "process_report", "process_ask",
                     "process_result", "process_adjust", "process_entry", "process_statement", "process_mail",
-                    "process_issue", "process_judged", "process_reviewed")
+                    "process_issue", "process_judged", "process_reviewed", "process_variant",
+                    "login_propose", "login_verify", "login_run")
 
 
 def command_refusal(cmd: str, body: Any, ctx: dict) -> str | None:

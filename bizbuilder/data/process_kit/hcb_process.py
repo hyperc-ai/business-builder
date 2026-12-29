@@ -1,4 +1,44 @@
-"""hcb_process — the process kit: what a step script (process/steps/<key>.py) is written with."""
+"""hcb_process — the process kit: what a step script (process/steps/<key>.py) is written with.
+
+Standard library only. The app copies this file into the business folder as process/hcb_process.py, keeps the copy up
+to date while nobody edited it, and puts process/ on the path of every script it runs: `from hcb_process import Step`.
+
+A step script says how ONE step of the business process is checked by code. The app runs it on its schedule, gives it
+the portfolios whose units wait at the step, and books what it reports:
+
+    from hcb_process import PartnerRefused, Step, vault
+
+    step = Step()                      # vault("the entry's name"): its secret; vault(name, "url") another field of it
+
+    @step.health                       # does the partner's interface answer? (True | False | (ok, "words"))
+    def health():
+        return api("/ping")["ok"], "the prep centre's API answers"
+
+    @step.track                        # called once per portfolio that has units at this step
+    def track(flow):
+        for line in flow["lines"]:     # {line, title, qty, since, items}
+            for r in api("/receipts?order=" + flow.ref):
+                # the same ref is booked once, however often it is reported: use the partner's own id, never a time
+                flow.passed(line["line"], r["good"], ref=r["id"], evidence=r)
+                if r["damaged"]:
+                    flow.passed(line["line"], r["damaged"], ref=r["id"] + "-dmg", to="lost", why="damaged")
+
+    @step.act                          # only a step that asks its partner for something
+    def act(flow, ask):
+        ask("inbound-" + flow.ref, "announce the cartons", send=lambda: api("/inbound", {...}), amount=0)
+
+    if __name__ == "__main__":
+        step.main()
+
+What the kit does for it: `ask` first asks the app whether the request may go out (the member approved the partner and
+what a request may cost), runs `send` at most once for a ref, and records how it ended — an error with no answer is
+`unknown`, and an unknown request is never sent again by itself. A partner's plain refusal is PartnerRefused: a robot
+looks at it, and what is asked again after that is another request with its own ref ("inbound-…-2").
+
+`PYTHONPATH=process python process/steps/<key>.py --dry` (and the app's own test) runs everything but `send`: the app
+checks what would be reported and books nothing. An error is printed whole and the script ends with 1: that is what a
+repair reads.
+"""
 from __future__ import annotations
 
 import argparse

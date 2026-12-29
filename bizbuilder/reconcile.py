@@ -907,6 +907,14 @@ def check_way_on_question_moot(b: dict, cx: Ctx) -> None:
                "none — reported (answer it, or dismiss it)", False)
 
 
+def check_vault_wait_over(b: dict, cx: Ctx) -> None:
+    if cx.resources:
+        return
+    from . import vault_waits
+    for f in vault_waits.review(b, cx.apply):
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
 def check_question_while_running(b: dict, cx: Ctx) -> None:
     if b["status"] != "running" or not b["started"]:
         return
@@ -2163,6 +2171,9 @@ def check_vault_request_met(b: dict, cx: Ctx) -> None:
         m = _LEGACY_VAULT_ITEM.match(r["title"] or "")
         if m and m.group(1).strip():
             rows.append({**r, "vault_name": m.group(1).strip()})
+    from . import registration
+    agent = registration.held(r["id"] for r in rows)
+    rows = [r for r in rows if r["id"] not in agent]
     for name in dict.fromkeys(r["vault_name"] for r in rows):
         mine = [r for r in rows if r["vault_name"] == name]
         state = vault.entry_state(name, b["id"])
@@ -2232,6 +2243,9 @@ def check_checklist_earlier_menus(b: dict, cx: Ctx) -> None:
     if b["status"] == "archived":
         return
     old = [t for t in orchestrator.earlier_menu_items(b) if t["before_last_finished"]]
+    from . import registration
+    agent = registration.held(t["id"] for t in old)
+    old = [t for t in old if t["id"] not in agent]
     gone = [t for t in old if t["wait"] == "earlier_menu"
             and (orchestrator.item_deadline(t["title"], t["created_at"]) or cx.now) < cx.now - CHECKLIST_DEADLINE_GRACE_S]
     if gone:
@@ -2303,7 +2317,9 @@ def check_checklist_unplaced_portfolios(b: dict, cx: Ctx) -> None:
         "SELECT id, title, created_at FROM tasks WHERE business_id=? AND list='checklist' AND status='open' AND "
         f"COALESCE(ref,'')='' AND COALESCE(vault_name,'')='' AND created_by IN ({writers}) ORDER BY id",
         (b["id"], *checklist_tidy.ROBOT_WRITERS))]
-    rows = [(r, ids) for r, ids in rows if ids]
+    from . import registration
+    agent = registration.held(r["id"] for r, _ in rows)
+    rows = [(r, ids) for r, ids in rows if ids and r["id"] not in agent]
     if not rows:
         return
     want = sorted({i for _, ids in rows for i in ids})
@@ -2346,8 +2362,12 @@ def check_checklist_repeated_steps(b: dict, cx: Ctx) -> None:
     rows = db.q("SELECT id, title, created_at FROM tasks WHERE business_id=? AND list='checklist' AND status='open' AND "
                 "category='registration' AND COALESCE(ref,'')='' AND COALESCE(vault_name,'')='' AND "
                 f"created_by IN ({writers}) ORDER BY id", (b["id"], *checklist_tidy.ROBOT_WRITERS))
+    from . import registration
+    agent = registration.held(r["id"] for r in rows)
     put = []
     for i, r in enumerate(rows):
+        if r["id"] in agent:
+            continue
         later = next((o for o in reversed(rows[i + 1:]) if checklist_tidy.same_step(r["title"], o["title"])), None)
         if later and (not cx.apply or codex_runner.claim(
                 "UPDATE tasks SET status='dismissed', answer=COALESCE(answer, ?), updated_at=? WHERE id=? AND "
@@ -2583,6 +2603,7 @@ PER_BUSINESS = (check_unstarted_runs, check_global_pause_status, check_escalated
                 check_outage_question,
                 check_outage_retry_lost,
                 check_way_on_question_moot,
+                check_vault_wait_over,
                 check_question_while_running, check_stage_vs_fit, check_fit_diagnosis_lost, check_fit_terminal,
                 check_fit_deferred, check_fit_not_submitted,
                 check_waiting_at_fit,
@@ -3697,8 +3718,8 @@ SYSTEM = (
     "install.cloud_browser is where the businesses' browsers run: Browser Use's cloud by default, this machine's "
     "browser when the member chose it or whenever the cloud cannot open (no key, the key refused, no credits, every "
     "cloud browser of the key in use, an outage: a cooldown) — a fall back to the local browser, and the console "
-    "line saying so, are by design; the cloud_browser_no_key, cloud_browser_unavailable and cloud_browser_orphans "
-    "checks report the rest: never resume_robot or ask_member for them. "
+    "line saying so, are by design; the cloud_browser_no_key, cloud_browser_unavailable, cloud_browser_stale_notes and "
+    "cloud_browser_orphans checks report the rest: never resume_robot or ask_member for them. "
     "install.browser_link is the member's own computer (Browser Link): a site waiting for it (exit 75, \"Waiting for "
     "your computer\") and the offer of Browser Link are by design — the browser_link_* checks report what is wrong; "
     "never resume_robot for a business that waits for the computer, and never ask_member about a proxy or a paid route "
@@ -4327,6 +4348,9 @@ def validate(b: dict, name: str, a) -> str | None:
         if t.get("ref"):
             return (f"task #{t['id']} belongs to {t['ref'].replace(':', ' ', 1)}: its own flow puts it away when that "
                     "object ends")
+        from . import registration
+        if registration.members(t):
+            return f"task #{t['id']} is about an account an agent opens for the member now: only the member stops it"
         if t["list"] == "question":
             try:
                 w = orchestrator.question_waits(b, [t]).get(t["id"]) or {}
@@ -4746,6 +4770,146 @@ def check_maintenance(cx: Ctx) -> None:
 
 
 GLOBAL_FIRST = (*GLOBAL_FIRST, check_maintenance)
+
+
+def check_mailbox_entries(cx: Ctx) -> None:
+    for f in vault.review_mailboxes(cx.apply):
+        cx.add(None, "mailbox_entry", f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+GLOBAL_FIRST = (*GLOBAL_FIRST, check_mailbox_entries)
+
+
+def check_mailbox_used(cx: Ctx) -> None:
+    from . import mailbox
+    for f in mailbox.review_used(cx.now, cx.apply):
+        cx.add(None, "mailbox_used", f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+GLOBAL_FIRST = (*GLOBAL_FIRST, check_mailbox_used)
+
+
+def check_phone(cx: Ctx) -> None:
+    from . import phonebox
+    for f in phonebox.review(cx.now, cx.apply):
+        cx.add(None, "phone_rows", f["problem"], f["evidence"], f["fix"], f["applied"])
+    for f in phonebox.review_entries():
+        cx.add(None, "phone_entry", f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+GLOBAL_FIRST = (*GLOBAL_FIRST, check_phone)
+
+
+def check_signin_recordings_archived(cx: Ctx) -> None:
+    from . import signin
+    for r in db.q("SELECT DISTINCT r.business_id FROM signin_recordings r JOIN businesses b ON b.id=r.business_id "
+                  "WHERE b.status='archived'"):
+        b = db.business(r["business_id"])
+        if not b:
+            continue
+        for f in signin._review_recordings(b["id"], cx.now, cx.apply):
+            cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+GLOBAL_FIRST = (*GLOBAL_FIRST, check_signin_recordings_archived)
+
+
+def check_signin(b: dict, cx: Ctx) -> None:
+    from . import signin
+    found = signin.review(b, cx.now, cx.apply)
+    live = {f["key"] for f in found if f.get("key")}
+    rec = _records(b, "reconcile_signin_steps", live)
+    for f in found:
+        k = f.get("key")
+        if k:
+            if k in rec:
+                continue
+            rec[k] = {"n": 1, "at": cx.now}
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+    _keep_records(b, "reconcile_signin_steps", rec, cx)
+
+
+PER_BUSINESS = (*PER_BUSINESS, check_signin)
+
+
+def check_signin_runs(b: dict, cx: Ctx) -> None:
+    from . import signin_runner
+    for f in signin_runner.review(b, cx.now, cx.apply):
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+PER_BUSINESS = (*PER_BUSINESS, check_signin_runs)
+
+
+def check_browser_storage(b: dict, cx: Ctx) -> None:
+    try:
+        found = browser.storage_review(b["id"], cx.apply)
+    except Exception as e:
+        print(f"[reconcile] browser storage not checked for {b['id']}: {type(e).__name__}", flush=True)
+        return
+    for f in found:
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+PER_BUSINESS = (*PER_BUSINESS, check_browser_storage)
+
+
+def check_content_rights(b: dict, cx: Ctx) -> None:
+    from . import content_rights
+    for f in content_rights.review(b, cx.now, cx.apply):
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+def check_images(b: dict, cx: Ctx) -> None:
+    from . import image_make, images
+    for f in (*images.review(b, cx.now, cx.apply), *image_make.review(b, cx.now, cx.apply)):
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+def check_listing_sites(b: dict, cx: Ctx) -> None:
+    """Where the member lets a robot fill in listings (content_sites — market_access.py): a yes for a marketplace that takes no robot's browser is deleted, a question that is settled is closed."""
+    from . import market_access
+    for f in market_access.review(b, cx.now, cx.apply):
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+PER_BUSINESS = (*PER_BUSINESS, check_content_rights, check_images, check_listing_sites)
+
+
+def check_listing_content(b: dict, cx: Ctx) -> None:
+    from . import listing_content
+    for f in listing_content.review(b, cx.now, cx.apply):
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+PER_BUSINESS = (*PER_BUSINESS, check_listing_content)
+
+
+def check_image_hosted(b: dict, cx: Ctx) -> None:
+    from . import listing_hosting
+    for f in listing_hosting.review(b, cx.now, cx.apply):
+        cx.add(b, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+PER_BUSINESS = (*PER_BUSINESS, check_image_hosted)
+
+
+def check_identity(cx: Ctx) -> None:
+    from . import identity
+    for f in identity.review(cx.now, cx.apply):
+        cx.add(None, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+GLOBAL_FIRST = (*GLOBAL_FIRST, check_identity)
+
+
+def check_registrations(cx: Ctx) -> None:
+    from . import registration
+    for f in registration.review(cx.now, cx.apply):
+        cx.add(None, f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+GLOBAL_FIRST = (*GLOBAL_FIRST, check_registrations)
 
 
 def _maint_job_screen(b: dict) -> dict | None:

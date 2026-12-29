@@ -97,7 +97,8 @@ def _sent(b, order):
 
     sizes = np.array([r["rows"] for r in order], dtype="int64")
     ids = [r["menu"] for r in order]
-    win = p34._capped(p34.window_of(b), sizes, ids, writeoff_horizon.weeks_of(b))
+    win = p34._capped(p34.window_of(b), sizes, ids, writeoff_horizon.weeks_of(b),
+                      lambda: p34.current_rows(b["folder"]))
     horizon = p34.cap_horizon(win)
     perm = p34.settled_order([r["T"] for r in order], horizon) if horizon and ids else None
     if perm is not None:
@@ -121,8 +122,9 @@ def summary(b: dict) -> dict | None:
         hit = p34.window_preview(b["folder"], p34.window_of(b)) or {}
         if hit.get("counts"):
             count = hit["measured"]["history"]["menus"]
-            if hit["counts"]["rows"] > p34.AUTO_CAP_ROWS:
-                cap = p34.cap_spec(None if p34.window_of(b) else writeoff_horizon.weeks_of(b))
+            cur = (hit["measured"].get("current") or {}).get("rows")
+            if p34.needs_cap(hit["counts"]["rows"], cur):
+                cap = p34.cap_spec(None if p34.window_of(b) else writeoff_horizon.weeks_of(b), cur)
                 hit = p34.window_preview(b["folder"], cap) or {}
             sent = hit.get("counts", {}).get("menus")
         else:
@@ -132,7 +134,7 @@ def summary(b: dict) -> dict | None:
             if (count is None or p34.window_of(b)) and st.st_size <= 4 << 20:
                 order = _order(path)
                 count, sent = len(order), len(_sent(b, order))
-            elif not p34.window_of(b) and (t.get("rows") or 0) <= p34.AUTO_CAP_ROWS:
+            elif not p34.window_of(b) and not p34.needs_cap(t.get("rows"), lambda: p34.current_rows(b["folder"])):
                 sent = count
         if count == 0:
             return None

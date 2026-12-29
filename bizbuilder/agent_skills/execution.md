@@ -5,9 +5,11 @@ description: Turning a P34 selection into executed trades - checklist, carts, au
 
 ## The checklist is the member's to-do list
 Every action the member must take is one `hcb checklist add` item, in order, with clickable links:
-`--category registration` (accounts, KYC), `execution` (open the cart, pay, confirm),
+`--category registration` (KYC, a licence), `execution` (open the cart, pay, confirm),
 `data` (exports only they can download). A key or a login the member must give you is never a checklist item:
-`hcb vault request NAME --kind …` is that item (its button opens the Passwords & Keys page; `skills/browser-and-vault.md`). Titles are imperatives ("Open the cart and pay before 14:00 UTC").
+`hcb vault request NAME --kind …` is that item (its button opens the Passwords & Keys page; `skills/browser-and-vault.md`).
+Nor is an account to open: `hcb register request SITE --url SIGNUP --why "…"` files that item. Never create an account
+yourself: the member opens it or lets the agent do it. Titles are imperatives ("Open the cart and pay before 14:00 UTC").
 An item the member may skip starts with `Optional:` ("Optional: pass the KYC to raise the withdrawal limit"):
 registration and execution items blink as blocking while the business needs the member — optional ones never do.
 An execution item belongs to the menu it was written for: once a later menu's portfolio waits, an older one (a cart
@@ -35,7 +37,7 @@ the units every open position and placed portfolio of that line holds, and store
 minus the held units, its expected profit scaled in proportion (an estimate), its `expected_units` lowered by the
 held units; a line with nothing left is recorded as left out, already held. The reply lists them (`held_netted`).
 So with any held row: propose FIRST (no `--checkout-url`), build the market's cart for the stored quantities
-(`hcb trade size --id N` → selection), then `hcb trade cart --id N --size SIG --checkout-url URL`. A proposal that
+(`hcb trade size --id N` → selection), then `hcb trade cart --id N --size SIG --checkout-url URL --availability FILE`. A proposal that
 brings a cart link while a line must be lowered is refused with the quantities (that cart holds units we hold).
 Nothing left → `hcb menu no-trade --reason …`.
 
@@ -81,7 +83,7 @@ proposed them; the size lives in the app (`hcb trade size`). The member's **port
 - Autopilot ON, in this order: propose (no `--checkout-url` yet) → read the reply's `sizing` (the app may have sized
   it for the budget; no `sizing` → `hcb trade size --id N`) → build the market's cart for exactly
   `sizing.selection.lines` (the full selection when it is null) → `hcb trade cart --id N --size <sizing.sig>
-  --checkout-url URL` → `hcb trade size --id N` says `ready_to_pay` → pay → `hcb trade commit N --size SIG` (the
+  --checkout-url URL --availability FILE` → `hcb trade size --id N` says `ready_to_pay` → pay → `hcb trade commit N --size SIG` (the
   `sig` of that check — the member may change the size meanwhile, and a commit for another SIG is refused).
 - Who pays: with autopilot ON a robot pays only a portfolio no one sized, or the size the app applied in its OWN
   propose — and only in an Execute run, while that run lasts. A size the member chose (or their "Back to the full
@@ -101,10 +103,22 @@ proposed them; the size lives in the app (`hcb trade size`). The member's **port
   the member changed meanwhile is refused: rebuild for `hcb trade size`. Once the member said they adjust the cart
   at checkout themselves (`cart.state` member_picks), a cart reported later stays theirs to pay. Its questions
   (`hcb ask`, `hcb blocked`) are the member's to answer: the cart is their money.
+- An item the market does not sell now (sold out, limited, "unavailable" for this account) never stops a cart, and is
+  never yours to drop, swap or lower, nor `gone` in a proposal (that is only a listing that no longer exists): propose
+  it, put EVERY line of the size in use in the cart and leave such lines in it. A line the market refuses to add: go
+  on with the others. Then read back what the market will sell of each line now (on t5market `available_qty` of each
+  item of `GET /api/v1/carts/ID`) and report it in the same command as the cart: `hcb trade cart --id N --size SIG
+  --checkout-url URL --availability FILE`, FILE written by a script as `[{"key": KEY, "available_qty": N}, …]` with
+  every line of `hcb trade size` → `lines` (0: none of it is for sale, or it could not be added). When that is not
+  everything, the app asks the member (keep it all, keep only what is for sale, or drop the portfolio), `ready_to_pay`
+  stays false and no robot pays, autopilot ON or OFF: ask nothing yourself and end your turn. Keep the lines a script
+  reports for a cart it refreshes in the same form.
+- A cart robot says how far it is, for the member's card: `hcb progress PCT "…" --step access|items|availability
+  [--done N --of M]`, every few lines.
 - No cart link yet on a market whose robot builds carts (the propose left it unbuilt — e.g. over the
   description's budget per cycle): once the member sizes it or asks, a cart robot builds its FIRST cart — the
-  member's request approves its total, so never refuse it as over the budget per cycle. "Prepare the cart in the
-  browser" (the member's button) sends the same robot to the business's browser: the market's API first where it
+  member's request approves its total, so never refuse it as over the budget per cycle. "Prepare the cart"
+  (the member's button, also named "… in the browser") sends the same robot: the market's API first where it
   builds carts; else its site, logged in with ONLY a Vault entry of that site (none → `hcb blocked --reason cant`,
   never a question or a hand-off); it stops at the cart or checkout page and reports `hcb trade cart … --in-browser`.
 - With autopilot OFF `ready_to_pay` is always false (the member pays — even when your task, written earlier, says

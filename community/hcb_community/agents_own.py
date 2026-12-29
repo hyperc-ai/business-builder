@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -186,6 +187,26 @@ def remove_copies() -> None:
                 f.unlink()
         except OSError as e:
             print(f"[agents] an old copy of the Claude sign-in could not be removed: {type(e).__name__}", flush=True)
+
+
+def remove_conversations(role: str) -> None:
+    """The conversation files of every run with this role, in the folders all robots share. Nothing else, and no link is followed."""
+    from bizbuilder import db, runtimes
+    for r in db.q("SELECT DISTINCT runtime, thread_id FROM runs WHERE role=? AND thread_id IS NOT NULL", (role,)):
+        thread = str(r["thread_id"])
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", thread):
+            continue                                  # (a name that could mean another file)
+        claude = r["runtime"] == "claude"
+        top, names = (runtimes.CLAUDE_CONFIG / "projects", (f"{thread}.jsonl", thread)) if claude else \
+            (runtimes.home(r["runtime"] or "hyperc") / "sessions", (f"rollout-*{thread}.jsonl",))
+        for f in [f for n in names for f in top.rglob(n)]:
+            try:
+                if f.is_dir() and not f.is_symlink():
+                    shutil.rmtree(f)
+                else:
+                    f.unlink()
+            except OSError as e:
+                print(f"[agents] a registration's conversation could not be removed: {type(e).__name__}", flush=True)
 
 
 def sign_out_claude() -> None:

@@ -28,6 +28,7 @@ export async function businessCard(b) {
       h("div", { class: "bb-pick" },
         h("div", { class: "field bb-field" }, h("label", { tip: v.tip || null }, v.label), sel),
         h("div", { class: "bb-save" }, save)),
+      v.profile === false && v.no_profile ? h("p", { class: "small muted bb-noprofile", role: "note" }, v.no_profile) : null,
       v.note ? h("p", { class: "tiny muted bb-note" }, v.note) : null);
   };
   try { await draw(); } catch (e) { put(card, h("p", { class: "small muted" }, e.message)); }

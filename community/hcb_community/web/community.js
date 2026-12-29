@@ -20,6 +20,7 @@ import * as models from "./models.js";
 import * as fixes from "./fixes.js";
 import * as costs from "./costs.js";
 import * as business from "./business.js";
+import * as effects from "./effects.js";
 
 const PAGES = {
   login: { draw: signin.draw, there: main => main.querySelector('input[type="password"]'), front: true },
@@ -200,6 +201,7 @@ watch(document.body, { childList: true }, guarded(list => {
 if ($("mainnav")) new ResizeObserver(() => requestAnimationFrame(guarded(nav))).observe($("mainnav"));      // (the right side of the bar grew)
 if ($("datatot")) watch($("datatot"), { childList: true }, guarded(() => data($("datatot"))));
 fixes.watch(guarded);
+effects.start();
 business.watchConsole(guarded);
 onState(guarded(look));
 onState(guarded(nav));

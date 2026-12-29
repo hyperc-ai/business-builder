@@ -2231,7 +2231,8 @@ ESTIMATOR_COMMANDS = frozenset({
     "trade_list", "position_list", "menu_show", "schedule_show", "monitor_list", "collector_list", "checklist_list",
     "memory_show", "skill_list", "status_schema", "p34_status", "p34_result", "p34_models",
     "datagw", "web_search", "web_fetch", "ram_acquire", "ram_attach", "ram_release", "ram_cancel", "ram_status",
-    "vault_get", "vault_list", "vault_request", "browser"})
+    "vault_get", "vault_list", "vault_request", "browser",
+    "login_show"})
 RESERVED_MONITOR = "the estimator's monitor — `hcb estimate script` registers it; only the member pauses it"
 ESTIMATOR_ONLY = ("the estimator robot and its script only estimate portfolios the member did not place: `hcb {cmd}` is "
                   "not theirs. They never submit P34 fits, change menus, the schedule or parameters, propose, commit or "

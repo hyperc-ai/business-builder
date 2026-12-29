@@ -15,6 +15,7 @@ TRIGGERS = {
     "autopay_needs": "the login and the checkout code of their market account",
     "paid_check": "whether a portfolio was paid at the market",
     "placed_check": "whether a position at the market belongs to a portfolio",
+    "cart_short": "what happens to a portfolio whose cart the market will not sell in full",
     "escalation": "how the business goes on after the HyperC team looked at its fit",
     "token_budget": "the balance that pays for the robots",
     "exit_build": "what happens to the system that sells their positions",
@@ -25,6 +26,18 @@ TRIGGERS = {
     "vault_key": "who may read the passwords of their group",
     "link_site": "which sites open on their own computer",
     "link_front": "when a robot's tab may cover theirs on their own computer",
+    "listing_site": "whether a robot may fill in listings on a website in its browser",
+    "content_rights": "the written permission to use a supplier's photos and texts",
+    "image_origin": "whose the pictures are that the robots added",
+    "image_key": "the key that pays for product pictures",
+    "image_credit": "the account that pays for product pictures",
+    "image_limit": "how much product pictures may cost today",
+    "listing_review": "whether the listings the robots prepared are right",
+    "listing_shop": "where their shop sells",
+    "listing_missing": "whether a robot makes the pictures and texts of the goods that are not listed yet",
+    "listing_picture": "a picture their marketplace does not take",
+    "register_need": "what an agent needs to open an account for them",
+    "register_ask": "what an agent may enter and agree to on a website in their name",
 }
 CATEGORIES = tuple(TRIGGERS)
 STOPS = {"escalation": "escalated"}
@@ -231,7 +244,7 @@ def answer_hook(t: dict, answer: str) -> bool:
     except Exception as e:
         why = str(getattr(e, "detail", "") or e or type(e).__name__)
         events.emit("error", f"the answer to task #{t.get('id')} was not carried out: {type(e).__name__}: {why[:300]}",
-                    business_id=t.get("business_id"))
+                    business_id=t.get("business_id"), data={"task_id": t.get("id"), "category": t.get("category") or ""})
         again(t, WORDS["failed"].format(why=why.rstrip(". ")[:600]))
     return True
 
@@ -249,6 +262,15 @@ def register_hooks(hooks: list) -> None:
         hooks.insert(0, answer_hook)
 
 
+def _own_actions(k: dict, t: dict) -> list[dict]:
+    try:
+        return list(k["actions"](t) or []) if k.get("actions") else []
+    except Exception as e:
+        events.emit("error", f"the buttons of task #{t.get('id')} could not be made: {type(e).__name__}: {e}"[:400],
+                    business_id=t.get("business_id"))
+        return []
+
+
 def card(t: dict, member: bool = False) -> dict:
     k = kind(t)
     if not k or t.get("status") != "open":
@@ -256,9 +278,14 @@ def card(t: dict, member: bool = False) -> dict:
     out: dict[str, Any] = {"owner_only": True, "stamp": stamp(t)}
     if not k.get("typed"):
         out["pick_only"] = True
+    if k.get("stays") and options(t):
+        out["stays"] = True
+    acts = _own_actions(k, t) if member else []
     if member and k.get("away"):
-        out["actions"] = [{"op": "dismiss", "label": WORDS["away"][0], "tip": WORDS["away"][1], "quiet": True,
-                           "path": f"tasks/{t['id']}/dismiss", "body": {"read": out["stamp"]}}]
+        acts.append({"op": "dismiss", "label": WORDS["away"][0], "tip": WORDS["away"][1], "quiet": True,
+                     "path": f"tasks/{t['id']}/dismiss", "body": {"read": out["stamp"]}})
+    if acts:
+        out["actions"] = acts
     link = next(iter(t.get("links") or []), None)
     if k.get("page") and isinstance(link, dict) and str(link.get("url") or "").startswith("#/"):
         out["action"] = {"label": link["title"], "url": link["url"], "tip": link["title"]}

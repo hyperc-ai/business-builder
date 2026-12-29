@@ -82,6 +82,7 @@ RULES = {
     "reopened": "you opened it again after the question review put it away — it stays until you answer or dismiss it",
     "by": "{who} asked it — the review puts away only the robot's, the supervisor's and the state review's questions",
     "ref": "it belongs to {what}: its own flow puts it away when that ends",
+    "registration": "the agent that opens an account on a website for you asked it, or answers it when the account is open",
     "credential": "a credential request: it is met when the entry is saved (Passwords & Keys)",
     "category": "the app's own {cat} question: its flow checks it again by itself",
     "trade": "it holds up {what}: the decision is yours (your money)",
@@ -219,6 +220,9 @@ def refusal(b: dict, t: dict, fx: dict) -> str | None:
     by = t.get("created_by") or ""
     if by not in CLOSABLE_BY:
         return RULES["by"].format(who=BY_WORDS.get(by, by or "someone"))
+    from . import registration
+    if registration.members(t):
+        return RULES["registration"]
     ref = str(t.get("ref") or "")
     if ref:
         kind = ref.split(":", 1)[0]

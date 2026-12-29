@@ -351,12 +351,15 @@ def put_vcruntime(wheel: pathlib.Path, to: pathlib.Path) -> None:
             (to / name).write_bytes(z.read(top + name))
 
 
-def put_launchers(stage: pathlib.Path, platform: str, site: pathlib.Path) -> None:
-    """`hcb`, `python3` and `rg` beside python: robots get that folder first on their PATH."""
+def put_launchers(stage: pathlib.Path, platform: str, site: pathlib.Path, jq: pathlib.Path | None = None) -> None:
+    """`hcb`, `python3`, `rg` and `jq` beside python: robots get that folder first on their PATH. `jq`: its program, on the
+    systems that may have none (the app's guides use it)."""
     if platform == "win-x64":
         python = stage / "python"
         shutil.copyfile(python / "python.exe", python / "python3.exe")
         shutil.copyfile(stage / "codex/codex-path/rg.exe", python / "rg.exe")
+        if jq:
+            shutil.copyfile(jq, python / "jq.exe")
         (python / "hcb.exe").write_bytes(windows_launcher(site, "bizbuilder.hcb"))
         for name in ("pwsh.exe", "hcb.exe"):           # the layer's own, which come first on the robots' PATH
             if not (site / "winposix/bin" / name).is_file():
@@ -366,6 +369,9 @@ def put_launchers(stage: pathlib.Path, platform: str, site: pathlib.Path) -> Non
     for name in ("hcb", "timeout") if platform == "mac-arm64" else ("hcb",):
         shutil.copyfile(HERE / "launchers" / name, folder / name)
         (folder / name).chmod(0o755)
+    if jq:
+        shutil.copyfile(jq, folder / "jq")
+        (folder / "jq").chmod(0o755)
     (folder / "rg").symlink_to("../../codex/codex-path/rg")
 
 
@@ -523,7 +529,7 @@ def build(args: argparse.Namespace) -> int:
     if out.exists() and any(out.iterdir()) and not (out / "runtime.json").is_file():
         raise SystemExit(f"{out} has other files in it. Give an empty or a new folder.")
 
-    parts = {k: lock[k]["platforms"][platform] for k in ("python", "codex", "dsh", "git", *(notices.INSIDE if args.local_model else ()))
+    parts = {k: lock[k]["platforms"][platform] for k in ("python", "codex", "dsh", "git", "jq", *(notices.INSIDE if args.local_model else ()))
              if platform in lock[k]["platforms"]}
     need = {**{k: (v["url"], v["sha256"]) for k, v in parts.items()},
             **{f"wheel {w['name']}": (w["url"], w["sha256"]) for w in wheels},
@@ -557,7 +563,7 @@ def build(args: argparse.Namespace) -> int:
     if "vcruntime" in got:
         put_vcruntime(got["vcruntime"], site / "torch/lib")
     copy_app(src, platform, site)
-    put_launchers(stage, platform, site)
+    put_launchers(stage, platform, site, got.get("jq"))
     if platform == "mac-arm64":
         thin_macos(stage)
         (stage / "sign.json").write_text(json.dumps(signing(stage), indent=1) + "\n", encoding="utf-8", newline="\n")

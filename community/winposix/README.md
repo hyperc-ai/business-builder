@@ -25,15 +25,17 @@ Python (`git/usr/bin/bash.exe`). Elsewhere, name bash with `HCB_BASH`.
 | File | What it does |
 |---|---|
 | `files.py`, `win.py` | text is UTF-8 with `\n`; an open file can be replaced or deleted; `dir_fd`, `fsync` of a folder, `O_NOFOLLOW`; 0600 and 0700 mean the member, the system and administrators; `/tmp`, `/dev/null`, `/c/...`; paths over 260 characters; a short wait when a virus scanner holds a file |
-| `procs.py`, `shell.py` | process groups as Job Objects, `killpg`, `getpgid`, `wait4` with peak memory, `nice`, exit codes as on Linux, `shell=True` in bash, scripts with a `#!` line, prompts longer than a Windows command line |
+| `procs.py`, `shell.py` | process groups as Job Objects, `killpg`, `getpgid`, `wait4` with the memory the largest process of the group used (not what it reserved), `nice`, exit codes as on Linux, `shell=True` in bash, scripts with a `#!` line, prompts longer than a Windows command line |
 | `sigs.py` | SIGTERM, SIGINT, SIGUSR1 and the others between Python processes with the layer. For any other program SIGTERM ends it |
 | `procfs.py` | the parts of `/proc` the app reads, and `/proc/net/tcp`: which connection is the member's and which another account's |
+| `hooks.py`, `ssl` | the root certificates that come with the app are added to those of Windows, which adds one only when its own programs need it |
 | `term.py` | the app's terminal on a Windows pseudo console |
 | `modules/` | `fcntl` (locks), `pwd`, `grp`, `resource`; `termios` and `pty` for the app's terminal only |
-| `bin/pwsh.exe`, `pwsh.py` | Codex runs each command as `pwsh -Command "..."` and takes the first `pwsh` on PATH. This one gives the command to bash |
+| `bin/pwsh.exe`, `pwsh.py` | Codex runs each command as `pwsh -Command "..."` and takes the first `pwsh` on PATH. This one gives the command to bash. Codex still says "powershell" in every conversation, so its robots are told that it is bash (`hooks.py`) |
 | `bin/hcb`, `bin/hcb.exe` | the robots' command line, for bash and for Windows programs. It takes no module from the folder it is started in |
+| `bin/jq` | jq with `\n` at the end of its lines: `jq.exe` itself writes `\r\n` |
 | `dsh/` | switches DeepSeek Harness from its PowerShell tool to its bash tool |
-| `hooks.py` | puts all this into Python's modules when they are imported, and a few names into three of the app's own modules |
+| `hooks.py` | puts all this into Python's modules when they are imported, and a few names into five of the app's own modules |
 
 **When the app ends, all it started ends.** The app is in a job that Windows closes with it, also when it is killed or crashes.
 
@@ -51,7 +53,7 @@ Other differences:
 * All programs share one `/tmp`: bash asks Windows where it is, and Windows has one place. `$TMPDIR` is the run's own.
 * One command of a robot may have about 30,000 characters in Codex, which puts it into a Windows command line. A longer one
   fails with "The filename or extension is too long". The robot can write a file with `apply_patch` instead.
-* Programs that Git for Windows does not have are missing in bash: `jq` for one.
+* Programs that Git for Windows does not have are missing in bash. `rg` and `jq` are there: the bundle puts them beside Python.
 * Windows starts no program whose working folder has more than about 240 characters.
 * A new or changed program file is read by Windows Defender at its first start. The first start after an installation can take
   many times longer than the next one.

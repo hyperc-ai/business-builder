@@ -626,6 +626,9 @@ def family(b: dict) -> list[dict]:
     spend = {r["business_id"]: r["s"] for r in db.q(
         f"SELECT business_id, SUM(cost_usd) s FROM usage WHERE business_id IN ({marks}) AND ts>=? GROUP BY business_id",
         [*ids, now - 7 * DAY])}
+    for r in db.q(f"SELECT business_id, SUM(cost_usd) s FROM usage WHERE business_id IN ({marks}) AND ts>=? AND "
+                  "source='image' GROUP BY business_id", [*ids, now - 7 * DAY]):
+        spend[r["business_id"]] = max(0.0, (spend.get(r["business_id"]) or 0) - (r["s"] or 0))
     fits7 = {r["business_id"]: r["n"] for r in db.q(
         f"SELECT business_id, COUNT(*) n FROM fits WHERE business_id IN ({marks}) AND submitted_at>=? "
         f"AND engine!='local' GROUP BY business_id", [*ids, now - 7 * DAY])}
@@ -842,6 +845,7 @@ Claude, …).
 - In the description keep the “## Parameters” section as “- Label: value” lines, with the labels unchanged.
 - In the line item keep its seven bold labels (One line item is, Key (identity), Decision, Price and cost,
   Outcome, Constraints, Already held).
+- Keep every `[redacted …]` mark as it is: something private stands there.
 - Do not invent market facts: write “to be confirmed: …” where the state below does not say.
 - Return the COMPLETE file (both EDIT parts) as a downloadable .md file, or inside ONE markdown code block.
 
@@ -871,6 +875,9 @@ def _secrets() -> list[str]:
         out += [vault.secret(r["name"]) for r in db.q("SELECT name FROM vault")]
         out += vault.known_values()
         codes = set(vault.code_values())
+        short = vault.all_business_codes()
+        out += short
+        codes |= set(short)
     except Exception:
         pass
     try:
@@ -900,9 +907,38 @@ def _redact_known(text: str, known: list[str], min_len: int = SECRET_MIN) -> str
     return text
 
 
+BIRTH_MARK = "[redacted: date of birth {n}]"
+_BIRTH_MARK_RE = re.compile(r"\[redacted: date of birth (\d{1,3})\]", re.I)
+
+
+def _births_out(text: str) -> tuple[str, list[str]]:
+    was: list[str] = []
+
+    def mark(date: str) -> str:
+        if date not in was:
+            was.append(date)
+        return BIRTH_MARK.format(n=was.index(date) + 1)
+    try:
+        from . import identity
+        return identity.mask_birth(text, mark), was
+    except Exception:
+        return text, []
+
+
+def _births_back(text: str, now: str) -> str:
+    """The reply's text with the marks of `_births_out` as they stand in the current text; one with no date there stays."""
+    was = _births_out(now)[1]
+    return _BIRTH_MARK_RE.sub(lambda m: was[int(m[1]) - 1] if 0 < int(m[1]) <= len(was) else m[0], text)
+
+
 def _redact(text: str, known: list[str], b: dict | None = None) -> str:
     """The READ ONLY part: the robots' notes, questions and errors may quote a key or a password — never put one in a file meant for an outside assistant — or a path on this machine (it means nothing there)."""
     text = _redact_known(text, known)
+    try:
+        from . import identity
+        text = identity.mask_birth(text, "[redacted]")
+    except Exception:
+        pass
     if b is not None:
         for p in sorted({str(b["folder"]), str(config.WORKDIR), str(config.HOME)}, key=len, reverse=True):
             if len(p) > 1:
@@ -1166,6 +1202,12 @@ def export_md(b: dict) -> str:
     cur = str((b.get("params") or {}).get("currency") or "").strip()[:12]
     folder = pathlib.Path(b["folder"])
     known = _secrets()
+    try:
+        from . import vault
+        mailed = set(vault.all_business_codes()) - set(vault.code_values())
+    except Exception:
+        mailed = set()
+    known_edit = [s for s in known if s not in mailed]
     disc = _clip(_read_head(folder / "research" / "discovery.md", 6001), 6000).strip()
     mem = _read_tail(folder / "memory" / "MEMORY.md", 3000).strip()
     state = "\n".join([
@@ -1186,9 +1228,9 @@ def export_md(b: dict) -> str:
         f"line_item={_sha8(b.get('line_item'))} -->",
         f"# {b['name']} — contract for review", "", HOW_TO, "",
         "# EDIT 1 — Business description", "<!-- hcb:begin business_description -->",
-        _redact_known(desc.strip(), known, EDIT_SECRET_MIN), "<!-- hcb:end business_description -->", "",
+        _births_out(_redact_known(desc.strip(), known_edit, EDIT_SECRET_MIN))[0], "<!-- hcb:end business_description -->", "",
         "# EDIT 2 — Decision line item", "<!-- hcb:begin decision_line_item -->",
-        _redact_known(item.strip(), known, EDIT_SECRET_MIN), "<!-- hcb:end decision_line_item -->", "",
+        _births_out(_redact_known(item.strip(), known_edit, EDIT_SECRET_MIN))[0], "<!-- hcb:end decision_line_item -->", "",
         "# READ ONLY — current state (do not return this part)",
         _redact(state, known, b),
     ])
@@ -1339,6 +1381,12 @@ def parse_import(b: dict, text: str) -> dict:
         warnings.append(f"This file was exported from “{other['name']}”, not from this business — applying copies its "
                         "parts here." if other else
                         "This file was exported from another business — applying copies its parts here.")
+    if attrs.get("business") in (None, b["id"]):
+        desc = desc and _births_back(desc, b.get("description") or "")
+        item = item and _births_back(item, b.get("line_item") or "")
+    if _BIRTH_MARK_RE.search(f"{desc or ''}\n{item or ''}"):
+        warnings.append("The reply holds “[redacted: date of birth …]” where no date of this business belongs — take the "
+                        "mark out of the reply before applying.")
     at = _num(attrs.get("at"))
     if desc is None:
         warnings.append("Description not in the reply — unchanged.")

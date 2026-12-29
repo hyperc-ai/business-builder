@@ -98,6 +98,7 @@ WORDS = {
     "replace_closed": "--replaces {n}: #{n} is {status} already",
     "replace_list": "--replaces {n}: only a question or a checklist item",
     "replace_app": "--replaces {n}: #{n} is the app's own — it closes it itself",
+    "replace_agent": "--replaces {n}: an agent opens the account of #{n} for the member now — only the member stops it",
     "replace_kind": "--replaces {n}: #{n} is about money, a portfolio or a setting — the member answers it",
     "replaces_without": "--replaces names what a service would make unnecessary: ask about a service (--service ID)",
 }
@@ -571,6 +572,9 @@ def replace_problem(t: dict, bid: str) -> str | None:
         return "replace_list"
     if (t.get("created_by") or "agent") != "agent":
         return "replace_app"
+    from . import registration
+    if registration.item_of(t):
+        return "replace_agent"
     if (t.get("ref") or "").startswith("portfolio:") or (
             not t.get("vault_name") and (t.get("category") or "") not in REPLACE_CATEGORIES):
         return "replace_kind"

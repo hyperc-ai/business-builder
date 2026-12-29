@@ -357,11 +357,14 @@ def reservation(bid: str, now: float | None = None) -> dict | None:
 
 def cost(bid: str, now: float | None = None) -> dict:
     now = now or time.time()
-    u = db.q1("SELECT SUM(CASE WHEN ts>? THEN cost_usd END) d1, SUM(cost_usd) d7 FROM usage WHERE business_id=? "
-              "AND ts>?", (now - DAY, bid, now - 7 * DAY)) or {}
+    sums = "SELECT SUM(CASE WHEN ts>? THEN cost_usd END) d1, SUM(cost_usd) d7 FROM usage WHERE business_id=? AND ts>?"
+    at = (now - DAY, bid, now - 7 * DAY)
+    u, p = db.q1(sums, at) or {}, db.q1(sums + " AND source='image'", at) or {}
     f = db.q1("SELECT COUNT(*) n FROM fits WHERE business_id=? AND submitted_at>? AND engine!='local'",
               (bid, now - 7 * DAY)) or {}
-    return {"spend_d1": float(u.get("d1") or 0), "spend_d7": float(u.get("d7") or 0), "fits_d7": int(f.get("n") or 0)}
+    p1, p7 = float(p.get("d1") or 0), float(p.get("d7") or 0)
+    return {"spend_d1": max(0.0, float(u.get("d1") or 0) - p1), "spend_d7": max(0.0, float(u.get("d7") or 0) - p7),
+            "fits_d7": int(f.get("n") or 0), "pictures_d1": p1, "pictures_d7": p7}
 
 
 def _spend_words(v: float) -> str:
@@ -479,7 +482,9 @@ def usage(b: dict, now: float | None = None) -> dict:
                                 "used before — memory the other markets cannot use meanwhile"})
     cost_rows = [{"label": "Robot spend, 24 h", "value": _spend_words(c["spend_d1"])},
                  {"label": "Robot spend, 7 days", "value": _spend_words(c["spend_d7"])},
-                 {"label": "P34 fits, 7 days", "value": str(c["fits_d7"])}]
+                 {"label": "P34 fits, 7 days", "value": str(c["fits_d7"])},
+                 *([{"label": "Pictures, 7 days", "value": f"${c['pictures_d7']:,.2f} on your OpenRouter key"}]
+                   if c["pictures_d7"] else [])]
     return {"title": TITLE, "note": NOTE, "archived": archived,
             "disk": {"label": disk_label(d), "total": d["total"] if d else None, "partial": bool(d and d["partial"]),
                      "in_folder": fmt(split["folder"]) if d else None, "folder": b["folder"],
@@ -500,6 +505,9 @@ def table(now: float | None = None) -> dict:
     comp = compact_many(bs, now)
     spend = {r["business_id"]: float(r["s"] or 0) for r in db.q(
         "SELECT business_id, SUM(cost_usd) s FROM usage WHERE ts>? GROUP BY business_id", (now - 7 * DAY,))}
+    for r in db.q("SELECT business_id, SUM(cost_usd) s FROM usage WHERE ts>? AND source='image' GROUP BY business_id",
+                  (now - 7 * DAY,)):
+        spend[r["business_id"]] = max(0.0, spend.get(r["business_id"], 0.0) - float(r["s"] or 0))
     rows = []
     for b in bs:
         c = comp[b["id"]]

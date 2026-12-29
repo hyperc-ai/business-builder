@@ -270,12 +270,6 @@ def job_active(job) -> int:
     return a.active if QueryInformationJobObject(job, 1, ctypes.byref(a), ctypes.sizeof(a), None) else 0
 
 
-def job_peak(job) -> int:
-    limit = _LIMIT()
-    ok = QueryInformationJobObject(job, 9, ctypes.byref(limit), ctypes.sizeof(limit), None)
-    return int(limit.PeakProcessMemoryUsed) if ok else 0
-
-
 def job_pids(job) -> list[int]:
     n = 256
     while True:

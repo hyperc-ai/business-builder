@@ -87,7 +87,7 @@ def marked(env: dict[str, str]) -> dict[str, str]:
 # of the app's home, for robots: read and write (their conversations, their scratch folders, their reports) ...
 HOME_RW = ("codex", "agents", "tmp", "reviews", "maintenance")
 # ... and read only. Everything else there does not exist for them: vault.key, state.db, browser profiles, community/
-HOME_RO = ("agent.token", "screenshots", "risk_calibration.json", "python3")
+HOME_RO = ("agent.token", "screenshots", "risk_calibration.json", "python3", "kits")
 HIDE_DIRS = ("/tmp", "/var/tmp", "/run")
 # What Linux itself keeps at the top of its folders. Any other folder there is somebody's own (/srv, /data, /mnt, a
 # second disk), and is hidden.

@@ -9,6 +9,7 @@ import { G, refreshBusinesses, openCreatedBusiness, allowanceBlock, LIVE_FIT, bi
   runOffWords, runOffOk, betweenParts, betweenRobot, betweenNamesCollection, betweenTip } from "./app.js";
 import { openRun } from "./console.js";
 import { actBtn, said } from "./taskact.js";
+import { dot, hasForm, isAsk, isOpen, offerBtn, plain, regBox } from "./register.js";
 import { seniorButton, seniorBar, runCost, reviewsCard, reviewLink, reviewBanner } from "./senior.js";
 import { runProposal, sendButton } from "./answers.js";
 import { autopilotDialog } from "./autopilot.js";
@@ -39,7 +40,7 @@ const RAIL = [
   ["", [["tasks", "Tasks"], ["overview", "Overview"]]],
   ["Setup", [["instrument", "Instrument"], ["market", "Market"], ["costs", "Cost structure"], ["data", "Data"], ["risk", "Risk"], ["schedule", "Schedule"]]],
   ["Each menu", [["history_menus", "History"], ["menus", "Menus"], ["portfolios", "Portfolios"]]],
-  ["", [["positions", "Positions"], ["execute", "Execute"]]],
+  ["", [["positions", "Positions"], ["execute", "Execute"], ["pictures", "Pictures"]]],
   ["", [["connect", "Your Agent"], ["documents", "Documents"]]],
 ];
 const MORE = [["robots", "Robots"], ["catalog", "Unit catalog"], ["history", "Market history"],
@@ -68,6 +69,8 @@ const TAB_TIPS = {
   positions: "Your positions by the portfolio they were placed in, ordered by maturity — status, time and volume realized, P&L, each position's price plot — and the items held out of new carts",
   execute: "How far this business runs by itself, and where every bought portfolio is now: the steps and who carries each one out, "
     + "selling and its prices, the partners, their accounts and messages",
+  pictures: "The pictures and texts of your listings. The ones that need your look come first. Add your own photos, and say what a "
+    + "supplier allowed you to use",
   checklist: "Things only you can do — registrations, keys, opening a cart and paying",
   robots: "Every robot run and monitor of this business",
   catalog: "The unit catalogue and the P34 tables exactly as they are submitted",
@@ -92,6 +95,7 @@ const LAZY_TABS = {
   portfolios: async (box, b) => (await import("./portfolios.js")).renderPortfolios(box, b, V),
   positions: async (box, b) => (await import("./positions.js")).renderPositions(box, b, V),
   execute: async (box, b) => (await import("./execute.js")).renderExecute(box, b, V),
+  pictures: async (box, b) => (await import("./pictures.js")).renderPictures(box, b, V),
   analyst: async (box, b) => (await import("./analyst.js")).renderAnalyst(box, b, V),
 };
 
@@ -774,7 +778,7 @@ function statusBanner(b, here = "") {
   const go = (href, label, tip) => href === here ? null : h("a", { class: "btn sm", href, tip }, label);
   const fl = b.flags || {};
   if (b.archived) return reviewBanner(b);
-  if (!b.started) return h("div", { class: "banner warn" }, h("div", { class: "grow" }, h("b", null, "Not started. "), "Read the description, adjust it if you like, then switch DATA and RUN on (top left) — nothing runs or spends before that."), h("button", { class: "btn primary sm", tip: "Switch DATA and RUN on: the robot starts with Discover, then collects data and runs menus", onclick: busy(() => act("start")) }, "Switch DATA and RUN on"));
+  if (!b.started) return h("div", { class: "banner warn" }, h("div", { class: "grow" }, h("b", null, "Not started. "), "Read the description, adjust it if you like, then switch DATA and RUN on (top left)" + (b.registering ? "." : " — nothing runs or spends before that.")), h("button", { class: "btn primary sm", tip: "Switch DATA and RUN on: the robot starts with Discover, then collects data and runs menus", onclick: busy(() => act("start")) }, "Switch DATA and RUN on"));
   if (b.status === "running" && fl.hold && fl.unscheduled) return h("div", { class: "banner warn" }, h("div", { class: "grow" }, fl.hold),
     b.between && b.between.asked ? go(`#/b/${b.id}/tasks`, "Answer", "Open the robot's questions — it asked you when the next menu should be") : null,
     scheduleLink(b));
@@ -1069,7 +1073,7 @@ async function tOverview(box, b) {
   const money = h("div", { class: "card" }, h("h3", null, "Allowance & spend"),
     allowanceBlock(u),
     h("dl", { class: "kv", style: { marginTop: ".75rem" } },
-      h("dt", null, "This business"), h("dd", null, `${llmCost(today)} today · ${llmCost(b.spent_total)} total`),
+      h("dt", null, "This business"), h("dd", null, `${llmCost(today)} today · ${llmCost(b.robots_total)} total`),
       h("dt", null, "Daily cap"), h("dd", null, cap > 0 ? h("div", { tip: "This business's robots stop for the day when today's spend reaches the cap (Settings)" },
         meterBar({ label: spendOf(today, cap), right: pctText(today / cap), frac: today / cap, state: today >= cap ? "crit" : today / cap >= .75 ? "warn" : "ok", live: b.working })) : "no cap"),
       h("dt", null, "Positions"), h("dd", null, b.positions ? `${b.positions} · P&L ${signedUsd(b.pnl)}` : "none yet")));
@@ -1487,7 +1491,8 @@ async function tTasks(box, b) {
   if (!q) {
     const list = h("div", { class: "tq-list tl" });
     box.append(T.legend(PW), list);
-    T.drawTimeline(list, { cards: [...(open.portfolios || []).map(p => T.portfolioCard(p)), ...T.urgentFirst(open.tasks).map(item)],
+    T.drawTimeline(list, { cards: [...(open.portfolios || []).map(p => T.portfolioCard(p)), ...T.urgentFirst(open.tasks.filter(t => !T.withAgent(t))).map(item)],
+      agent: open.tasks.filter(T.withAgent).map(item), told: open.tasks.filter(T.onlySays).length,
       plan, words: PW, after: [addItemRow(b, PW)],
       failed: !plan });
   }
@@ -1575,7 +1580,7 @@ function blocking(t) {
   const biz = (G.businesses || []).find(x => x.id === t.business_id) || (V && V.b && V.b.id === t.business_id ? V.b : null);
   if (!biz) return false;
   if (t.list === "question") return blockedOnMember(biz);
-  return t.list === "checklist" && biz.attention && ["registration", "execution"].includes(t.category);
+  return t.list === "checklist" && biz.attention && ["registration", "execution", "register_need"].includes(t.category);
 }
 
 const TASK_OPEN = new Map();
@@ -1690,7 +1695,7 @@ export function taskItem(t, refresh, showBiz = false, showRef = false, { found =
   const done = ["done", "answered", "dismissed"].includes(t.status);
   const action = !done && t.action && safeUrl(t.action.url, { hash: true }) ? t.action : null;
   const more = !done && action && t.action_more && safeUrl(t.action_more.url, { hash: true }) ? t.action_more : null;
-  const freeText = !(isQ && (t.vault_name || t.pick_only));
+  const ask = isAsk(t), freeText = !(isQ && (t.vault_name || t.pick_only || ask));
   const ans = h("textarea", { rows: 2, placeholder: "Your answer…", "data-draft": `answer:${t.id}` });
   const mode = isRiskSetup(t) && !(G.boot && G.boot.viewer && G.boot.viewer.guest) ? riskModePick(t) : null;
   const read = t.stamp ? { read: t.stamp } : {};
@@ -1708,16 +1713,18 @@ export function taskItem(t, refresh, showBiz = false, showRef = false, { found =
   const ownerOnly = guest && ["ugs_trust", "ugs_health", "prediction_recalculation", "browser_link", "browser_access", "cost_structure", "risk"].includes(t.category)
     || guest && (!!t.own || !!t.owner_only);
   const acts = !done && !guest && Array.isArray(t.actions) ? t.actions : [];
+  const reg = !guest && t.registration ? t.registration : null, regOn = !done && isOpen(reg), offer = !done && !guest && !regOn && t.offer ? t.offer : null;
   if (guest && svcDown && src && src.guest_title) t = { ...t, title: src.guest_title, wait_label: src.guest_wait || t.wait_label };
+  if (guest && t.registration && t.registration.line) t = { ...t, wait_label: t.registration.line };
   const keep = e => e.stopPropagation();
   const srcLink = (text, cls) => h("a", { class: cls, href: src.href, tip: src.tip, onclick: keep, onkeydown: keep, onkeyup: keep }, text);
   const where = !src ? (showBiz && t.business_name ? h("span", { class: "small muted" }, t.business_name) : null)
     : showBiz ? srcLink(src.label, "tsrc") : showRef && src.ref_label ? srcLink(src.ref_label, "tsrc tref") : null;
   const numEl = t.number_label ? h("span", { class: "tnum", title: t.number_tip || null }, t.number_label) : null;
-  const title = linkQuestions(h("span", { class: "q" }, t.title));
-  const key = `${t.id}:${done ? 1 : 0}`, dflt = (!done && (isQ || acts.length > 0)) || found, pref = TASK_OPEN.get(key);
+  const title = ask ? h("span", { class: "q" }, plain(t.title)) : linkQuestions(h("span", { class: "q" }, t.title));
+  const key = `${t.id}:${done ? 1 : 0}`, dflt = (!done && (isQ || acts.length > 0 || !!reg)) || (!!reg && (reg.actions || []).some(a => a.main)) || found, pref = TASK_OPEN.get(key);
   let el = null;
-  const ex = explainParts(t, () => el, refresh);
+  const ex = ask ? { btn: null, box: null } : explainParts(t, () => el, refresh);
   el = h("details", { class: "task" + (done ? " done" : "") + (blk ? " blocking" : "") + (found ? " found" : ""), attn: blk ? `task:${t.id}` : null,
     open: (pref === undefined ? dflt : pref) || null, "data-tid": String(t.id), "data-list": t.list || null,
     ontoggle: e => {
@@ -1728,21 +1735,27 @@ export function taskItem(t, refresh, showBiz = false, showRef = false, { found =
     h("summary", { title: fold, "data-tip": fold },
       isQ ? h("span", { class: "badge " + (done ? "plain" : "PROMOTED") }, done ? t.status : "question")
         : ownerOnly ? h("span", { class: "cbx" + (done ? " on" : ""), style: { cursor: "default", opacity: ".45" }, title: "Only the owner of this app decides this", "aria-hidden": "true" }, done ? "✓" : "")
+        : regOn ? dot(reg)
         : acts.length ? h("span", { class: "badge PROMOTED" }, "to do")
         : h("button", { class: "cbx" + (done ? " on" : ""), "aria-label": done ? "Mark not done" : "Mark done", tip: done ? "Mark this item not done again" : "Mark this item done — the robot sees it",
-          onclick: busy(async e => { e.preventDefault(); try { said(await api(`tasks/${t.id}/${done ? "reopen" : "done"}`, { body: done ? {} : { shown: t.title } })); } finally { refresh(); } }) }, done ? "✓" : ""),
+          onclick: busy(async e => { e.preventDefault(); try { said(await api(`tasks/${t.id}/${done ? "reopen" : "done"}`, { body: done ? {} : { shown: t.title, ...(t.listing ? { content: t.listing.sha } : {}) } })); } finally { refresh(); } }) }, done ? "✓" : ""),
       showBiz ? where : null, numEl, title, showBiz ? null : where,
       ex.btn ? h("span", { class: "texrow" }, ex.btn) : null,
       h("span", { class: "tiny muted tago" }, ago(t.created_at))),
     h("div", { class: "body" },
       done && t.answered_label ? h("p", { class: "small dim tby" }, t.answered_label, t.answered_at ? ` · ${ago(t.answered_at)}` : "") : null,
-      !done && t.wait_label ? h("div", { class: "twait" + (blk ? " blocking" : "") }, t.wait_label) : null,
+      !done && t.wait_label && !(regOn && reg.line) ? h("div", { class: "twait" + (blk ? " blocking" : "") }, t.wait_label) : null,
       !done && t.reassess_line ? linkQuestions(h("p", { class: "small troute" }, t.reassess_line)) : null,
-      t.body ? linkQuestions(h("div", { class: "md small", html: md(t.body) })) : null,
-      action ? h("div", { class: "row", style: { margin: ".4rem 0" } }, h("a", { class: "btn sm primary taskaction", href: action.url, tip: action.tip }, action.label, " →"),
-        more ? h("a", { class: "btn sm ghost taskaction2", href: more.url, tip: more.tip }, more.label, " →") : null) : null,
-      acts.length ? h("div", { class: "row topts tacts" }, acts.map(a => actBtn(a, refresh))) : null,
-      t.links && t.links.length ? h("div", { class: "linklist small" }, t.links.filter(l => (!action || l.url !== action.url) && (!more || l.url !== more.url)).map(link)) : null,
+      t.body && !hasForm(t) ? (ask ? h("div", { class: "small rg-text" }, plain(t.body)) : linkQuestions(h("div", { class: "md small", html: md(t.body) }))) : null,
+      reg ? regBox(t, refresh) : null,
+      action || offer ? h("div", { class: "row" + (offer ? " rg-offers" : ""), style: { margin: ".4rem 0" } },
+        action ? h("a", { class: `btn sm ${regOn ? "ghost" : "primary"} taskaction`, href: action.url, tip: action.tip }, action.label, " →") : null,
+        more ? h("a", { class: "btn sm ghost taskaction2", href: more.url, tip: more.tip }, more.label, " →") : null,
+        offer ? offerBtn(t, refresh) : null) : null,
+      !done && !guest && t.quiet_line ? h("p", { class: "small dim rg-quiet" }, t.quiet_line) : null,
+      !done && !guest && t.listing ? later(import("./listingbox.js").then(m => m.listingBox(t.listing))) : null,
+      acts.length ? h("div", { class: "row topts tacts" }, acts.map(a => actBtn(a, refresh, regOn ? { cls: "ghost" } : {}))) : null,
+      t.links && t.links.length ? h("div", { class: "linklist small" }, t.links.filter(l => (!action || l.url !== action.url) && (!more || l.url !== more.url) && (!ask || String(l.url).startsWith("#/"))).map(link)) : null,
       t.answer && (isQ || done) ? h("p", { class: "small tans" }, h("b", null, `${t.answer_head || "Your answer:"} `), t.answer) : null,
       isQ && done && t.reopen && !ownerOnly ? h("div", { class: "row", style: { margin: ".4rem 0" } },
         h("button", { class: "btn sm", tip: t.reopen.tip, onclick: busy(async () => { try { await api(`tasks/${t.id}/reopen`, { body: { question_review: true } }); } catch (e) { toast(e.message, "error"); } refresh(); }) }, t.reopen.label)) : null,
@@ -1758,9 +1771,15 @@ export function taskItem(t, refresh, showBiz = false, showRef = false, { found =
         })) : null,
         freeText && !ownerOnly ? ans : null, ownerOnly ? null : h("div", { class: "row", style: { marginTop: ".4rem" } },
           freeText ? h("button", { class: "btn sm primary", tip: t.answer_tip, onclick: busy(async () => { if (!ans.value.trim()) return; await answer(ans.value); }) }, "Answer") : null,
-          h("button", { class: "btn sm ghost", tip: t.dismiss_tip, onclick: busy(async () => { await send("dismiss", {}); refresh(); }) }, "Dismiss"))) : null));
+          t.stays ? null : h("button", { class: "btn sm ghost", tip: t.dismiss_tip, onclick: busy(async () => { await send("dismiss", {}); refresh(); }) }, "Dismiss"))) : null));
   if (alarm) el.classList.add("alarm");
   return el;
+}
+
+function later(part) {
+  const box = h("div");
+  part.then(el => box.append(el)).catch(() => {});
+  return box;
 }
 
 async function tRobots(box, b) {
@@ -1855,6 +1874,10 @@ async function tBrowser(box, b) {
   if (stale(nav)) return;
   const handoffBox = h("div");
   box.appendChild(handoffBox);
+  const gateBox = h("div", { class: "banner warn", role: "status", "data-gate": "google", hidden: true });
+  box.insertBefore(gateBox, handoffBox);
+  const drawGate = w => { gateBox.hidden = !w; gateBox.textContent = w || ""; };
+  drawGate(st.google_gate);
   let sess = st.session || null, words = st.words || {}, link = st.link || {};
   const driving = () => (V && V.live && V.live.bid === b.id ? V.live.who : st.control.who) === "human";
   let opened = st.control.who === "human";
@@ -1877,20 +1900,43 @@ async function tBrowser(box, b) {
     drawHandoff(lastQs);
     try { loadTabsSoon(); } catch {  }
   };
+  let recSt = st.recording || null;
+  let recBtns = [];
+  const paintRec = () => {
+    const w = (recSt && recSt.words) || {};
+    for (const x of recBtns) {
+      setText(x, recSt && recSt.off ? (w.rec_on_again || "") : (w.rec_off || ""));
+      setTip(x, w.rec_notice || "");
+      x.setAttribute("aria-pressed", String(!!(recSt && recSt.off)));
+      x.hidden = !recSt || !w.rec_off || (x.dataset.rec === "bar" && !(recSt.on || recSt.off || driving()));
+    }
+  };
+  const recBtn = where => {
+    if (!recSt || !recSt.words) return null;
+    const btn = h("button", { class: "btn sm ghost rec-off", type: "button", "data-rec": where, onclick: busy(async () => {
+      const r = await api(`businesses/${b.id}/browser/recording`, { body: { on: !!(recSt && recSt.off) } });
+      recSt = { ...(recSt || {}), ...r };
+      paintRec();
+    }) });
+    recBtns = [...recBtns.filter(x => x.dataset.rec !== where), btn];
+    return btn;
+  };
   let lastQs = qs;
   const drawHandoff = list => {
     lastQs = list;
     const ho = (list || []).find(t => t.category === "browser_handoff" && t.status === "open");
     if (ho) {
-      handoffBox.replaceChildren(h("div", { class: "banner warn", attn: `task:${ho.id}` }, h("div", { class: "grow" }, h("b", null, "The robot needs you here. "), ho.title.replace(/^Browser:\s*/, ""),
+      handoffBox.replaceChildren(h("div", { class: "banner warn bb-need", attn: `task:${ho.id}` }, h("div", { class: "grow" }, h("b", null, "The robot needs you here. "), ho.title.replace(/^Browser:\s*/, ""),
         ho.number_label ? [" (", h("a", { class: "qlink", href: `#/b/${b.id}/tasks?q=${ho.id}`, title: ho.number_tip || null }, ho.number_label), ")"] : null,
         h("div", { class: "small dim" }, "Do it on the page below, then press “Give back to the robot” — it continues by itself.")),
+        recBtn("banner"),
         words.later ? h("button", { class: "btn sm ghost", tip: words.later_tip, onclick: busy(async () => {
           const r = await api(`businesses/${b.id}/browser/session/later`, { body: { task: ho.id } });
           if (r.said) toast(r.said, "success");
           opened = false;
           V.browserRefresh && V.browserRefresh();
         }) }, words.later) : null));
+      paintRec();
       return;
     }
     if (!sess) { handoffBox.replaceChildren(); return; }
@@ -1912,13 +1958,20 @@ async function tBrowser(box, b) {
   box.appendChild(backendLine);
   const bbMod = import("./browserbackend.js");
   const privacy = h("span", { class: "bb-privacy" });
+  const profileLine = h("p", { class: "small muted bb-noprofile", role: "note", hidden: true });
+  box.appendChild(profileLine);
   const drawBackend = bk => {
     privacy.textContent = (bk && bk.note) ? ` ${bk.note}` : "";
+    const noProfile = !!(bk && bk.profile === false && bk.no_profile_short);
+    profileLine.hidden = !noProfile;
+    profileLine.textContent = noProfile ? bk.no_profile_short : "";
+    if (noProfile && bk.no_profile) profileLine.title = bk.no_profile; else profileLine.removeAttribute("title");
     return bbMod.then(m => m.statusLine(backendLine, bk)).catch(() => {  });
   };
   drawBackend(st.backend);
   if (V.live) V.live.alive = false;
   const L = V.live = { bid: b.id, seq: 0, alive: true, who: st.control.who, w: 0, h: 0, ctl: null };
+  let lg = null;
   const onVis = () => { if (document.hidden && L.ctl) L.ctl.abort(); };
   document.addEventListener("visibilitychange", onVis);
   onLeave(() => { L.alive = false; if (L.ctl) L.ctl.abort(); clearTimeout(tabsT); document.removeEventListener("visibilitychange", onVis); });
@@ -1945,6 +1998,8 @@ async function tBrowser(box, b) {
     setText(ctlBtn, L.who === "human" ? "Give back to the robot" : "Take control");
     setTip(ctlBtn, L.who === "human" ? "Hand the browser back — the robot continues, and its open hand-off question is answered" : "Drive the browser yourself — the robot's page-changing commands wait until you give it back");
     stage.classList.toggle("human", L.who === "human");
+    if (lg) lg.driving(L.who);
+    paintRec();
   };
   ctlBtn.onclick = busy(async () => {
     flush(); await chain;
@@ -1974,6 +2029,7 @@ async function tBrowser(box, b) {
   const hintTitle = hint.querySelector(".livehint-title"), hintDetail = hint.querySelector(".livehint-detail"), spinner = hint.querySelector(".live-spinner");
   const stage = h("div", { class: "livestage", tabindex: 0, role: "application", "aria-busy": "true", "aria-label": "Live browser — keys go to the page; Shift+Escape leaves this view",
     title: "Click to interact. While this view is focused, your keystrokes go to the page. Shift+Escape leaves it." }, img);
+  const loginSlot = h("span", { hidden: true });
   const showHint = (message, detail, pending = true) => {
     hint.style.display = "";
     hintTitle.textContent = message;
@@ -2041,6 +2097,7 @@ async function tBrowser(box, b) {
   const sendType = async enter => { if (typeBox.value) await send("keys", { text: typeBox.value }); typeBox.value = ""; if (enter) await send("key", { key: "Enter" }); };
   typeBox.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); sendType(true); } });
 
+  const viewport = h("div", { class: "liveviewport" }, stage, hint);
   box.appendChild(h("div", { class: "livebrowser" },
     h("div", { class: "livebar" },
       h("button", { class: "btn sm ghost", "aria-label": "Back", tip: "Back: the previous page in this tab", onclick: () => send("nav", { op: "back" }) }, "←"),
@@ -2049,8 +2106,8 @@ async function tBrowser(box, b) {
       url, tabsSel,
       h("button", { class: "btn sm ghost", "aria-label": "New tab", tip: "Open a new browser tab", onclick: () => send("tab_new", {}) }, "+"),
       h("button", { class: "btn sm ghost", "aria-label": "Close this tab", tip: "Close this browser tab", onclick: () => send("close_tab", {}) }, "×"),
-      vpSel, badge, ctlBtn),
-    h("div", { class: "liveviewport" }, stage, hint),
+      loginSlot, vpSel, recBtn("bar"), badge, ctlBtn),
+    viewport,
     h("div", { class: "livebar" }, typeBox,
       h("button", { class: "btn sm", tip: "Type the text into the page's focused field (sent as keystrokes, never stored)", onclick: () => sendType(false) }, "Type"),
       h("button", { class: "btn sm", tip: "Type the text, then press Enter on the page", onclick: () => sendType(true) }, "Type + Enter"),
@@ -2059,9 +2116,18 @@ async function tBrowser(box, b) {
       h("button", { class: "btn sm ghost", tip: "Scroll the page up one screen", onclick: () => send("key", { key: "PageUp" }) }, "PgUp"),
       h("button", { class: "btn sm ghost", tip: "Scroll the page down one screen", onclick: () => send("key", { key: "PageDown" }) }, "PgDn"),
       title)));
-  box.appendChild(h("p", { class: "tiny muted" }, "Logins, 2FA, CAPTCHAs and payments are yours to do here — the robot hands such steps over with a question. Whatever you type goes straight to the page and is not logged; while you drive the robot cannot see the page. Submit any form you filled before giving the browser back (the robot can read fields left on the page). Control returns to the robot when you give it back or after ", Math.round(st.human_idle_release_s / 60), " idle minutes.", privacy));
+  const recNotice = h("span", { "data-rec": "notice" }, (recSt && recSt.words && recSt.words.rec_notice) || "Whatever you type goes straight to the page and is not logged.");
+  box.appendChild(h("p", { class: "tiny muted" }, "Logins, 2FA, CAPTCHAs and payments are yours to do here — the robot hands such steps over with a question. ", recNotice, " While you drive the robot cannot see the page. Submit any form you filled before giving the browser back (the robot can read fields left on the page). Control returns to the robot when you give it back or after ", Math.round(st.human_idle_release_s / 60), " idle minutes.", privacy));
   setWho(st.control.who);
   loadTabs();
+  import("./loginbubble.js").then(m => {
+    if (!L.alive || !V || V.live !== L) return;
+    lg = m.loginCard(b.id, viewport);
+    loginSlot.replaceWith(lg.button);
+    onLeave(() => { if (lg) lg.destroy(); lg = null; });
+    lg.driving(L.who);
+    lg.update(L.url !== undefined ? L.url : ((st.frame && st.frame.url) || ""));
+  }).catch(() => {  });
   const sessionTask = V.params && V.params.get("session");
   if (sessionTask) {
     V.params.delete("session");
@@ -2093,8 +2159,9 @@ async function tBrowser(box, b) {
   drawShots();
   V.browserRefresh = async () => {
     drawShots();
-    try { const s2 = await api(`businesses/${b.id}/browser/state`); setWho(s2.control.who); drawBackend(s2.backend); drawLink(s2.link); setSess(s2.session); words = s2.words || words; if (held() || blankPage()) showWaiting(); } catch { }
+    try { const s2 = await api(`businesses/${b.id}/browser/state`); if (s2.recording) recSt = s2.recording; setWho(s2.control.who); drawBackend(s2.backend); drawLink(s2.link); setSess(s2.session); drawGate(s2.google_gate); words = s2.words || words; if (held() || blankPage()) showWaiting(); } catch { }
     try { drawHandoff(await api(`businesses/${b.id}/tasks?list=question`)); } catch { }
+    if (lg) lg.refresh();
   };
 
   (async () => {
@@ -2136,7 +2203,7 @@ async function tBrowser(box, b) {
               vpSel.value = fw < 600 ? "phone" : "desktop";
             }
             const fu = decodeURIComponent(r.headers.get("X-Frame-Url") || "");
-            if (fu !== L.url) { L.url = fu; loadTabsSoon(); }
+            if (fu !== L.url) { L.url = fu; loadTabsSoon(); if (lg) lg.update(fu); }
             if (document.activeElement !== url) url.value = fu === "about:blank" ? "" : fu;
             title.textContent = decodeURIComponent(r.headers.get("X-Frame-Title") || "");
           } else { await r.arrayBuffer(); }
@@ -2146,6 +2213,7 @@ async function tBrowser(box, b) {
         else {
           let t = await r.text();
           try { const d = JSON.parse(t).detail; if (typeof d === "string") t = d; } catch {  }
+          if (r.status === 403 && t) { showHint(t, "", false); await sleep(4000); continue; }
           showHint("Waiting for the browser — retrying…", `Browser unavailable (${r.status}): ${t.slice(0, 200)}`); await sleep(4000);
         }
       } catch (e) {

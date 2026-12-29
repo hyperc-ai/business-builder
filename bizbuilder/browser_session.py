@@ -26,6 +26,9 @@ WORDS = {
              "(your logins stay) and waits for you. When you have a few minutes, press “Start the browser session”: "
              "the robot gets the page ready again and hands it to you in the Browser tab. Do the step there, then "
              "press “Give back to the robot”."),
+    "body_closed": ("The page was ready for you, and it closed because nobody used it for a while. Nothing is lost: when you have a "
+                    "few minutes, press “Start the browser session”. The agent then gets the page ready again and hands it to you "
+                    "in the Browser tab. Do the step there, then press “Give back to the robot”."),
     "start": "Start the browser session",
     "start_tip": ("You are at the screen now: the robot gets the page ready again and hands it to you in the Browser "
                   "tab (it takes a minute)"),
@@ -87,6 +90,7 @@ WORDS = {
                             "\"waiting for the member to start the browser session: <what>\"`), never wait in a "
                             "loop — your next run finds the question answered (`hcb answers`) and does the step then."),
     "robot_again": "(the open request Question #{id} stands — its reason now reads yours)",
+    "robot_handed_already": "The page is already handed to the member (Question #{id}, still open) — no second hand-off.",
     "robot_live": ("Now end this run: `hcb blocked --reason need_user --explain \"waiting for the member in the "
                    "browser: <what>\"`. Do not wait in a shell loop. You are resumed with the member's answer."),
     "robot_live_ready": ("The member agreed to this browser session and waits in the Browser tab — the page is theirs "
@@ -116,6 +120,8 @@ WORDS = {
     "line_start": "the member started the browser session — the robot gets the page ready and hands it to them",
     "ui_start": "the member started the browser session and waits in the Browser tab",
     "ui_gave_back": "the member gave the browser back",
+    "recorded": "(the app noted the sign-in steps — hosts and field kinds, never values; the member has a checklist "
+                "item to save them)",
     "line_later": "the member put the browser hand-off off — it waits for them as a browser session (Question #{id})",
 }
 
@@ -322,10 +328,13 @@ def _reusable(b: dict, cur: dict, run_id: str | None) -> bool:
         w = orchestrator.waited_question(b["id"])
         if w and int(w["id"]) == int(cur["id"]):
             return False
+        r = db.q1("SELECT kind, signal FROM runs WHERE id=?", (mine,)) or {}
+        if r.get("kind") in ("subtask", "publish") and r.get("signal") == "blocked":
+            return False
     return True
 
 
-def request(ctx: dict, b: dict, reason: str, ask: Callable[..., int]) -> tuple[int, bool]:
+def request(ctx: dict, b: dict, reason: str, ask: Callable[..., int], body: str = "") -> tuple[int, bool]:
     title = WORDS["title"].format(reason=reason)
     cur = next((q for q in db.q("SELECT * FROM tasks WHERE business_id=? AND list='question' AND status='open' AND "
                                 "category=? ORDER BY id DESC", (b["id"], CATEGORY)) if _reusable(b, q, ctx.get("run_id"))),
@@ -335,7 +344,7 @@ def request(ctx: dict, b: dict, reason: str, ask: Callable[..., int]) -> tuple[i
              (title, ctx.get("run_id") or "", time.time(), cur["id"]))
         events.state(b["id"], "tasks")
         return int(cur["id"]), False
-    tid = ask(ctx, b, title, context=WORDS["body"], options=[WORDS["decline"]], category=CATEGORY)
+    tid = ask(ctx, b, title, context=body or WORDS["body"], options=[WORDS["decline"]], category=CATEGORY)
     events.emit("supervisor", WORDS["line_deferred"].format(id=tid), run_id=ctx.get("run_id"), business_id=b["id"])
     return int(tid), True
 
@@ -445,21 +454,29 @@ def later(bid: str, tid: int | None, who: dict, ask: Callable[..., int]) -> dict
     b = db.business(bid)
     if not b:
         raise HTTPException(404)
-    from . import codex_runner
-    if not codex_runner.claim("UPDATE tasks SET status='dismissed', answered_by=?, updated_at=? WHERE id=? AND "
-                              "status='open'", (who.get("label") or caller.MEMBER, time.time(), t["id"])):
+    qid = put_off(t, b, who.get("label") or caller.MEMBER, ask)
+    if not qid:
         raise HTTPException(409, WORDS["not_open"].format(status="answered"))
+    events.emit("user", WORDS["line_later"].format(id=qid), business_id=bid)
+    return {"ok": True, "said": WORDS["said_later"], "id": qid}
+
+
+def put_off(t: dict, b: dict, by: str, ask: Callable[..., int], body: str = "") -> int | None:
+    from . import codex_runner
+    bid = b["id"]
+    if not codex_runner.claim("UPDATE tasks SET status='dismissed', answered_by=?, updated_at=? WHERE id=? AND "
+                              "status='open'", (by, time.time(), t["id"])):
+        return None
     spend(bid)
     if browser.control(bid).get("who") == "human":
-        browser.release(bid, reason="put off by the member")
+        browser.release(bid, reason="put off by the member", note=False)
     browser.handoff_pin(bid, on=False)
     ctx = {"run_id": t.get("run_id"), "business_id": bid}
-    qid, _new = request(ctx, b, reason_of(t["title"]), ask)
+    qid, _new = request(ctx, b, reason_of(t["title"]), ask, body)
     back_off(bid, t.get("run_id"))
-    events.emit("user", WORDS["line_later"].format(id=qid), business_id=bid)
     events.state(bid, "browser")
     events.state(bid, "tasks")
-    return {"ok": True, "said": WORDS["said_later"], "id": qid}
+    return qid
 
 
 

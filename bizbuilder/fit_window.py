@@ -816,7 +816,7 @@ def _option_words(b: dict, measured: dict, window: dict, c: dict | None, base: s
     sub += f" · about {_mb(est)}" if est else " · size known after the first request"
     if h and not capped and rows + cur_rows > p34.P34_MAX_MENU_ROWS:
         sub += (f" · over P34's {p34.P34_MAX_MENU_ROWS:,}-row limit: the app sends only the newest whole menus up to "
-                f"{_short(p34.AUTO_CAP_ROWS)} rows")
+                f"{_short(p34.cap_rows(cur_rows))} rows")
     elif h and not capped and rows + cur_rows > p34.LARGE_REQUEST_ROWS:
         sub += f" · over {p34.LARGE_REQUEST_ROWS:,} menu rows: slow to upload and ground"
     return label, sub, floor
@@ -1395,8 +1395,9 @@ def agents_line(b: dict) -> str:
     win = of(b)
     if not win:
         text = ("- Fit data amount (the member's setting, Data tab): ALL of `data/menus.*` goes to P34 — up to P34's "
-                f"limit: a history over {p34.AUTO_CAP_ROWS:,} rows is sent as its newest whole menus up to that, by the "
-                "app itself (never ask the member for it); with a write-off horizon declared, the menus whose "
+                f"limit: a history over {p34.AUTO_CAP_ROWS:,} rows (less beside a current menu of over "
+                f"{p34.P34_MAX_MENU_ROWS - p34.AUTO_CAP_ROWS:,} rows) is sent as its newest whole menus up to that, by "
+                "the app itself (never ask the member for it); with a write-off horizon declared, the menus whose "
                 "write-off is past go first (P34 leaves the others out of the fit anyway). The member may limit it to "
                 "fewer menus; the app then trims the request itself and tells P34 so in the description it sends — "
                 "never trim history for it.")

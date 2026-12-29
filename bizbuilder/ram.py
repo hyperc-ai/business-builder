@@ -723,9 +723,8 @@ def _excess(grant: int, g_free: int | None) -> int:
 def _duration(key: str) -> float:
     if _kind(key) == "service" and not key.split(":", 2)[-1].startswith("exit-test-"):
         return SERVICE_DURATION
-    d = sorted(r["ended_at"] - r["started_at"] for r in history(key, 5, trusted=True)
-               if r["started_at"] and r["ended_at"])
-    return max(5.0, d[len(d) // 2]) if d else HOST_DURATION
+    d = [r["ended_at"] - r["started_at"] for r in history(key, 5, trusted=True) if r["started_at"] and r["ended_at"]]
+    return max(5.0, *d) if d else HOST_DURATION
 
 
 def _expire(now: float) -> None:

@@ -15,6 +15,7 @@ from . import account, config, db, events, markets, prompts, schemas, skill_gate
 SKILLS_DIR = pathlib.Path(__file__).parent / "agent_skills"
 KIT_SHIPPED = pathlib.Path(__file__).parent / "data" / "kit_shipped.json"
 SKILL_SHIPPED = pathlib.Path(__file__).parent / "data" / "skill_hashes.json"
+OWN_MANUALS = frozenset({"registration.md"})
 SKILL_ROOTS = (".claude/skills", ".agents/skills")
 LARGE_SKILL = 12_000
 SUMMARY_CHARS = 600
@@ -154,6 +155,8 @@ def refresh_skills(b: dict) -> list[str]:
     known, shipped, replaced = dict(recorded), None, []
     gates = _skill_gates(cur_b or b)
     for p in sorted(SKILLS_DIR.glob("*.md")):
+        if p.name in OWN_MANUALS:
+            continue
         try:
             data = skill_gates.render(p.read_bytes(), gates)
         except OSError:
@@ -499,7 +502,7 @@ def create(market_id: str, *, name: str | None = None, door: str = "new", intro:
         raise ValueError(f"business {bid} exists already")
     name = name or market["name"]
     folder = folder_for(market_id, bid)
-    for sub in ("data/raw", "research", "collectors", "monitors", "fits", "trades", "memory", "skills"):
+    for sub in ("data/raw", "research", "collectors", "monitors", "fits", "trades", "memory", "skills", "images"):
         (folder / sub).mkdir(parents=True, exist_ok=True)
     p = dict(market.get("default_params") or {})
     p.update(params or {})
@@ -881,16 +884,31 @@ def delete(bid: str) -> pathlib.Path | None:
         p34_context.forget_business(b)
     except Exception as e:
         events.emit("error", f"dropping the business's P34 contexts failed: {e}")
+    try:
+        from . import registration
+        registration.forget_business(b)
+    except Exception as e:
+        events.emit("error", f"ending the registrations of deleted business {bid} failed: {type(e).__name__}: {e}")
     from . import licensing
     try:
         cards = licensing.card_ids_of(b)
     except Exception:
         cards = set()
+    try:
+        from . import image_make
+        image_make.business_gone(bid)
+    except Exception as e:
+        events.emit("error", f"keeping the picture spend of deleted business {bid} failed: {type(e).__name__}: {e}")
     for t in ("tasks", "fits", "trades", "positions", "monitors", "collectors", "data_status",
               *workflow_schema.BUSINESS_TABLES):
         db.x(f"DELETE FROM {t} WHERE business_id=?", (bid,))
     db.x("UPDATE runs SET closed=1 WHERE business_id=?", (bid,))
     db.x("DELETE FROM businesses WHERE id=?", (bid,))
+    try:
+        from . import identity
+        identity.forget_business(bid)
+    except Exception as e:
+        events.emit("error", f"the company details still name deleted business {bid}: {type(e).__name__}: {e}")
     try:
         from . import codex_runner
         codex_runner.stop_business(bid, codex_runner.GONE)

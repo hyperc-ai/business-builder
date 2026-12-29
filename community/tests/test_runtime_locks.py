@@ -83,7 +83,7 @@ def test_the_platforms_hold_the_same_versions():
 
 
 def test_every_other_download_has_a_digest_and_an_official_address():
-    hosts = ("https://github.com/astral-sh/", "https://github.com/openai/", "https://github.com/git-for-windows/",
+    hosts = ("https://github.com/astral-sh/", "https://github.com/openai/", "https://github.com/git-for-windows/", "https://github.com/jqlang/jq/",
              "https://files.pythonhosted.org/", "https://raw.githubusercontent.com/")
     seen = 0
 

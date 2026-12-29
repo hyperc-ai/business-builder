@@ -612,6 +612,8 @@ def _compose_vault(it: dict, sc: _Scan) -> tuple | None:
     own = view.get("own") if isinstance(view.get("own"), dict) and view["own"].get("name") else None
     if view.get("edit", True) is False and not own:
         return _compose_question(it, sc, vault_q=True, body_en=view.get("banner") or t.get("body"))
+    if {"mailbox", "signin", "phone"} & {view.get("kind"), (view.get("entry") or {}).get("kind"), (own or {}).get("kind")}:
+        return _compose_question(it, sc, vault_q=True, body_en=view.get("banner") or t.get("body"))
     bid = it.get("business_id")
     business = _business_name(bid, lang)
     why = str(view.get("why") or t.get("title") or "")

@@ -669,7 +669,7 @@ def test_without_a_word_about_who_began_a_business_it_is_held(x):
 def test_private_talks_other_members_markets_and_left_out_businesses(x):
     x.say(description=True, code=True, conversation=True)
     x.work()
-    for role in ("biz_chat", "bot_codex", "process_talk", "ugs_builder", "bot_new"):
+    for role in ("biz_chat", "bot_codex", "process_talk", "ugs_builder", "bot_new", "register:7", "register", "listings"):
         x.run(role=role)
     x.run(business=None)
     x.run(status="running", ended_at=None)
@@ -687,6 +687,29 @@ def test_private_talks_other_members_markets_and_left_out_businesses(x):
     x.work(60)
     assert len(waiting(x)) == 5
     assert x.page.post("/api/community/share/exclude", json={"business_id": "b9", "excluded": True}).status_code == 422
+
+
+def test_a_talk_with_a_suppliers_letter_in_it_stays_here(x):
+    """The robot writes the letter's sentence into a command, and speaks of it afterwards in the same conversation."""
+    x.say(conversation=True)
+    x.work()
+    letter = x.run(thread_id="t-1")
+    x.db.insert("events", {"run_id": letter, "business_id": "b1", "ts": x.now, "kind": "command",
+                           "text": "cd x && hcb rights draft shop.example --id 3 --quote photos=\"Dear Tom, you may use our photos\""})
+    x.run("As Tom wrote, we may use them.", thread_id="t-1")
+    kept = x.run("The human rights market is small.", thread_id="t-2")
+    x.db.insert("events", {"run_id": kept, "business_id": "b1", "ts": x.now, "kind": "command", "text": "hcb notes; echo rights"})
+    x.work(60)
+    assert waiting(x) == [("conversation", "b1")]
+    assert x.page.get("/api/community/share").json()["held"] == [{"n": 2, "why": x.share.HELD["letters"]}]
+
+
+def test_every_robot_the_app_calls_private_is_private_here():
+    """Only HyperC's repository has the app's own list. A robot added to it must be added here."""
+    from hcb_community import share
+    app = pytest.importorskip("bizbuilder.training_archive")
+    assert {*app.PRIVATE_RUN_ROLES} <= share.PRIVATE_ROLES
+    assert all(p.startswith(share.PRIVATE_PREFIXES) for p in app.PRIVATE_ROLE_PREFIXES)
 
 
 def test_nothing_is_made_when_the_vault_cannot_be_read(x, monkeypatch, tmp_path):

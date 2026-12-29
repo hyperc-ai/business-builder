@@ -69,6 +69,8 @@ WORDS = {
         "scheme_step": "“{step}” belongs to step {n} of the scheme, which has {have} steps.",
         "capacity": "“{step}”: {name} can carry {capacity} units a day, and {need} are needed.",
         "capacity_why": "“{step}”: {why}",
+        "branch": "“{step}” is only for some units, and nothing ever sends units there: this app does “{before}” itself "
+                  "and sends every unit on to “{next}”. Make one step of the two.",
         "closed_units": "Portfolio #{tid}: the ledger has no open unit of “{line}”{more}, and {qty} are still at "
                         "“{step}”.",
         "more": " and {n} more",
@@ -455,6 +457,22 @@ def _check_operations(d: _Desk) -> Iterator[dict]:
                          on=[s["key"] for s in d.steps])
 
 
+def _check_branches(d: _Desk) -> Iterator[dict]:
+    """A branch only some units take, behind steps the app does itself: those send every unit to the next required step, so its code would never see one, and what it should notice is noticed by nobody."""
+    steps = [s for s in d.steps if s["per"] not in ("once", "period")]
+    for i, s in enumerate(steps):
+        before = [x for x in steps[:i] if x["key"] in s["after"]]
+        if s["required"] or not before or any(
+                x["kind"] not in ("buy", "pay", "list") or (d.rows.get(x["key"]) or {}).get("mode") != "app"
+                for x in before):
+            continue
+        on = next((x for x in steps[steps.index(before[-1]) + 1:] if x["required"]), None)
+        if on and on["kind"] == s["kind"]:
+            yield _found(f"branch:{s['key']}", "scheme", WORDS["check"]["branch"].format(
+                step=s["title"], before=before[-1]["title"], next=on["title"]), tab="execute", step=s["key"],
+                on=[s["after"], on["key"]])
+
+
 def _check_ledger(d: _Desk) -> Iterator[dict]:
     """Units the process still has before the sale, of a line whose every position the ledger closed: they were lost, or the source stopped listing them because they moved on."""
     from . import bizproc_flow, ledger
@@ -509,7 +527,8 @@ def _check_measured(d: _Desk) -> Iterator[dict]:
 
 _CHECKS: tuple[tuple[str, Callable[[_Desk], Iterator[dict]]], ...] = (
     ("instrument", _check_days), ("pipeline", _check_timing), ("scheme", _check_scheme), ("costs", _check_costs),
-    ("costs", _check_measured), ("risk", _check_capacity), ("instrument", _check_operations), (LEDGER, _check_ledger))
+    ("costs", _check_measured), ("risk", _check_capacity), ("instrument", _check_operations), ("scheme", _check_branches),
+    (LEDGER, _check_ledger))
 
 
 def _waits_for_member(b: dict) -> set[str]:
@@ -545,6 +564,10 @@ def _run(b: dict) -> tuple[list[dict], set[str]]:
     for f in out:
         f["who"] = "member" if f["source"] in member else "robot"
         f["link"] = f"#/b/{b['id']}/{f.pop('tab') or TABS.get(f['source'], f['source'])}"
+    fees = {f["partner_id"]: f["link"] for f in out if f["who"] == "member" and f["code"].startswith("partner_fee:")}
+    for f in out:
+        if f["code"].startswith("party:") and f["partner_id"] in fees:
+            f.update(who="member", link=fees[f["partner_id"]])
     return out, unread
 
 

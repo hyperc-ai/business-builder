@@ -62,7 +62,8 @@ OBJECTS = ("stage", "status", "run", "fit", "menu", "portfolio", "app",
            "step_hold",
            "browser_link",
            "process",
-           "exit")
+           "exit",
+           "registration")
 _READ = {
     "businesses": "id AS business_id, stage, status, CASE WHEN json_valid(meta) THEN "
                   "json_extract(meta, '$.status_at') END AS status_at",

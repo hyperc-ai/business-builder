@@ -59,12 +59,13 @@ CLOSED_WORDS = {"done": "done", "skipped": "skipped", "became": "closed: it beca
                 "moot": "closed: it no longer applies", "removed": "removed", "expired": "expired: its time passed"}
 
 WORDS_UI = {
-    "sections": {"needs": "Needs you now", "running": "Running now", "stale": "Past due",
+    "sections": {"needs": "Needs you now", "agent": "With the agent", "running": "Running now", "stale": "Past due",
                  "today": "Today", "tomorrow": "Tomorrow", "week": "This week", "later": "Later",
                  "closed": "Answered and closed"},
     "section_tips": {
         "needs": "Questions, checklist items and to-dos that wait for you now — a glowing card holds up its robot or "
                  "a trade until you act",
+        "agent": "Accounts an agent opens for you — nothing to do for you: a task comes up when it needs you",
         "running": "What the robots and the app are doing right now — nothing to do for you",
         "stale": "Estimates whose time passed without the robot updating them — it is reminded at its next run, "
                  "and they are put away after 2 days",
@@ -90,6 +91,7 @@ WORDS_UI = {
     "empty_plan": "Nothing planned for the coming days yet — the robots add their plan as they work.",
     "empty_off": "No business runs: nothing is planned.",
     "plan_failed": "The plan could not be read now — the list shows the tasks only.",
+    "plan_loading": "Loading what the robots do now and next…",
     "add_placeholder": "Add your own item…",
     "add_tip": "Add your own item to this business's list (the robot sees it too)",
     "add": "Add",
@@ -312,13 +314,11 @@ def _running(b: dict, now: float) -> list[dict]:
 
 
 def _menus_ahead(b: dict, now: float) -> list[dict]:
-    from . import flags, menus, schedule
+    from . import flags, menus, no_data_hold, schedule
     out = []
     doc, source = schedule.effective(b)
-    est = schedule.estimates(b, doc)
+    est = None
     place = schedule._place_s(b, doc)
-    robot_s = schedule._total(est, schedule.ROBOT_PHASES)
-    ready_s = schedule._total(est)
     mine = {r["ref"] for r in open_items(b["id"]) if r["kind"] == "member" and r["ref"]}
 
     m = menus.current(b["id"])
@@ -328,10 +328,10 @@ def _menus_ahead(b: dict, now: float) -> list[dict]:
                               why="Its offers go stale then: a portfolio not placed by then expires, and a P34 fit "
                                   "still running is cancelled (unless you keep such fits)", ref=f"menu:{m['id']}"))
         if m["status"] in ("assembling", "ready", "fitting") and not b.get("autopilot"):
-            start = float(m["created_at"])
-            at = max(now + 300, start + ready_s) if m["status"] == "assembling" else \
-                max(now + 300, now + float(est["fit"]["seconds"]) / 2 + float(est["execute"]["seconds"]))
             if f"menu:{m['id']}" not in mine:
+                est = schedule.estimates(b, doc)
+                at = max(now + 300, float(m["created_at"]) + schedule._total(est)) if m["status"] == "assembling" else \
+                    max(now + 300, now + float(est["fit"]["seconds"]) / 2 + float(est["execute"]["seconds"]))
                 out.append(_entry(f"place:{m['id']}", "member", f"Review and place Menu #{m['seq']}'s portfolio",
                                   at, end=at + place if place else None,
                                   why="If P34 picks trades from this menu, its portfolio waits for you — autopilot is "
@@ -339,8 +339,11 @@ def _menus_ahead(b: dict, now: float) -> list[dict]:
     nl = schedule.next_label(b)
     if not (nl and nl.get("timed") and flags.run_on(b) and b.get("status") == "running"):
         return out
-    tl = schedule.timeline(b, now, HORIZON_S / 3600, doc=None, compact=True)
-    planned = [p for p in tl.get("planned") or [] if float(p["start"]) >= now - 60]
+    est = est or schedule.estimates(b, doc)
+    robot_s, ready_s = schedule._total(est, schedule.ROBOT_PHASES), schedule._total(est)
+    tl = schedule.timeline(b, now, HORIZON_S / 3600, doc=None, compact=True, est=est)
+    held = bool(nl.get("one_a_day"))
+    planned = [p for p in tl.get("planned") or [] if float(p["start"]) >= (float(nl["at"]) - 1 if held else now - 60)]
     runs = {r.get("id"): r for r in (doc or {}).get("runs") or [] if isinstance(r, dict)}
     series: dict[str, list[dict]] = {}
     for p in planned:
@@ -348,7 +351,8 @@ def _menus_ahead(b: dict, now: float) -> list[dict]:
     for rid, ps in series.items():
         first = ps[0]
         run = runs.get(rid) or {}
-        every = schedule._when(run) if run else (f"every {b.get('cadence')}" if source == "cadence" else "")
+        every = no_data_hold.PACE if held else schedule._when(run) if run else \
+            (f"every {b.get('cadence')}" if source == "cadence" else "")
         t0 = float(first["start"])
         out.append(_entry(f"menu:{rid}:{int(t0)}", "robot", f"{first['name']}: assemble the next menu", t0,
                           end=t0 + ready_s,
@@ -537,9 +541,10 @@ def page(bid: str = "") -> dict:
     settle(bid or None, now)
     bs = [db.business(bid)] if bid else db.businesses()
     items: list[dict] = []
-    for b in bs:
-        if b:
-            items += for_business(b, now)
+    with db.one_read():
+        for b in bs:
+            if b:
+                items += for_business(b, now)
     order = {"running": 0, "stale": 1, "planned": 2}
     items.sort(key=lambda x: (order[x["section"]], x["at"], 0 if x["kind"] == "member" else 1, x["key"]))
     out = {"items": items, "words": WORDS_UI, "now": now}

@@ -118,7 +118,7 @@ def _check_columns(names):
 def _sent_columns(s):
     import pyarrow as pa
     from . import p34
-    return pa.schema([f for f in s if f.name not in p34.LABEL_COLS])
+    return pa.schema([f for f in s if f.name not in p34.NOT_SENT])
 
 
 def _table_type_error(e: BaseException) -> bool:
@@ -218,7 +218,8 @@ def _sum(target: dict, value: dict) -> None:
 
 
 def _columns(schema_) -> list:
-    return [[field.name, str(field.type)] for field in schema_]
+    from . import p34
+    return [[field.name, str(field.type)] for field in schema_ if field.name != p34.PROFIT_SOURCE]
 
 
 def build_menu(job: dict) -> dict:
@@ -240,7 +241,7 @@ def build_menu(job: dict) -> dict:
     own = schema(path, rows)
     wanted = [c for c in (job.get("columns") or []) if isinstance(c, (list, tuple)) and c and c[0]]
     if wanted:
-        names = [str(c[0]) for c in wanted if str(c[0]) not in p34.LABEL_COLS]
+        names = [str(c[0]) for c in wanted if str(c[0]) not in p34.NOT_SENT]
         fields = []
         for name in names:
             i = own.get_field_index(name)
@@ -252,7 +253,7 @@ def build_menu(job: dict) -> dict:
             [("data/menus", _sent_columns(schema(menus_path, rows)))] if has_current and menus_path is not None
             else [])
         merged = unify(named)
-        merged = pa.schema([field for field in merged if field.name not in p34.LABEL_COLS])
+        merged = pa.schema([field for field in merged if field.name not in p34.NOT_SENT])
     _check_columns(merged.names)
     files = {"menus": str(root / "menus.parquet")}
     current = 0
@@ -262,7 +263,7 @@ def build_menu(job: dict) -> dict:
                 frame = frame.loc[(frame["T"] == 0) & (frame["menu"] == 0)]
             if not len(frame):
                 continue
-            for c in p34.LABEL_COLS:
+            for c in p34.NOT_SENT:
                 if c in frame.columns:
                     del frame[c]
             for field in merged:
@@ -326,7 +327,7 @@ def _menu_frames(copies: dict, rows: int, keep):
 
 
 def _menus_part(frame, policy, blank, cut, stats: dict, counts: dict, history_ids: set, dates=None, balance=None,
-               reasons=None):
+               reasons=None, source=0):
     from . import p34
     if balance is not None and not balance.broken:
         try:
@@ -336,7 +337,7 @@ def _menus_part(frame, policy, blank, cut, stats: dict, counts: dict, history_id
     part: dict = {}
     frame, _ = p34.label_request(frame, None, policy, part, blank, **({"risk": cut} if cut is not None else {}),
                                  **({"reasons": reasons} if reasons is not None else {}),
-                                 **({"balance": balance} if balance is not None else {}))
+                                 **({"balance": balance} if balance is not None else {}), source=source)
     _add(stats, part, ("labels", "blanked", "policy"))
     c = p34.request_counts(frame, None)
     for key in ("history_rows", "current_rows", "labeled_rows"):
@@ -1043,7 +1044,10 @@ def build(job: dict) -> dict:
     merged = unify([(f"data/{name}", _sent_columns(schema(copies[name], rows))) for name in ("menus", "current_menu")
                     if name in copies])
     rows = max(64, min(rows, budget * 1024 * 1024 // max(1, len(merged)) // 128))
-    merged = pa.schema([field for field in merged if field.name not in p34.LABEL_COLS])
+    merged = pa.schema([field for field in merged if field.name not in p34.NOT_SENT])
+    source = int((job.get("sig") or {}).get(p34.PROFIT_SOURCE) or 0)
+    if source:
+        merged = merged.append(pa.field(p34.PROFIT_SOURCE, pa.string()))
     _check_columns(merged.names)
     files = {name: str(root / f"{name}.parquet") for name in ("menus", "sales")}
     history_ids = set()
@@ -1058,7 +1062,8 @@ def build(job: dict) -> dict:
         for frame in _menu_frames(copies, rows, keep):
             src = _provenance(frame, p34.LABEL_COLS) if kept else None
             why: list | None = [] if kept else None
-            frame = _menus_part(frame, policy, blank, cut, stats, counts, history_ids, dates, balance, reasons=why)
+            frame = _menus_part(frame, policy, blank, cut, stats, counts, history_ids, dates, balance, reasons=why,
+                                source=source)
             for field in merged:
                 if field.name not in frame:
                     frame[field.name] = None

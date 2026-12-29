@@ -15,11 +15,17 @@ import * as plans from "./plans.js";
 import * as share from "./share.js";
 import * as unrestricted from "./unrestricted.js";
 
+/** Robots here can read what the member's account can. */
+const unlocked = () => !!(S.state && S.state.isolation) && S.state.isolation.mode !== "jail";
+const READABLE = "The app does not give it to robots, but on this computer they can read what your user account can read.";
+
 const NO_MODEL = "sign in to HyperC, or add a model of your own on the Models page";
 
 /** [the app's words, ours, only when]. The first rule that matches a piece of text is used. */
 const RULES = [
   ...engines.RULES, ...plans.RULES, ...unrestricted.RULES, ...share.RULES,
+  [/The robots never see it\./, READABLE, unlocked],
+  [/(vault); robots never see it\./, `$1. ${READABLE}`, unlocked],
   [/A folder is created for this business on your workspace\b/, "A folder is created for this business on this computer"],
   [/Press “[^”]{1,40}” on one: it opens here, ready to add \(paused\)\./, () => (out() ? "Without a HyperC account you can add HyperC's open markets: paste the market's id below."
     : "Open one there, copy its address and paste it below.")],
