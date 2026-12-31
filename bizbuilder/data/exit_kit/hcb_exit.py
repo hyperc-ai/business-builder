@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import urllib.request
 from typing import Any, Iterable
 
 KIT_VERSION = 2
+NO_KEY_TRIES, NO_KEY_S = 2, 2.0
 EPS = 1e-9
 
 
@@ -425,9 +427,18 @@ def call(cmd: str, body: dict | None = None, *, timeout: float = 60.0) -> Any:
                        bool(detail.get("unavailable"))) from None
 
 
-def vault(name: str, field: str = "secret") -> str:
+def vault(name: str, field: str = "secret", *, refused: str = "") -> Any:
     """A Vault entry's field for the venue's API (never printed, never written to a file)."""
-    return str(call("vault_get", {"name": name, "field": field}).get("value") or "")
+    ask = {"name": name, "field": field, **({"refused": hashlib.sha256(refused.encode()).hexdigest()[:16]} if refused else {})}
+    for n in range(NO_KEY_TRIES, -1, -1):
+        try:
+            got = call("vault_get", ask).get("value") or ""
+            return got if isinstance(got, dict) else str(got)
+        except AppError as e:
+            if not n or not e.unavailable:
+                raise
+            time.sleep(NO_KEY_S)
+    raise AssertionError("unreachable")
 
 
 QUERY_INSTRUCTION = "Instruct: Given a product title, retrieve listings of the same item\nQuery: {text}"

@@ -66,6 +66,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS registrations_open_address ON registrations(si
   WHERE ended_at IS NULL AND address!='';
 CREATE INDEX IF NOT EXISTS registrations_business ON registrations(business_id, id);
 """)
+db.ensure_column("registrations", "goal", "TEXT NOT NULL DEFAULT 'account'")
 
 HOSTS_MAX = 5
 _JSON = {"tasks": list, "manual": dict, "pw_rules": dict, "consent": dict, "needs": dict, "asked": list, "answers": dict,
@@ -137,6 +138,11 @@ def of_role(role: str | None) -> dict | None:
     """The registration a run's role names (register:<id>)."""
     base, _, rid = (role or "").partition(":")
     return get(rid) if base == ROLE and rid.isdigit() else None
+
+
+def is_access(reg: dict | None) -> bool:
+    """The job gets a program's access, not an account."""
+    return (reg or {}).get("goal") == "access"
 
 
 def is_role(role: str | None) -> bool:

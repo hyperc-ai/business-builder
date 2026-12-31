@@ -1442,7 +1442,7 @@ async function renderVault(main, params = new URLSearchParams()) {
     else if (req.edit === false) f.kind.value = req.kind;
     else {
       f.name.value = req.name;
-      f.kind.value = (e && e.kind) || req.kind;
+      f.kind.value = (e && !e.app_kept && e.kind) || req.kind;
       setScope(e ? e.scope : (req.business_id || "*"));
       if (e) { f.username.value = e.username || ""; f.url.value = e.url || ""; f.notes.value = e.notes || ""; f.answers.value = (e.answers_to || []).join(", "); }
       else if (safeUrl(req.url) && !["mailbox", "phone"].includes(f.kind.value)) f.url.value = req.url;
@@ -1598,7 +1598,7 @@ async function renderVault(main, params = new URLSearchParams()) {
     if (e) applyTip(f.name, "The name stays: the robots ask for the entry by it (to rename it, save it under the new name and delete this one)");
     else { delete f.name.dataset.tip; f.name.removeAttribute("title"); }
     f.name.value = e ? e.name : "";
-    f.kind.value = e ? e.kind : "login";
+    f.kind.value = e ? (e.app_kept ? "api_key" : e.kind) : "login";
     setScope(e ? (e.scope || "*") : "*");
     f.answers.value = e ? (e.answers_to || []).join(", ") : "";
     f.username.value = e ? e.username || "" : "";
@@ -1726,6 +1726,10 @@ async function renderVault(main, params = new URLSearchParams()) {
           const timer = setInterval(() => { if (!shown.isConnected) clearInterval(timer); else tick(); }, 250); tick();
         }) }, e.kind === "totp" ? "Generate code" : "Reveal") : null,
         h("button", { class: "btn sm danger", tip: "Delete this entry — robots can no longer use it; asks to confirm", onclick: busy(async () => { if (await confirmAction({ title: `Delete “${e.name}”?`, extra: e.delete_note ? h("p", { class: "dim" }, e.delete_note) : null, okText: "Delete", okTip: "Delete the entry for good", danger: true, steer: false })) { const r = await api(`vault/${encodeURIComponent(e.name)}`, { method: "DELETE" }); if (r && r.said) toast(r.said, "info"); route(); } }) }, "Delete")))));
+  }
+  if (data.connections) {
+    const keptSlot = main.appendChild(h("div", { class: "cn-slot" }));
+    import("./connections.js").then(m => m.connectionsCard(keptSlot, data.connections, params, nav, route)).catch(() => {  });
   }
   main.appendChild(h("div", { class: "card" }, h("h3", null, "Entries"), data.entries.length ? h("div", { class: "tablewrap vault-tbl" }, tbl) : h("p", { class: "muted" }, "No entries yet. Robots add a checklist item when they need one.")));
   if (!details) main.appendChild(detailsSlot);

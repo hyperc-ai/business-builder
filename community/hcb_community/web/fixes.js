@@ -14,6 +14,7 @@ import * as engines from "./engine.js";
 import * as plans from "./plans.js";
 import * as share from "./share.js";
 import * as unrestricted from "./unrestricted.js";
+import * as installed from "./window.js";
 
 /** Robots here can read what the member's account can. */
 const unlocked = () => !!(S.state && S.state.isolation) && S.state.isolation.mode !== "jail";
@@ -23,7 +24,8 @@ const NO_MODEL = "sign in to HyperC, or add a model of your own on the Models pa
 
 /** [the app's words, ours, only when]. The first rule that matches a piece of text is used. */
 const RULES = [
-  ...engines.RULES, ...plans.RULES, ...unrestricted.RULES, ...share.RULES,
+  ...engines.RULES, ...plans.RULES, ...unrestricted.RULES, ...share.RULES, ...installed.RULES,
+  [/\b(first payment ties) this workspace's agent to\b/, "$1 this app's agent to"],
   [/The robots never see it\./, READABLE, unlocked],
   [/(vault); robots never see it\./, `$1. ${READABLE}`, unlocked],
   [/A folder is created for this business on your workspace\b/, "A folder is created for this business on this computer"],
@@ -71,6 +73,10 @@ const RULES = [
   [/\bThe robot needs you: you stopped the robot\b\.?/, "You stopped the robot. What should it do next?"],
   [/\bthe robot needs you: you stopped the robot\b\.?/, "you stopped the robot. What should it do next?"],
   [/on the workspace machine\b/, "on this computer"],
+  [/What you save here is stored encrypted in this workspace\b/, "What you save here is stored encrypted on this computer"],
+  [/(The file is removed from|the disk of) this workspace\b/, "$1 this computer"],
+  [/Other programs that run in your workspace could in principle read the store\./, "Other programs that run on this computer could in principle read the store."],
+  [/: this workspace has no disk space left\./, ": this computer has no disk space left."],
   // a bigger plan of HyperC's gives this computer no memory and no disk (BIGGER: the buttons)
   [/ or move to a bigger plan or machine for more markets \(Upgrade\)/, ""],
   [/ with Resolve \(or Upgrade\) in the red banner/, " with Resolve in the red banner"],
@@ -127,7 +133,7 @@ const BIGGER = "[data-tip^='A bigger plan or machine'], .capacity-choices button
 const PARTS = [
   ["[data-tip]", tip], [BIGGER, el => gone(el)], ['[data-acct="signout"]', signButton], [".meter.pill", pill],
   [".field", field], ['select[aria-label="P34 API mode"]', engine], [".bb-captchas, .bb-card .bb-pick", cloud],
-  ...costs.PARTS, ...business.PARTS, ...engines.PARTS, ...plans.PARTS, ...unrestricted.PARTS, ...share.PARTS,
+  ...costs.PARTS, ...business.PARTS, ...engines.PARTS, ...plans.PARTS, ...unrestricted.PARTS, ...share.PARTS, ...installed.PARTS,
 ];
 
 function read(root) {
@@ -264,11 +270,12 @@ function settings(main) {
       h("p", { class: "small" }, noKey() ? "Robots are set to a DeepSeek key, and none is saved. They have no model." : n ? `You added ${n} ${n === 1 ? "model" : "models"} of your own.` : noModel() ? "There is no model yet. Robots need one." : st.signed_in ? "You use HyperC's models." : "Robots use your DeepSeek key."),
       h("a", { class: "btn" + (noModel() || noKey() ? " primary" : ""), href: "#/models", tip: "Add models, test them, choose which robot uses which, and see what they cost" }, "Open Models")),
     h("section", { class: "card", "aria-label": "This computer" }, h("h3", null, "This computer"),
-      isolationFact(), browserFact(),
+      isolationFact(), browserFact(() => (installed.all() ? `Not installed. The robots of your businesses use ${installed.name()}. HyperC Bot needs this one, `
+        + `and robots use it when ${installed.name()} does not open. It is one download of about 120 MB.` : "")),
       gw.words ? fact(gw.state === "on" ? "good" : "off", "HyperC's data gateway", gw.words) : null,
       hosted ? fact("off", "Only on a hosted workspace", `${hosted}.`) : null,
       jailed ? fact("off", "Not on this computer", `${jailed} ${left_out("business_chat") && left_out("bot_deep") ? "run" : "runs"} only where robots can be kept apart from your files.`) : null),
-    ...[plans.card(), engines.card(), unrestricted.card(), share.card()].filter(Boolean)));
+    ...[plans.card(), engines.card(), installed.card(), unrestricted.card(), share.card()].filter(Boolean)));
 }
 
 /** Services are called through HyperC, which sends the calls to a hosted workspace: here the page would lead nowhere. */
@@ -284,7 +291,7 @@ const inClaude = () => { const a = S.state.agents || {}; return a.robots === "cl
 /** On the first pages: what robots still need before they can work. */
 function missing(main) {
   const old = main.querySelector(":scope > .hcbc-missing");
-  const model = noModel() || noKey() || needsSecond(), noBrowser = S.state.browser && S.state.browser.state !== "ready";
+  const model = noModel() || noKey() || needsSecond(), noBrowser = S.state.browser && S.state.browser.state !== "ready" && !installed.all();
   if (!model && !noBrowser) { if (old) old.remove(); return; }
   const what = JSON.stringify([model, noBrowser, inClaude(), noKey(), out()]);      // (drawn again only when it says something else)
   if (old && old.dataset.what === what) return;

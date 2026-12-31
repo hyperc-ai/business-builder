@@ -276,6 +276,10 @@ def known_owner_name() -> str | None:
     return v.get("username") if v else None
 
 
+def known_owner() -> dict | None:
+    return _owner["value"] or _owner["good"]
+
+
 def forget_owner() -> None:
     _owner.update(at=0.0, value=None, good=None)
 

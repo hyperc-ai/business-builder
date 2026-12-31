@@ -2,7 +2,7 @@
   "name": "hyperc-business-builder",
   "productName": "HyperC Business Builder",
   "desktopName": "hyperc-business-builder.desktop",
-  "version": "2026.1229.2",
+  "version": "2026.1231.1",
   "description": "HyperC Business Builder, community edition: the app and its robots on your own computer.",
   "main": "src/main.js",
   "license": "Apache-2.0",

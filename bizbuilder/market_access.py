@@ -23,16 +23,16 @@ EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif
        "image/heic": "heic"}
 
 VENUES: dict[str, dict[str, Any]] = {
-    "ebay": {"entry": "ebay-seller", "parts": 2, "link": "https://developer.ebay.com/my/keys", "browser": False,
+    "ebay": {"entry": "ebay-seller", "parts": 2, "link": "https://developer.ebay.com/my/keys", "browser": True,
              "source": "https://developer.ebay.com/api-docs/sell/static/inventory/managing-image-media.html",
              "closed": "https://www.ebay.com/help/policies/member-behaviour-policies/user-agreement?id=4259"},
-    "etsy": {"entry": "etsy-seller", "parts": 2, "link": "https://www.etsy.com/developers/register", "browser": False,
+    "etsy": {"entry": "etsy-seller", "parts": 2, "link": "https://www.etsy.com/developers/register", "browser": True,
              "source": "https://developer.etsy.com/documentation/tutorials/listings/",
              "closed": "https://community.etsy.com/forum/announcements-290/topic/"
                        "updated-nov-6-important-updates-to-ai-on-etsy-190573/"},
     "shopify": {"entry": "shopify-seller", "parts": 1, "link": "https://admin.shopify.com", "browser": True,
                 "source": "https://shopify.dev/docs/api/admin-graphql/latest/mutations/fileCreate"},
-    "amazon": {"entry": "", "link": "", "browser": False,
+    "amazon": {"entry": "", "link": "", "browser": True,
                "source": "https://developer-docs.amazon/sp-api/docs/submit-media",
                "closed": "https://developer-docs.amazon/sp-api/docs/submit-media"},
     "bricklink": {"entry": "", "link": "", "browser": True, "site": "bricklink.com",
@@ -48,7 +48,8 @@ WORDS: dict[str, Any] = {
     "venue": {
         "ebay": {
             "why": "eBay takes pictures from programs only through its own interface. With this key the robots put your "
-                   "pictures and listings there. Without it you add them on eBay yourself.",
+                   "pictures and listings there. Without it the robot can fill in the listings in its "
+                   "browser once you allow it, or you add them on eBay yourself.",
             "put": "**Username / login**: the App ID. **Password / key / secret**: the Cert ID, one space, then the "
                    "refresh token.",
             "steps": ["Open eBay’s developer page and sign in. If you have no developer account, create one: eBay checks it "
@@ -60,7 +61,8 @@ WORDS: dict[str, Any] = {
         },
         "etsy": {
             "why": "Etsy takes pictures from programs only through its own interface. With this key the robots put your "
-                   "pictures and listings there. Without it you add them on Etsy yourself.",
+                   "pictures and listings there. Without it the robot can fill in the listings in its "
+                   "browser once you allow it, or you add them on Etsy yourself.",
             "put": "**Username / login**: the keystring. **Password / key / secret**: the shared secret, one space, then "
                    "the refresh token.",
             "steps": ["Open Etsy’s developer page, sign in as your shop, and create an app for your own shop.",
@@ -82,7 +84,8 @@ WORDS: dict[str, Any] = {
         },
         "amazon": {
             "why": "Amazon takes no picture files from programs. It wants public web addresses of the pictures, and this "
-                   "version does not make them. You add the pictures in Seller Central yourself.",
+                   "version does not make them. The robot can fill in the listings in its browser once you allow it, or you "
+                   "add the pictures in Seller Central yourself.",
         },
         "bricklink": {
             "why": "We found no way for programs to add pictures to BrickLink.",
@@ -97,6 +100,10 @@ WORDS: dict[str, Any] = {
     "ready": "The key is saved (“{entry}”). The first upload shows whether it works.",
     "partly": "Something is missing in the entry “{entry}”. {put}",
     "refused": "The saved key (“{entry}”) does not work any more: {why}. Get a new one from {venue} and save it here.",
+    "kept": {"ready": "The app keeps this access and renews it (“{entry}”).",
+             "waits": "{venue} does not accept the access “{entry}” at the moment. The app gets it again.",
+             "trouble": "Your listings cannot go to {venue} at the moment: it does not accept the access. The app gets it again.",
+             "task": "There is something for you to do: open the task."},
     "trouble": {"missing": "Your listings cannot go to {venue} yet: the access is not set up.",
                 "partly": "Your listings cannot go to {venue} yet: something is missing in the saved key.",
                 "refused": "Your listings cannot go to {venue}: it did not accept the saved key any more."},
@@ -104,11 +111,9 @@ WORDS: dict[str, Any] = {
         "vault_robot": "The robot adds: {why}",
         "site": "May the robot fill in listings on {site} in its browser?",
         "site_body": "A robot of “{name}” can put listings on {site} for you. It opens the pages in its browser, fills in "
-                     "the texts and adds your pictures, on your account there.\n\nCheck first that {site} allows it. Some "
-                     "marketplaces close accounts that a robot uses. Look in their terms for words like “robot”, “bot” or "
-                     "“automated”.\n\nThis is for a few listings, not for thousands.\n\nA listing that waits for your "
-                     "look on the Pictures page waits here too. Every other one goes online there without asking you "
-                     "again.\n\n* **{yes}**: from now on it may do so on {site}.\n* **{no}**: it prepares the pictures "
+                     "the texts and adds your pictures, on your account there.\n\nThis is for a few listings, not for "
+                     "thousands.\n\nA listing that waits for your look on the Pictures page waits here too. Every other one "
+                     "goes online there without asking you again.\n\n* **{yes}**: from now on it may do so on {site}.\n* **{no}**: it prepares the pictures "
                      "and texts, and you add them there.\n\nYou can change your answer later: open the business, then Pictures, then the set-up.",
         "yes": "Yes, the robot may", "no": "No, I add them myself",
         "bell": "May the robot fill in listings on {site}?",
@@ -153,11 +158,11 @@ WORDS: dict[str, Any] = {
         "no_page": "browser upload: no page is open. Open the form first (`hcb browser open URL`)",
         "payment": "refused: this is a payment company’s page ({host}). Nothing is uploaded there.",
         "ebay": "refused: eBay allows no robots on its pages ({source}, read {day}). Pictures go there through eBay’s own "
-                "interface. The access is the member’s Vault entry “{entry}”: `hcb vault request {entry}` asks for it. "
+                "interface. The access is the member’s Vault entry “{entry}”: `{asks}` asks for it. "
                 "Without it the member adds the pictures themselves. How: skills/listing-images.md",
         "etsy": "refused: Etsy prohibits listings made by bots ({source}, read {day}). Pictures go there through Etsy’s own "
-                "interface, and the member approves every listing. The access is the member’s Vault entry “{entry}”: `hcb "
-                "vault request {entry}` asks for it. Without it the member adds the pictures themselves. How: "
+                "interface, and the member approves every listing. The access is the member’s Vault entry “{entry}”: `{asks}` "
+                "asks for it. Without it the member adds the pictures themselves. How: "
                 "skills/listing-images.md",
         "amazon": "refused: pictures go to Amazon through its own interface, as public web addresses ({source}, read "
                   "{day}). This version does not make those. The member adds the pictures in Seller Central. How: "
@@ -185,13 +190,14 @@ WORDS: dict[str, Any] = {
         "library": "picture #{id}: a photo goes out only without what the camera wrote into it, and that needs the picture "
                    "library (Pillow), which is not installed here",
         "done": "Look at the page: the pictures may still be loading (`hcb browser wait`, `hcb browser shot`). Nothing is "
-                "sent or published yet.",
+                "sent or published yet. Once the listing is online: `hcb listing online --url ADDRESS`, so that somebody looks after it.",
         "emit": "hcb browser upload: {n} into {site}",
         "files_done": "Look at the page: the files may still be loading (`hcb browser wait`, `hcb browser shot`). Nothing is "
-                      "sent or published yet.",
+                      "sent or published yet. If they are a listing’s pictures: once it is online, `hcb listing online --url "
+                      "ADDRESS`, so that somebody looks after it.",
         "files_emit": "hcb browser upload: {n} from the member’s computer into {site}",
         "account": "“{entry}” keeps the key of the marketplace’s interface, never the account’s password. So this task is only "
-                   "about the account. Ask for the key too: `hcb vault request {entry} --why \"…\"`.",
+                   "about the account. Ask for the key too: `{asks} --why \"…\"`.",
         "savekey": "refused: “{entry}” needs more than one value, and the member enters them. Save this key under another "
                    "name, and say with `--left` that the access “{entry}” is still to be set up.",
     },
@@ -253,7 +259,8 @@ def browser_upload(b: dict, host: str) -> tuple[bool, str]:
     """May a robot put pictures into the pages of `host` in its browser?"""
     W, v, site = WORDS["robot"], venue_of(host), site_of(host)
     if v in VENUES and not VENUES[v]["browser"]:
-        return False, W[v].format(source=VENUES[v]["closed"], day=rights._day_words(READ_ON), entry=VENUES[v]["entry"])
+        return False, W[v].format(source=VENUES[v]["closed"], day=rights._day_words(READ_ON), entry=VENUES[v]["entry"],
+                                  asks=_asks(VENUES[v]["entry"] or ""))
     if not site or psl.is_public_suffix(site) and "." in site:
         return False, W["no_site"].format(host=rights.host_of(host) or "this page")
     said, name = _answer_of(b["id"], site), _name(site)
@@ -303,8 +310,11 @@ def _site_answer(t: dict, answer: str) -> str:
              "CONFLICT (business_id, site) DO UPDATE SET allowed=excluded.allowed, answered_by=excluded.answered_by, "
              "answered_at=excluded.answered_at", (b["id"], site, int(key == "yes"), by, time.time()))
     events.emit("tool", WORDS["event"][key].format(by=by, site=site), business_id=b["id"])
-    with contextlib.suppress(HTTPException):
-        watch.add_note(b, {"text": WORDS["note"][key].format(site=_name(site))}, rights.APP)
+    text = WORDS["note"][key].format(site=_name(site))
+    if not member_tasks.answered_for(b["id"], CATEGORY, t["ref"], site, "list lists listing listings upload uploads picture pictures photo photos "
+                                     "publish put file files fill market marketplace", text):
+        with contextlib.suppress(HTTPException):
+            watch.add_note(b, {"text": text}, rights.APP)
     events.state(b["id"], rights.SIGNAL)
     return WORDS["said"][key].format(site=_name(site))
 
@@ -332,9 +342,20 @@ def holds_key(name: Any, bid: Any = None) -> bool:
         a == name and VENUES.get(v, {}).get("entry") for v, a in _named(db.business(str(bid))).items())
 
 
+def _asks(entry: str, b: dict | None = None) -> str:
+    """The robot's command for the access of the marketplace that uses this entry: the app gets it by itself where it knows the site (connect_oauth.cards)."""
+    from . import connect_oauth, connections
+    sites = [f"{v}.com" for v, name in [*_named(b).items(), *((v, x["entry"]) for v, x in VENUES.items())] if name == entry]
+    if connections.offered() and sites and sites[0] in connect_oauth.cards():
+        return f"hcb connect request {sites[0]} --vault {entry}"
+    return f"hcb vault request {entry}"
+
+
 def _held(b: dict | None, v: str, named: dict[str, str]) -> tuple[str, str]:
     from . import vault
     entry = named.get(v) or VENUES[v]["entry"]
+    if vault.kept(entry, b["id"] if b else None):
+        return "ready" if vault.met(entry, b["id"] if b else None) else "waits", entry
     row = vault.met(entry, b["id"] if b else None)
     if not row:
         return "missing", entry
@@ -353,10 +374,22 @@ def _refusal(bid: str, entry: str) -> dict | None:
     return db.q1("SELECT * FROM market_refusals WHERE business_id=? AND entry=?", (bid, entry))
 
 
+def _kept_task(bid: str | None, entry: str) -> dict | None:
+    """The one task about an access the app keeps and the marketplace refuses (connections.py makes it), when it is open."""
+    from . import connections, vault
+    conn = connections.of_name((vault.kept(entry, bid) or {}).get("name") or "")
+    return db.q1("SELECT * FROM tasks WHERE ref=? AND status='open' ORDER BY id DESC LIMIT 1", (f"connection:{conn['id']}",)) \
+        if conn else None
+
+
 def refused(b: dict, entry: Any, why: Any) -> None:
     """The marketplace did not take the key of this entry (the kit's prepare(), through the command `image_hosted`)."""
-    from . import vault
+    from . import connections, vault
     entry = str(entry or "").strip()[:120]
+    if (kept := vault.kept(entry, b["id"])):
+        connections.refused(kept["name"], rights._line(why, 200))
+        events.state(b["id"], rights.SIGNAL)
+        return
     row = vault.met(entry, b["id"]) if entry else None
     had = _refusal(b["id"], entry)
     if not row or had and had["at"] > vault.saved_at(row):
@@ -379,7 +412,7 @@ def need(b: dict, venue: str, write: bool = True) -> int | None:
     if not VENUES.get(v, {}).get("entry"):
         return None
     state, entry = _held(b, v, _named(b))
-    if state == "ready":
+    if state in ("ready", "waits"):
         return None
     last = db.q1("SELECT id, status, created_at FROM tasks WHERE business_id=? AND vault_name=? ORDER BY (status='open') DESC, id DESC "
                  "LIMIT 1", (b["id"], entry))
@@ -408,6 +441,11 @@ def trouble(b: dict, venue: str) -> dict | None:
     state, entry = _held(b, v, _named(b))
     if state == "ready":
         return None
+    if state == "waits":
+        t = _kept_task(b["id"], entry)
+        text = WORDS["kept"]["trouble"].format(venue=rights.venue_name(v))
+        return {"venue": v, "text": f"{text} {WORDS['kept']['task']}" if t else text, "button": "",
+                "href": _task_href(t["business_id"], t) if t else ""}
     t = _request_of(b["id"], entry)
     text = WORDS["trouble"][state].format(venue=rights.venue_name(v))
     return {"venue": v, "text": f"{text} {WORDS['waits']}" if t else text, "href": _task_href(b["id"], t),
@@ -445,7 +483,8 @@ def registering(ctx: dict, body: dict) -> tuple[dict, str]:
         return body, ""
     if not holds_key(name, bid):
         return body, ""
-    return {**body, "args": {k: v for k, v in a.items() if k != "vault"}}, W["account"].format(entry=name)
+    return {**body, "args": {k: v for k, v in a.items() if k != "vault"}}, W["account"].format(
+        entry=name, asks=_asks(name, db.business(str(bid or ""))))
 
 
 def request(b: dict, venue: str, by: str) -> int:
@@ -458,6 +497,8 @@ def request(b: dict, venue: str, by: str) -> int:
         site = site_of(venue) if web or v not in VENUES else VENUES[v].get("site")
         if v in VENUES and not VENUES[v]["browser"]:
             raise Refused(err["later"].format(venue=rights.venue_name(v)))
+        if v in VENUES and not site:
+            raise Refused(err["later"].format(venue=rights.venue_name(v)))
         if not site or "." not in site or psl.is_public_suffix(site) or not re.fullmatch(r"[a-z0-9.:-]{3,253}", site):
             raise Invalid(err["venue"].format(venue=rights._line(venue, 60)))
         return ask_site(b, site, again=True)
@@ -465,6 +506,10 @@ def request(b: dict, venue: str, by: str) -> int:
         state, entry = _held(b, v, _named(b))
         if same := _request_of(b["id"], entry):
             return same["id"]
+        if state == "waits":
+            if same := _kept_task(b["id"], entry):
+                return same["id"]
+            raise Refused(WORDS["kept"]["waits"].format(venue=rights.venue_name(v), entry=entry))
         if state == "ready":
             raise Refused(err["ready"].format(venue=rights.venue_name(v)))
         again, link, now = state != "missing", VENUES[v]["link"], time.time()
@@ -514,7 +559,12 @@ def view(b: dict | None = None) -> list[dict]:
         if x["entry"]:
             state, entry = _held(b, v, named)
             t = _request_of(b["id"], entry) if b and state != "ready" else None
-            if state == "ready":
+            from . import vault
+            if vault.kept(entry, b["id"] if b else None):
+                t, words = _kept_task(b["id"] if b else None, entry), WORDS["kept"][state].format(venue=r["name"], entry=entry)
+                r.update(state="ready" if state == "ready" else "missing", words=f"{words} {WORDS['kept']['task']}" if t else words,
+                         task=t["id"] if t else None, href=_task_href(t["business_id"], t) if t else "")
+            elif state == "ready":
                 r.update(state="ready", words=WORDS["ready"].format(entry=entry))
             else:
                 words = W["why"] if state == "missing" else WORDS["partly"].format(entry=entry, put=_plain(W["put"])) if \
@@ -548,9 +598,10 @@ def _chain(book: Any, iid: int) -> list[dict]:
     return out
 
 
-def _held_back(b: dict, up: dict[int, list[dict]], venue: str) -> dict[int, dict]:
+def _held_back(b: dict, up: dict[int, list[dict]], venue: str, site: str = "") -> dict[int, dict]:
     from . import listing_content
-    here = venue if venue in listing_content.VENUES else listing_content.OTHER
+    known = venue in listing_content.VENUES and venue != listing_content.OTHER
+    places = (venue,) if known else (site, listing_content.OTHER)
     rows_ = [{**r, "pics": set(db.jload(r["images"], []))} for r in db.q(
         "SELECT * FROM listing_content WHERE business_id=? AND images!='[]' ORDER BY id", (b["id"],))]
     out = {}
@@ -559,7 +610,7 @@ def _held_back(b: dict, up: dict[int, list[dict]], venue: str) -> dict[int, dict
         its = [r for r in rows_ if r["pics"] & mine] or [r for r in rows_ if r["pics"] & {x["id"] for x in db.q(
             f"WITH RECURSIVE m(id) AS (SELECT value FROM json_each(?) UNION SELECT l.image_id FROM image_links l JOIN m ON "
             "l.parent_id=m.id) SELECT id FROM m", (db.jdump(sorted(mine)),))}] if rows_ else []
-        its = [r for r in its if r["venue"] == here] or [r for r in its if r["state"] != "refused" or r["note"]]
+        its = next((x for p in places if (x := [r for r in its if r["venue"] == p])), None) or [r for r in its if r["state"] != "refused" or r["note"]]
         if its and not any(r["state"] in ("ready", "used") for r in its):
             out[i] = its[0]
     return out
@@ -569,7 +620,7 @@ def _faults(b: dict, ids: Iterable[int], venue: str, site: str) -> tuple[list[st
     from . import images, listing_content
     W, book, out = WORDS["robot"], images.Book(b["id"]), []
     chains = {i: _chain(book, i) for i in ids}
-    held = _held_back(b, chains, venue)
+    held = _held_back(b, chains, venue, site)
     for i, up in chains.items():
         ok, why = images.usable(i, use=venue)
         if not ok:
@@ -680,7 +731,7 @@ def files_of_browser(ctx: dict, args: dict) -> dict:
 
 
 def upload_from_browser(ctx: dict, args: dict) -> dict:
-    from . import agent_api, browser, browser_forms, browser_link, images, listing_content
+    from . import agent_api, browser, browser_forms, browser_link, images, listing_content, live_watch
     from .agent_api import Bad
     W, sel = WORDS["robot"], rights._line(args.get("selector"), 500)
     ids, paths = args.get("image"), args.get("file")
@@ -739,6 +790,7 @@ def upload_from_browser(ctx: dict, args: dict) -> dict:
         return {"ok": True, "files": [f"{f['folder']}/{f['path']}" for f in files], "site": site_of(host),
                 "note": f"{W['files_done']} {said}".strip(), **guard}
     agent_api._emit(ctx, "tool", W["emit"].format(n=images.count(len(files)), site=site_of(host)))
+    live_watch.pictures_put(bid, time.time())
     listing_content.uploaded(b, ids, venue=v, page=url.split("#", 1)[0].split("?", 1)[0])
     note = " ".join([*([W["credit"].format(lines=rights._and(f"“{x}”" for x in credit))] if credit else []), W["done"]])
     return {"ok": True, "images": ids, "files": [f["name"] for f in files], "site": site_of(host),

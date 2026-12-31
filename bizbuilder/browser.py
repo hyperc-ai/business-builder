@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import html
 import itertools
 import json
@@ -21,7 +22,7 @@ import weakref
 from concurrent.futures import Future
 from typing import Any
 
-from . import browser_engines, browser_forms, caller, cloud_browser, config, db, events, psl, site_limits
+from . import browser_access, browser_engines, browser_forms, caller, cloud_browser, config, db, events, psl, site_limits
 
 VIEWPORT = {"width": 1280, "height": 900}
 VIEWPORTS = {"desktop": {"width": 1280, "height": 900}, "phone": {"width": 390, "height": 844}}
@@ -103,10 +104,71 @@ SIGNIN_FIELDS_JS = (
     "if (w === 'strong' || (w === 'weak' && pathLike)) return true; "
     "if (w === 'weak' && e.maxLength === 1) ones++; } "
     f"return ones >= {SPLIT_BOXES_MIN}; }}")
+_OTHER_FIELD = (
+    r"comment|review|remark|message|\bnotes?\b|descri|story|title|subject|question|feedback|public|\bbio\b|about|\btags?\b|categor|"
+    r"shop|store|company|business|seller|brand|\bnames?\b|called|call you|nick|handle|user|log ?in|password|phone|mobile|\bcell|\btel\b|"
+    r"e-?mail address|(^|(your|the|my|new|enter|confirm) )e-?mail *[*:]*$|address|street|\bcity\b|\btown\b|state|country|\bzip\b|postal|"
+    r"\burl\b|\bweb ?site\b|\bweb\b|homepage|\blinks?\b|https?:|www\.|search|\bquery\b|\bseek\b|looking for|\bfind\b|price|amount|quantity|"
+    r"budget|\bbid\b|offer|birth|\bage\b|\bdate\b|\bcards?\b|iban|account|\btax\b|\bvat\b|\bssn\b|\bein\b|coupon|voucher|promo|referr|invit|"
+    r"kommentar|nachricht|bemerkung|beschreib|\btitel\b|betreff|frage|\bfirma|gesch[äa]ft|laden|vorname|nachname|\bnamen?\b|benutzer|"
+    r"passwor|kennwort|telefon|handy|mobil|adresse|stra(ß|ss)e|\bort\b|\bstadt\b|\bland\b|\bplz\b|such|preis|betrag|menge|geburt|konto|"
+    r"commentaire|remarque|sujet|boutique|entreprise|\b(pr[ée])?nom\b|t[ée]l[ée]phone|\brue\b|\bville\b|\bpays\b|recherch|\bprix\b|"
+    r"montant|compte|comentario|mensaje|asunto|tienda|empresa|\bnombre|apellido|usuario|contrase|tel[ée]fono|m[óo]vil|direcci|"
+    r"\bcalle\b|ciudad|\bpa[ií]s\b|buscar|precio|importe|cuenta|commento|messaggio|oggetto|negozio|azienda|\bnome\b|cognome|utente|"
+    r"indirizzo|\bvia\b|citt[àa]|\bcerca\b|prezzo|importo|opmerking|bericht|onderwerp|winkel|bedrijf|\bnaam\b|adres|straat|zoek|"
+    r"prijs|rekening|komentarz|wiadomo|sklep|\bimi[ęe]\b|nazw|ulica|miasto|szukaj|\bcena\b|kwota|"
+    r"коммент|сообщен|магазин|\bимя\b|телефон|адрес|поиск|цена|комент|повідом|крамниц|ім.я|пошук|ціна")
+_WAS_SENT = (
+    r"\bcodes?\b|c[oó]digo|codice|\bкод|verif|\bmail|e-?mail|\bsent\b|\bsend|\bsms\b|\btext(ed)?\b|inbox|wrote to|geschickt|gesendet|gesandt|nachricht|postfach|envoy|enviad|"
+    r"enviamos|correo|inviat|posta|verzonden|gestuurd|wys[łl]a|skick|надісла|надсила|пошт|отправ|письм|送信|メール|发送|邮件|이메일")
+_FROM_MAIL = (
+    r"\b(from|in|by) (the|your|our|this|that) (e ?mail|mail|text|sms|inbox|letter)\b|\bwe (just |have |'ve )?(e ?mailed|mailed|sent|texted|wrote)\b|"
+    r"\b(aus|in|per|von) (der |deiner |ihrer |unserer )?(e ?mail|mail|sms)\b|geschickt|gesendet|gesandt|\b(par|dans l[ea']|du|de l.) ?(e ?mail|mail|sms|courriel)\b|"
+    r"envoy[ée]|\b(del|por|en el) correo\b|\benviad|\benviamos\b|\b(dalla|nella|via) (e ?mail|mail)\b|\binviat|\bdo e ?mail\b|\b(uit|in) de (e ?mail|mail)\b|"
+    r"gestuurd|verzonden|\bz (e ?maila|maila)\b|wys[łl]a|\bskicka|из письма|из смс|отправил|з листа|надісла|メールの|送信|邮件中|이메일의")
+_WAS_NAMED = (r"\b(?:sent|mailed|texted|wrote)\s+(?:to\s+)?you\s+(?:an?|the|your|one)\s+(?:(?!e-?mail|mail|message|letter|text)[\p{L}\d-]+\s+){0,2}",
+              r"(?![\p{L}-]|\s+(?:e-?mail|mail|message|letter|text))")
+_NO_NAMES = r"^(e?mails?|messages?|letters?|texts?|link|your|yours|what|with|this|that|here|from|have|enter|type|please|write|give|they|them|when|where)$"
+ONLY_FIELD_JS = (
+    "e => { const w = " + _CODE_SIGNAL_JS + "(e); if (w !== 'no code field' || e.value) return false; "
+    "const t = x => String(x.type || '').toLowerCase(), all = [], roots = [e.ownerDocument]; "
+    "for (let i = 0; i < roots.length; i++) for (const x of roots[i].querySelectorAll('*')) { "
+    "if (x.shadowRoot) roots.push(x.shadowRoot); "
+    "if ((/^(TEXTAREA|SELECT)$/.test(x.tagName) || x.isContentEditable && !x.parentElement?.isContentEditable || "
+    "x.tagName === 'INPUT' && !/^(hidden|submit|button|image|reset|checkbox|radio)$/.test(t(x))) && "
+    "x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden') all.push(x); } "
+    "if (all.length !== 1 || all[0] !== e || t(e) === 'tel') return false; "
+    "const by = String(e.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean).map(i => e.ownerDocument.getElementById(i)); "
+    "let near = ''; for (let p = e, i = 0; p && i < 3 && !near; p = p.parentElement, i++) for (let s = p.previousSibling; s && !near; "
+    "s = s.previousSibling) if (!/^(SCRIPT|STYLE)$/.test(s.nodeName)) near = String(s.textContent || '').trim(); "
+    "const own = [...[...(e.labels || []), ...by].map(x => x ? x.textContent : ''), e.getAttribute('aria-label'), "
+    "e.getAttribute('placeholder'), e.getAttribute('title')].map(x => String(x || '').trim()).filter(Boolean); "
+    "const says = [...(own.length ? own : [near.length <= 80 ? near : '']), e.getAttribute('name'), e.id]"
+    ".map(x => String(x || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_.\\s-]+/g, ' ').trim().toLowerCase()); "
+    f"const other = new RegExp({json.dumps(_OTHER_FIELD)}), sent = new RegExp({json.dumps(_WAS_SENT)}, 'i'), "
+    f"from = new RegExp({json.dumps(_FROM_MAIL)}), none = new RegExp({json.dumps(_NO_NAMES)}), "
+    f"[was, end] = {json.dumps(_WAS_NAMED)}; "
+    "const page = e.ownerDocument.title + ' \\n' + String((e.ownerDocument.body || {}).innerText || ''); "
+    "if (says.some(x => other.test(x)) || !sent.test(page)) return false; "
+    "if (!says.some(x => from.test(x) || (x.match(/\\p{L}{4,}/gu) || []).some(w => !none.test(w) && new RegExp(was + w + end, 'iu').test(page)))) return false; "
+    "return !/^(search|searchbox)$/.test(e.getAttribute('role') || '') && "
+    "!/^(email|tel|name|username|street|address|organi[sz]ation|url|bday|cc-)/i.test(e.getAttribute('autocomplete') || ''); }")
 CODE_FIELD_JS = "e => { const w = " + _CODE_SIGNAL_JS + "(e); return w === 'strong' || w === 'weak' ? 'ok' : w; }"
 CODE_KINDS = ("mailbox", "phone", "totp")
 PROBE_SEL_MAX = 300
 PROBE_TEXT_MAX = 20000
+_OFFER_WORDS = (
+    "anmelden|einloggen|zur anmeldung|zum login|jetzt anmelden|se connecter|connexion|s'identifier|me connecter|"
+    "iniciar sesi[oó]n|inicia sesi[oó]n|acceder|entrar|accedi|entra|iniciar sess[aã]o|fazer login|inloggen|aanmelden|"
+    "zaloguj( si[eę])?|logowanie|logga in|log ind|logg inn|kirjaudu( sis[aä][aä]n)?|p[rř]ihl[aá]sit( se)?|"
+    "bejelentkez[eé]s|bel[eé]p[eé]s|giri[sş]( yap)?|autentificare|увійти|вхід|войти|вход|σύνδεση|ログイン|サインイン|登录|登入|로그인")
+_SIGNOUT_WORDS = (
+    "abmelden|ausloggen|se d[eé]connecter|d[eé]connexion|me d[eé]connecter|cerrar sesi[oó]n|disconnetti|"
+    "terminar sess[aã]o|uitloggen|afmelden|wyloguj( si[eę])?|logga ut|log ud|logg ut|kirjaudu ulos|odhl[aá]sit( se)?|"
+    "kijelentkez[eé]s|[cç][iı]k[iı][sş] yap|deconectare|вийти з акаунт[ау]|выйти из аккаунта|αποσύνδεση|ログアウト|サインアウト|登出|退出登录|로그아웃")
+_WITH_WORDS = (
+    "anmeld|einlogg|weiter|fortfahr|connect|contin|identif|inici|acced|entr|sess|inlogg|aanmeld|doorgaan|verder|zalog|kontynu|"
+    "logga|logg |forts[aä]tt|войти|вход|продолж|увійти|вхід|продовж|続|ログイン|登录|登入|로그인|계속")
 SIGNIN_PROBE_JS = (
     "([pathLike, ssoHosts, selMax, textMax]) => { const sig = " + _CODE_SIGNAL_JS + "; "
     "const fieldsSignin = (" + SIGNIN_FIELDS_JS + ")(pathLike); "
@@ -122,15 +184,21 @@ SIGNIN_PROBE_JS = (
     "const words = e => [e.innerText || '', e.getAttribute('aria-label') || '', e.getAttribute('title') || '', "
     "e.tagName === 'INPUT' && /^(submit|button)$/i.test(e.type || '') ? (e.getAttribute('value') || '') : '']"
     ".join(' ').replace(/\\s+/g, ' ').trim().slice(0, 200); "
-    "const OFFER = /^(hello )?(log ?in|sign ?in)( (here|now|to (your )?account))?$"
-    "|^(log ?in|sign ?in) ?(\\/|or|and|&) ?(register|sign ?up|join|create (an )?account)$"
-    "|^(register|sign ?up|join|create (an )?account) ?(\\/|or|and|&) ?(log ?in|sign ?in)$/; "
-    "const offer = e => [e.innerText || '', e.getAttribute('aria-label') || '', e.getAttribute('title') || '', "
+    "const OFFER = /^(hello )?(log ?(in|on)|sign ?(in|on))( (here|now|to (your )?account))?$"
+    "|^(log ?(in|on)|sign ?(in|on)) ?(\\/|or|and|&) ?(register|sign ?up|join|create (an )?account)$"
+    "|^(register|sign ?up|join|create (an )?account) ?(\\/|or|and|&) ?(log ?(in|on)|sign ?(in|on))$/; "
+    "const ON = /(^|[^a-z])(log|sign)[ -]?on(?![a-z])/i; "
+    f"const OFFER_ANY = /^({_OFFER_WORDS})$/, SIGNOUT_ANY = /^({_SIGNOUT_WORDS})$/, WITH_ANY = /{_WITH_WORDS}/; "
+    "const bare = t => String(t || '').toLowerCase().normalize('NFC').replace(/[\\s\\u00a0]+/g, ' ')"
+    ".replace(/^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$/gu, ''); "
+    "const says = (e, rx) => [e.innerText, e.getAttribute('aria-label'), e.getAttribute('title'), "
+    "e.tagName === 'INPUT' ? e.getAttribute('value') : ''].some(t => t && rx.test(bare(t))); "
+    "const offer = e => says(e, OFFER_ANY) || [e.innerText || '', e.getAttribute('aria-label') || '', e.getAttribute('title') || '', "
     "e.tagName === 'INPUT' ? (e.getAttribute('value') || '') : ''].some(t => OFFER.test(String(t).toLowerCase()"
     ".replace(/[^a-z0-9&\\/ ]+/g, ' ').replace(/\\s+/g, ' ').trim())); "
     "const out = {signin_fields: !!fieldsSignin, password: null, identifier: null, code: null, split: 0, "
     "submit: null, sso: [], sso_start: {}, email_code: false, email_link: false, passkey: false, wallet: false, "
-    "wallet_qr: false, captcha: false, sms: false, links: [], buttons: [], offers: 0, loose: 0, signouts: 0}; "
+    "wallet_qr: false, captcha: false, sms: false, links: [], buttons: [], offer_links: [], offers: 0, loose: 0, signouts: 0, ways: []}; "
     "let ones = [], pwEl = null, codeEl = null, idEl = null; "
     "for (const e of document.querySelectorAll('input')) { const t = String(e.type || '').toLowerCase(); "
     "if (t === 'hidden' || !vis(e) || e.disabled) continue; "
@@ -155,14 +223,16 @@ SIGNIN_PROBE_JS = (
     "const hrefPart = e => { try { const u = new URL(e.getAttribute('href') || '', location.href); "
     "return u.pathname + u.search; } catch (_) { return ''; } }; "
     "for (const e of clicks) { const w = words(e); const m = w.match(SSO); let p = m ? m[2].toLowerCase() : ''; "
+    "const any = !p && w.length <= 45 && WITH_ANY.test(w.toLowerCase()) && w.match(/(^|[^a-z])(google|apple|github|microsoft)([^a-z]|$)/i); "
+    "if (any) p = any[2].toLowerCase(); "
     "if (!p && e.tagName === 'A') { try { const u = new URL(e.href, location.href); "
     "const hp = ssoHosts[u.hostname.toLowerCase()]; if (hp && new RegExp(hp[1]).test(u.pathname || '/')) p = hp[0]; "
     "} catch (_) {} } "
     "if (p) { if (!out.sso.includes(p)) out.sso.push(p); if (!out.sso_start[p]) out.sso_start[p] = sel(e); } "
-    "if (SIGNOUT.test(w) || (e.tagName === 'A' && SIGNOUT_HREF.test(hrefPart(e)))) { out.signouts++; continue; } "
+    "if (SIGNOUT.test(w) || says(e, SIGNOUT_ANY) || (e.tagName === 'A' && SIGNOUT_HREF.test(hrefPart(e)))) { out.signouts++; continue; } "
     "if (!/^https?:/i.test(e.href || 'https:') && e.tagName === 'A') continue; "
-    "if (/log ?in|sign ?in/i.test(w) || (e.tagName === 'A' && /log-?in|sign-?in/i.test(e.getAttribute('href') || ''))) { "
-    "if (p) continue; out.loose++; if (offer(e)) out.offers++; "
+    "if (/log ?in|sign ?in/i.test(w) || ON.test(w) || says(e, OFFER_ANY) || (e.tagName === 'A' && [/log-?in|sign-?in/i, ON].some(rx => rx.test(e.getAttribute('href') || '')))) { "
+    "if (p) continue; out.loose++; if (offer(e)) { out.offers++; if (e.tagName === 'A') out.offer_links.push(e.href); } "
     "if (e.tagName === 'A') out.links.push(e.href); else out.buttons.push(sel(e)); } } "
     "for (const f of document.querySelectorAll('iframe')) { const s = String(f.getAttribute('src') || '').toLowerCase(); "
     "if (/recaptcha|hcaptcha|turnstile|challenges\\.cloudflare\\.com/.test(s)) out.captcha = true; "
@@ -176,10 +246,20 @@ SIGNIN_PROBE_JS = (
     "if (/connect (a |your )?wallet|metamask|phantom/i.test(txt)) out.wallet = true; "
     "if (/wallet ?connect|scan (the )?qr/i.test(txt)) out.wallet_qr = true; "
     "if (/\\btext me\\b|\\bsms\\b|phone number/i.test(txt)) out.sms = true; "
+    "const near = (b, at) => { if (!at) return null; const s = 'form:has(' + at + ') ' + b.tagName.toLowerCase() + "
+    "(b.hasAttribute('type') ? '[type=\"submit\"]' : ':not([type])'); "
+    "try { return s.length <= selMax && document.querySelector(s) === b ? s : null; } catch (_) { return null; } }; "
     "const form = (pwEl || codeEl || idEl || {}).form; "
     "const sub = form ? [...form.querySelectorAll('button, input[type=submit]')].filter(vis)"
     ".find(b => String(b.type || 'submit').toLowerCase() === 'submit') : null; "
-    "out.submit = sub ? sel(sub) : null; "
+    "out.submit = sub ? sel(sub) || near(sub, pwEl ? out.password : codeEl ? out.code : out.identifier) : null; "
+    "const at = form || pwEl || idEl || codeEl || clicks.find(e => Object.values(out.sso_start).includes(sel(e))); "
+    "if (at) { let box = at.closest('form') || at; for (let i = 0; i < 3 && box.parentElement && box.parentElement !== document.body && "
+    "clicks.filter(e => box.parentElement.contains(e)).length <= 12; i++) box = box.parentElement; "
+    "for (const e of clicks) { if (!box.contains(e) || e === sub || out.ways.length >= 6) continue; const w = words(e); "
+    "if (!w || w.length > 60 || Object.values(out.sso_start).includes(sel(e)) && sel(e) || (e.tagName === 'A' && "
+    "!/oauth|openid|saml|sso|auth|connect|login|signin/i.test(e.getAttribute('href') || ''))) continue; "
+    "const s = sel(e); out.ways.push(w + (s ? ' → ' + s : '')); } } "
     "out.links = [...new Set(out.links)].slice(0, 5); out.buttons = out.buttons.filter(Boolean).slice(0, 5); "
     "return out; }")
 CHOOSER_JS = (
@@ -280,6 +360,8 @@ def shown_url(u: Any, business_id: str | None = None) -> str:
 JPEG_QUALITY = 65
 SHOT_COPIES = 20
 EVAL_TIMEOUT_MS = 30000
+ACCESS_IDLE_S = 1800
+COVERED_EVERY_S = 1.5
 CAST_RETRY_S = 60
 WAIT_MAX_S = 30
 PERSIST_EVERY = 20
@@ -300,14 +382,9 @@ STUCK_KILL_GRACE_S = 30
 WATCH_EVERY_S = 5
 ROBOT_USE_KEEP_S = 3600
 ROBOT_WHILE_HUMAN = {"control", "tabs", "handoff"}
-PAYMENT_HOSTS = ["stripe.com", "stripe.network", "paypal.com", "paypalobjects.com", "braintreegateway.com",
-                 "braintree-api.com", "adyen.com", "checkout.com", "klarna.com", "afterpay.com", "squareup.com",
-                 "commerce.coinbase.com", "pay.coinbase.com", "authorize.net", "2checkout.com", "paddle.com",
-                 "mollie.com", "worldpay.com"]
-CARD_AUTOCOMPLETE = {"cc-number", "cc-exp", "cc-exp-month", "cc-exp-year", "cc-csc", "cc-name", "cc-type",
-                     "cc-given-name", "cc-family-name"}
-CARD_NAME_RE = re.compile(r"^(card[-_]?number|cardnumber|cc[-_]?(num|number|exp|csc|cvc)|cvc|cvv|cvc2|cvv2|csc)$",
-                          re.I)
+PAYMENT_HOSTS: list[str] = []
+CARD_AUTOCOMPLETE: set[str] = set()
+CARD_NAME_RE = re.compile(r"(?!x)x", re.I)
 PAY_CHECK_TTL_S = 120
 
 
@@ -406,6 +483,8 @@ HANDOFF_PIN_S = 600
 PARKED_S = 1800
 _refused: dict[str, str] = {}
 _pinned: dict[str, float] = {}
+_handed_by: dict[str, str] = {}
+_shared: set[str] = set()
 _parked: dict[str, dict] = {}
 SWEEP_S = 30
 _clock = threading.RLock()
@@ -413,6 +492,7 @@ _control: dict[str, dict] = {}
 _robot_use: dict[str, dict[str, float]] = {}
 _use_lock = threading.Lock()
 _pay_mode: dict[str, dict] = {}
+_pay_ended: dict[str, dict] = {}
 _site_guard: dict[str, dict] = {}
 _pay_lock = threading.Lock()
 _backends: dict[str, dict] = {}
@@ -427,6 +507,7 @@ RECOVER_EVERY_S = 2.0
 _tries: dict[str, dict] = {}
 LINK_LOCK_WAIT_S = 10.0
 MEMBER_RETRY_S = 3.0
+_marked: dict[str, browser_access.Marks] = {}
 _page_url: dict[str, str] = {}
 _member_tabs: dict[str, tuple[list[str], bool]] = {}
 _own: dict[str, "weakref.WeakSet"] = {}
@@ -914,12 +995,19 @@ def robot_may(cmd: str, bid: str | None) -> tuple[bool, str]:
 
 
 
+def _covered(bid: str) -> bool:
+    return bid in _marked and not _human(bid)
+
+
 def _publish(bid: str, jpeg: bytes, w: int | None, h: int | None, url: str, title: str | None, source: str) -> dict:
+    m = _marked.get(bid)
+    if m is not None:
+        url, title = m.text(url), title if title is None else m.text(title)
     with _cv:
         prev = _frames.get(bid)
         f = {"seq": (prev["seq"] if prev else 0) + 1, "jpeg": jpeg, "w": w or VIEWPORT["width"],
              "h": h or VIEWPORT["height"], "url": url, "title": title if title is not None else (prev or {}).get("title", ""),
-             "ts": time.time(), "source": source}
+             "ts": time.time(), "source": source, **({"bare": bid} if m is not None and source != "covered" else {})}
         _frames[bid] = f
         _cv.notify_all()
         return f
@@ -930,7 +1018,7 @@ def frame_meta(bid: str) -> dict | None:
     if not f:
         return None
     st = _stack_meta.get(bid) or {}
-    return {**{k: v for k, v in f.items() if k != "jpeg"}, "depth": int(st.get("depth") or 1),
+    return {**{k: v for k, v in f.items() if k not in ("jpeg", "bare")}, "depth": int(st.get("depth") or 1),
             "can_done": bool(st.get("can_done"))}
 
 
@@ -941,10 +1029,16 @@ def stack_meta(bid: str) -> dict:
 
 
 def _shown(f: dict | None, after: int = -1) -> dict | None:
-    return f if f and f["seq"] > after and f.get("jpeg") is not None else None
+    return f if f and f["seq"] > after and f.get("jpeg") is not None and not _bare(f) else None
+
+
+def _bare(f: dict) -> bool:
+    return bool(f.get("bare")) and _covered(f["bare"])
 
 
 def _cast_down(bid: str) -> bool:
+    if _covered(bid):
+        return True
     t = _cast_failed.get(bid)
     if t is None:
         return False
@@ -964,8 +1058,10 @@ def _try_cast_sync(bid: str) -> None:
 
 
 def _need_snap(bid: str, f: dict | None, after: int) -> bool:
-    if f is None:
+    if f is None or _bare(f):
         return True
+    if _covered(bid):
+        return time.time() - f["ts"] > COVERED_EVERY_S
     if _cast_down(bid):
         return time.time() - f["ts"] > 0.5
     return time.time() - f["ts"] > 30 and after >= f["seq"]
@@ -1033,8 +1129,37 @@ async def next_frame(bid: str, after: int = 0, timeout: float = 8.0) -> dict | N
 
 
 ELEMENTS_JS = """() => {
-  const sel = 'a,button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[onclick],[tabindex]';
+  const sel = 'a,button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[onclick],[tabindex]';
   const out = []; const seen = new Set();
+  // what a field or button is called for the other commands: a selector that finds it alone, never a guess
+  const one = s => { try { return document.querySelectorAll(s).length === 1; } catch (e) { return false; } };
+  const plain = el => (el.textContent || '').replace(/\\s+/g, ' ').trim();
+  let said = null;
+  const words = el => {                      // (a button with no id and no name: its words, when only it has them)
+    const t = plain(el);
+    if (!t || t.length > 60 || /["\\\\]/.test(t) || !/^(BUTTON|SUMMARY)$/.test(el.tagName) && !/^(button|tab|menuitem|option)$/.test(el.getAttribute('role') || '')) return {};
+    if (!said) {                             // (read once: a long page has thousands of elements)
+      said = new Map();
+      for (const x of document.querySelectorAll('body *')) {
+        if (x.childElementCount > 5 || /^(SCRIPT|STYLE)$/.test(x.tagName)) continue;
+        const w = plain(x); if (w && w.length <= 60) (said.get(w) || said.set(w, []).get(w)).push(x);
+      }
+    }
+    return (said.get(t) || []).some(x => !x.contains(el) && !el.contains(x)) ? {} : {selector: `text="${t}"`};
+  };
+  const named = el => {                      // (a box is known by its label on the page, not by its name in the form)
+    const l = !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? '' : [...(el.labels || [])].map(x => x.innerText || '').join(' ').replace(/\\s+/g, ' ').trim().slice(0, 480);
+    return l ? {label: l} : {};
+  };
+  const at = el => {
+    if (!/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName) && !el.isContentEditable) return words(el);
+    const tag = el.tagName.toLowerCase(), q = v => '"' + v.replace(/["\\\\]/g, '\\\\$&') + '"';
+    const id = el.getAttribute('id') || '', name = el.getAttribute('name') || '', val = el.getAttribute('value') || '';
+    const pick = /^(radio|checkbox|submit)$/.test(el.type || '') && val.length <= 60 && val;
+    const s = [id.length <= 100 && id && '#' + CSS.escape(id), name.length <= 100 && name && `${tag}[name=${q(name)}]`,
+               name && pick && `${tag}[name=${q(name)}][value=${q(val)}]`].find(x => x && one(x));
+    return s ? {selector: s} : words(el);
+  };
   for (const el of document.querySelectorAll(sel)) {
     if (seen.has(el)) continue; seen.add(el);
     const r = el.getBoundingClientRect();
@@ -1043,7 +1168,7 @@ ELEMENTS_JS = """() => {
     if (st.visibility === 'hidden' || st.display === 'none' || +st.opacity === 0) continue;
     const t = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') ||
                el.getAttribute('name') || el.getAttribute('alt') || '').replace(/\\s+/g, ' ').trim().slice(0, 480);
-    out.push({tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', text: t,
+    out.push({tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', text: t, ...at(el), ...named(el),
               href: el.tagName === 'A' ? (el.getAttribute('href') || '').slice(0, 600) : '',
               x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
               w: Math.round(r.width), h: Math.round(r.height)});
@@ -1051,6 +1176,8 @@ ELEMENTS_JS = """() => {
   }
   return out;   // never field values
 }"""
+ELEMENTS_NAMED_JS = "() => { const nameOf = (() => {" + browser_forms._LIB + " return sel; })(); return (" + ELEMENTS_JS.replace(
+    "...at(el), ...named(el)", "...named(el), selector: nameOf(el)") + ")(); }"
 
 
 EVAL_CHECK_JS = r"""(g) => {
@@ -1117,7 +1244,7 @@ PAY_READ_JS = """() => {
   const num = s => { const m = String(s || '').replace(/,/g, '').match(/-?\\d+(?:\\.\\d+)?/); return m ? parseFloat(m[0]) : null; };
   const out = {url: location.href, title: document.title};
   out.guest_form = !!document.querySelector('input[name=auth]');
-  out.terms_box = !!document.querySelector('form input[name=accept_terms]');
+  out.terms_box = !!document.querySelector('form input[name=accept_terms]:not(:checked)');   // (a ticked one: a click would untick it)
   out.code_field = !!document.querySelector('input[name=promocode]');
   out.not_your_cart = all('h2').some(h => /^Not your cart/i.test(txt(h)));
   out.pills = all('.pill').map(txt).slice(0, 40);
@@ -1416,6 +1543,37 @@ def eval_guard(bid: str) -> dict:
     return {"near": near, "pay": list(PAYMENT_HOSTS), "tokens": sorted(CARD_AUTOCOMPLETE)}
 
 
+EVAL_ITEMS = 1_000_000
+
+
+def no_loops(v: Any) -> Any:
+    path: set[int] = set()
+    sizes: dict[int, float] = {}
+
+    def size(x: Any, deep: int = 0) -> float:
+        if not isinstance(x, (dict, list)):
+            return 1
+        if id(x) in path or deep > 200:
+            return float("inf")
+        if id(x) not in sizes:
+            path.add(id(x))
+            n = 1 + sum(size(y, deep + 1) for y in (x.values() if isinstance(x, dict) else x))
+            path.discard(id(x))
+            sizes[id(x)] = n
+        return sizes[id(x)]
+
+    seen: set[int] = set()
+
+    def once(x: Any, deep: int = 0) -> Any:
+        if not isinstance(x, (dict, list)):
+            return x
+        if id(x) in seen or deep > 50:
+            return "(this object again)"
+        seen.add(id(x))
+        return {k: once(y, deep + 1) for k, y in x.items()} if isinstance(x, dict) else [once(y, deep + 1) for y in x]
+    return once(v) if size(v) > EVAL_ITEMS else v
+
+
 def eval_checked(js: str, g: dict) -> str:
     src = js.strip()
     if re.match(r"^(async)?\s*function(\s|\()", src):
@@ -1485,6 +1643,10 @@ ACCOUNT_PATHS = {"github.com": r"^/(settings|organizations/[^/]+/settings|[^/]+/
                                     r"(/raw(/[^/]+){0,2}|/revisions|/[0-9a-f]{40}"
                                     r"|/archive/[0-9a-f]{7,40}\.(zip|tar\.gz)|\.(js|json))?/?$)",
                  "script.google.com": r"^/(?!macros/|a/macros/|a/[^/]+/macros/)"}
+DEVELOPER_PAGES = {"console.cloud.google.com": r"^/", "portal.azure.com": r"^/", "entra.microsoft.com": r"^/",
+                   "app.fastmail.com": r"^/(login|settings/security/tokens)(/|$)",
+                   "github.com": r"^/(settings|organizations/[^/]+/settings)/"
+                                 r"(developers|apps|applications|installations|tokens|personal-access-tokens)(/|$)"}
 FRAME_ACCOUNT = {"docs.google.com": r"^/picker(/|$)", "drive.google.com": r"^/picker(/|$)"}
 FRAME_EMBEDS = {"calendar.google.com": (r"^/calendar/((u|b)/\d+/)?(html)?embed/?$",
                                        r"(?i)^[^@\s/]+@group\.(v\.)?calendar\.google\.com$")}
@@ -1517,21 +1679,23 @@ CONSENT_PROBE_JS = (
     " pgid: String(c.pgid || c.sPageId || ''), post: String(c.urlPost || '').split('?')[0]}; }")
 ACCOUNT_CMDS = {"click", "mouse", "press", "key", "keys", "type", "eval", "drag", "wheel", "wait", *READ_CMDS,
                 *browser_forms.ACTS}
-CONSENT_CMDS = {"click", "mouse", "press", "key", "keys", "type", "eval", "drag", *browser_forms.ACTS}
-CONSENT_READS = 3
-CONSENT_REREAD_S = 0.5
 GATE_EVENT_S = 3600
 WORDS = {
+    "click_matches": "{n} elements fit this selector, and one was pressed (`pressed`). Meant another? Name it more exactly: "
+                     "its id, or text=…",
+    "pay_ended": "this pay robot's run has ended: do nothing more — end your turn",
     "picture_none": "this selector matches no picture (an <img>, or something with one in it)",
     "picture_loading": "the page has not loaded this picture yet: scroll to it (`hcb browser scroll`), then save it",
     "picture_other": "the page shows another picture there now: run it again",
     "picture_gone": "the browser does not hold this picture's file any more: load the page again (`hcb browser reload`), "
                     "then save it at once",
     "picture_big": "the picture is larger than {mb} MB",
+    "type_cut": "the field took only the first {n} of {all} characters: that is its limit. Type a shorter text, or in parts where it "
+                "takes several",
+    "handed_tab": "The page the robot asks you about is in front again. Look at it, then press once more.",
     "account_page": "refused: {host} is a provider's account page (the member's mail, files, calendar, code or "
                     "settings) — a robot never opens or reads one: go back (`hcb browser back`) or open another page; "
                     "for what it shows, ask the member (`hcb blocked --reason need_user`)",
-    "consent": "refused: a provider's consent screen is the member's — `hcb browser handoff --reason \"allow {site}\"`",
     "provider_eval": "refused: {host} is a provider's sign-in or account host — a robot runs no script there (click, "
                      "type and read its pages instead)",
     "sso_exact": "refused: the field is on {host}, but “{name}” is typed only on {provider}'s sign-in page "
@@ -1562,13 +1726,24 @@ WORDS = {
 }
 
 
-def account_page(url: str | None) -> str:
+def developer_page(url: str | None, access_site: str) -> bool:
+    """One of DEVELOPER_PAGES, for the robot of an access job at that very company (`access_site`)."""
+    from . import connect_oauth
+    u = urllib.parse.urlsplit(str(url or ""))
+    host = (u.hostname or "").rstrip(".").lower()
+    return bool(access_site and host in DEVELOPER_PAGES and re.match(DEVELOPER_PAGES[host], u.path or "/")
+                and connect_oauth.belongs(f"https://{host}/", access_site))
+
+
+def account_page(url: str | None, access_site: str = "") -> str:
     try:
         u = urllib.parse.urlsplit(str(url or ""))
         host = (u.hostname or "").rstrip(".").lower()
     except ValueError:
         return ""
     if not host or u.scheme not in ("http", "https"):
+        return ""
+    if developer_page(url, access_site):
         return ""
     if host in ACCOUNT_HOSTS or host.endswith(ACCOUNT_SUFFIXES):
         return "" if _consent_rules(url)[1] else host
@@ -1617,15 +1792,15 @@ def frame_account(url: str | None) -> str:
     return host if rx and re.match(rx, u.path or "/") else ""
 
 
-def page_account(pg) -> str:
+def page_account(pg, access_site: str = "") -> str:
     try:
-        if h := account_page(pg.url):
+        if h := account_page(pg.url, access_site):
             return h
         for fr in pg.frames:
             if h := frame_account(fr.url):
                 return h
     except Exception:
-        return account_page(getattr(pg, "url", ""))
+        return account_page(getattr(pg, "url", ""), access_site)
     return ""
 
 
@@ -1664,26 +1839,14 @@ def consent_url(url: str | None) -> str:
     return _consent_rules(url)[0]
 
 
-def consent_page(url: str | None, text: Any = None, *, act: bool = False) -> str:
+def consent_page(url: str | None, text: Any = None) -> str:
     host, by_url, texts = _consent_rules(url)
     if not host or by_url:
         return host
-    tries = CONSENT_READS if act and callable(text) else 1
-    t: Any = None
-    for n in range(tries):
-        if n:
-            time.sleep(CONSENT_REREAD_S)
-        try:
-            t = text() if callable(text) else text
-        except Exception:
-            if n + 1 < tries:
-                continue
-            return host if act or any(closed for _trx, closed, _en in texts) else ""
-        if act and t is not None and not str(t.get("text") or "" if isinstance(t, dict) else t).strip():
-            if n + 1 < tries:
-                continue
-            return host
-        break
+    try:
+        t = text() if callable(text) else text
+    except Exception:
+        return host if any(closed for _trx, closed, _en in texts) else ""
     return host if t is None or _consent_shown(t, texts) else ""
 
 
@@ -1718,13 +1881,15 @@ def consent_probe(fr: Any) -> dict:
 
 _SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 _aborts: dict[str, list[str]] = {}
-_NOT_A_LOGIN = ("auth", "accept_terms", "password2", "display_name")
 
 
 def pay_mode(bid: str, state: dict | None) -> None:
     with _pay_lock:
         if state is None:
             _pay_mode.pop(bid, None)
+            return
+        over = _pay_ended.get(bid)
+        if over and over["run_id"] == state.get("run_id"):
             return
         cur = _pay_mode.get(bid) or {}
         keep = {k: cur[k] for k in ("ok", "aborted", "posted", "stale") if k in cur
@@ -1739,7 +1904,20 @@ def end_pay_mode(bid: str, run_id: str | None) -> dict | None:
         if not pm or not run_id or pm.get("run_id") != run_id:
             return None
         _pay_mode.pop(bid, None)
+        _pay_ended[bid] = {"run_id": run_id, "host": pm.get("host"), "pay_rx": pm["pay_rx"], "live": True}
         return {"posted": pm.get("posted"), "ok": pm.get("ok")}
+
+
+def _pay_over(bid: str, run_id: str | None) -> bool:
+    """A robot's or the member's command is about to run on this business's browser (the worker): True when it is the ended pay robot's own (never run)."""
+    with _pay_lock:
+        over = _pay_ended.get(bid)
+        if not over:
+            return False
+        if run_id and run_id == over["run_id"]:
+            return True
+        over["live"] = False
+        return False
 
 
 def pay_checked(bid: str, run_id: str, page_path: str, sig: str) -> None:
@@ -1785,11 +1963,11 @@ def site_guard(bid: str, state: dict | None) -> None:
 
 def guard_pattern(bid: str) -> re.Pattern:
     hosts = "|".join(re.escape(h.lower()) for h in PAYMENT_HOSTS)
-    parts = [rf"^[a-z][a-z0-9+.-]*://(?:[^/?#@]*@)?(?:[^/?#:@]*\.)?(?:{hosts})(?::\d+)?(?:[/?#]|$)"]
+    parts = [rf"^[a-z][a-z0-9+.-]*://(?:[^/?#@]*@)?(?:[^/?#:@]*\.)?(?:{hosts})(?::\d+)?(?:[/?#]|$)"] if hosts else []
     sg = _site_guard.get(bid)
     if sg:
         parts.append(sg["js"])
-    return re.compile("|".join(f"(?:{p})" for p in parts), re.I)
+    return re.compile("|".join(f"(?:{p})" for p in parts) if parts else r"(?!x)x", re.I)
 
 
 def _maybe_posted(bid: str, why: str) -> None:
@@ -1815,6 +1993,13 @@ def _human(bid: str) -> bool:
         return bool(c and c["who"] == "human")
 
 
+def _pay_cmd(bid: str) -> bool:
+    """The worker still runs a pay robot's own command on this browser (its run ended or not): what the page sends meanwhile is that robot's, also when the member took the browser while its click waited."""
+    d = _doing
+    run = d.get("run") if d.get("bid") == bid else None
+    return bool(run) and run in ((_pay_mode.get(bid) or {}).get("run_id"), (_pay_ended.get(bid) or {}).get("run_id"))
+
+
 def _fields(body: str) -> dict[str, list[str]]:
     return urllib.parse.parse_qs(body or "", keep_blank_values=True)
 
@@ -1830,12 +2015,8 @@ def _pay_post_refusal(pm: dict, body: str, path: str) -> str | None:
     want = str(pm.get("code") or "")
     if not want or not secrets.compare_digest(code.encode(), want.encode()):
         return "the checkout code field does not hold the Vault's checkout code"
-    if any(_one(form, k) for k in ("number", "exp", "cvc", "cardnumber", "cvv")):
-        return "the form carries card data"
     if "auth" in form or _one(form, "password") or _one(form, "email"):
         return "it is the page's register-or-log-in form (the robot logs in on the login page only)"
-    if "accept_terms" in form:
-        return "it ticks a terms box (new terms are the member's to accept)"
     ok = pm.get("ok") or {}
     if not ok and pm.get("stale"):
         return f"the cart may have changed since the app's pay check ({pm['stale']}) — nothing was paid"
@@ -1847,10 +2028,8 @@ def _pay_post_refusal(pm: dict, body: str, path: str) -> str | None:
 
 
 def _login_refusal(pm: dict, body: str) -> str | None:
-    """Why the pay robot's POST to the site's login page is aborted (A3: the Vault's account, a plain login), or None."""
+    """Why the pay robot's POST to the site's login page is aborted (A3: the Vault's account), or None."""
     form = _fields(body)
-    if any(k in form for k in _NOT_A_LOGIN):
-        return "it is not the site's plain login form (it opens an account or accepts terms)"
     want = str(pm.get("user") or "").strip().lower()
     got = (_one(form, "email") or _one(form, "username")).lower()
     if not want:
@@ -1858,6 +2037,20 @@ def _login_refusal(pm: dict, body: str) -> str | None:
     if got != want:
         return "it logs in to another account than the Vault login's"
     return None
+
+
+def _plain_path(path: str) -> str:
+    return re.sub(r"/{2,}", "/", urllib.parse.unquote(path)).rstrip("/") or "/"
+
+
+def _tab_nav(request: Any) -> bool:
+    """A request that takes a whole tab to another page — not one of a frame in it (a CAPTCHA's)."""
+    if not request.is_navigation_request():
+        return False
+    try:
+        return request.frame.parent_frame is None
+    except Exception:
+        return True
 
 
 def _guard_refusal(bid: str, url: str, method: str, nav: bool, body: str) -> str | None:
@@ -1870,20 +2063,24 @@ def _guard_refusal(bid: str, url: str, method: str, nav: bool, body: str) -> str
     if payment_host(host):
         return f"a payment processor ({host})" if pm or nav else None
     if pm:
-        if not same_site(host, pm.get("host")):
-            if nav:
-                return f"a page off {pm.get('host')} ({host})"
-            return f"a request off {pm.get('host')} that sends data ({host})" if method not in _SAFE_METHODS else None
+        if not near_site(host, pm.get("host")):
+            return f"a page off {pm.get('host')} ({host})" if nav else None
         if method in _SAFE_METHODS:
             return None
         if pm.get("login_path") and path.rstrip("/") == str(pm["login_path"]).rstrip("/"):
             return _login_refusal(pm, body)
-        if pm["pay_rx"].search(path):
+        if pm["pay_rx"].search(_plain_path(path)):
             why = _pay_post_refusal(pm, body, path)
             if why is None:
                 pm["posted"] = {"at": time.time(), "path": path}
             return why
-        return f"the pay robot sends only the site's login form and the checked pay form (not {path})"
+        if pm.get("other_pay_re") and re.search(pm["other_pay_re"], _plain_path(path)):
+            return f"it pays something else than the cart the app checked ({path})"
+        return None
+    over = _pay_ended.get(bid)
+    if over and over["live"] and method not in _SAFE_METHODS and near_site(host, over["host"]) and \
+            over["pay_rx"].search(_plain_path(path)):
+        return "the pay robot's run had ended: its pay form was not sent"
     sg = _site_guard.get(bid)
     if sg and method not in _SAFE_METHODS and near_site(host, sg["host"]) and sg["rx"].search(path):
         return (f"only the member sends this form on {sg['host']} (a payment, new terms, a grant, a top-up) — or the "
@@ -1926,11 +2123,11 @@ def _guard_route(bid: str):
     def handle(route, request) -> None:
         why = None
         try:
-            if not _human(bid) and _robots_request(bid, request):
+            if (not _human(bid) or _pay_cmd(bid)) and _robots_request(bid, request):
                 method = str(request.method or "GET").upper()
                 body = (request.post_data_buffer or b"").decode("utf-8", "replace") if method not in _SAFE_METHODS \
                     else ""
-                nav = request.is_navigation_request()
+                nav = _tab_nav(request)
                 with _pay_lock:
                     why = _guard_refusal(bid, request.url, method, nav, body)
                     if why:
@@ -2020,11 +2217,11 @@ def _close_probes(why: str = "") -> int:
 
 
 
-def _mark(bid: str | None, cmd: str = "") -> int:
+def _mark(bid: str | None, cmd: str = "", run: str | None = None) -> int:
     """The worker starts a piece of work on one business's browser (a command, a close, its upkeep) — or, None, ends it: what the watchdog sees, and since when."""
     global _doing
     n = next(_marks)
-    _doing = {"bid": bid, "cmd": cmd, "since": time.time(), "n": n, "t": threading.get_ident()} if bid else {}
+    _doing = {"bid": bid, "cmd": cmd, "run": run, "since": time.time(), "n": n, "t": threading.get_ident()} if bid else {}
     return n
 
 
@@ -2209,6 +2406,7 @@ def _worker() -> None:
     who_now = ["robot"]
     cls_now: list = [None]
     run_now: list = [None]
+    access_now = [""]
     cmd_now = [""]
     based: dict[str, tuple[Any, Any]] = {}
     pages: dict[str, Any] = {}
@@ -2245,6 +2443,9 @@ def _worker() -> None:
     lost_now: dict[str, bool] = {}
     blind_why: dict[str, str] = {}
     cur_gone: dict[str, tuple] = {}
+    run_tab: dict[str, dict[str, Any]] = {}
+    tab_by: dict[str, str] = {}
+    returns: dict[str, browser_access.Return] = {}
 
     def on_429(bid: str, url: str, status: int, retry_after: Any) -> None:
         try:
@@ -2326,6 +2527,66 @@ def _worker() -> None:
         if RUNG_RANK.get(need, 0) > RUNG_RANK.get(rung, 0):
             rung = need
         return rung
+
+    def claimed(bid: str, p, but: str | None) -> bool:
+        """Another robot that is still at work, not run `but`, works in tab `p`."""
+        rids = {r for r, q in (run_tab.get(bid) or {}).items() if q is p and r != but}
+        return bool(rids) and robot_used(bid, ROBOT_USE_KEEP_S, skip=lambda r: r not in rids)
+
+    def own_tab(bid: str, cmd: str, rid: str | None) -> None:
+        cur = pages.get(bid)
+        if not rid or bid not in contexts or bid in _pay_mode or cur is None:
+            return
+        mine, by = run_tab.setdefault(bid, {}), tab_by.get(bid)
+        own = mine.get(rid)
+        if by and by != rid:
+            _shared.add(bid)
+            mine[by] = cur
+            if own is not None and own.is_closed():
+                own = opener_of(bid, own)
+                if own is None and claimed(bid, cur, rid):
+                    pages[bid] = mine[rid] = new_page(bid)
+                    tab_by[bid] = rid
+                    tab_closed(bid, None, False)
+                    return
+            if own is not None and own is not cur and ours(bid, own):
+                pages[bid] = own
+                track(bid, own)
+                front(bid, own)
+        if cmd == "open" and claimed(bid, pages[bid], rid):
+            free = None if pinned(bid) else next((p for p in mine.values() if not p.is_closed() and ours(bid, p) and
+                                                  not claimed(bid, p, None)), None)
+            pages[bid] = free or new_page(bid)
+            mine[rid] = pages[bid]
+        tab_by[bid] = rid
+
+    def keep_tab(bid: str, cmd: str, rid: str | None) -> None:
+        """After a robot's command: the tab it is in now is its own, unless another one works there and it only looked."""
+        p, mine = pages.get(bid), run_tab.setdefault(bid, {})
+        if not rid or p is None or bid not in contexts:
+            return
+        for r in [r for r, q in mine.items() if r != rid and q.is_closed() and opener_of(bid, q) is None and not robot_used(
+                bid, ROBOT_USE_KEEP_S, skip=lambda x, r=r: x != r)]:
+            mine.pop(r)
+        if mine.get(rid) is p or cmd in ("tab", "tab_new") or not claimed(bid, p, rid):
+            mine[rid] = p
+            tab_by[bid] = rid
+        else:
+            tab_by[bid] = next((r for r, q in mine.items() if q is p), rid)
+
+    def asked_tab(bid: str, cmd: str) -> None:
+        """Before the member's command, or a look at the page for them: the tab of the robot that handed it over."""
+        p = (run_tab.get(bid) or {}).get(_handed_by.get(bid) or "")
+        cur = pages.get(bid)
+        if p is None or p is cur or p.is_closed() or bid not in contexts or not ours(bid, p) or \
+                tab_by.get(bid) == _handed_by.get(bid):
+            return
+        if by := tab_by.get(bid):
+            run_tab[bid][by] = cur
+        pages[bid], tab_by[bid] = p, _handed_by[bid]
+        front(bid, p)
+        if cmd in BLIND_CMDS:
+            raise Temporary(WORDS["handed_tab"])
 
     def follow(bid: str, p) -> None:
         if bid in restoring:
@@ -3201,6 +3462,9 @@ def _worker() -> None:
                 pass
 
     def cast_start(bid: str) -> None:
+        if _covered(bid):
+            cast_stop(bid)
+            return
         pg = page_for(bid)
         cur = casts.get(bid)
         if cur and cur[0] is pg and not pg.is_closed():
@@ -3213,6 +3477,8 @@ def _worker() -> None:
                 cdp.send("Page.screencastFrameAck", {"sessionId": p["sessionId"]})
             except Exception:
                 pass
+            if _covered(bid):
+                return
             md = p.get("metadata") or {}
             dw, dh = int(md.get("deviceWidth") or 0), int(md.get("deviceHeight") or 0)
             if dw > 0 and dh > 0 and pg in vsz:
@@ -3236,6 +3502,15 @@ def _worker() -> None:
 
     def snap(bid: str) -> dict:
         pg = page_for(bid)
+        if _covered(bid) and not chrome_blank(bid, pg):
+            vw = size_of(bid, pg)
+            try:
+                jpeg = forms.shoot(pg, marks_of(bid, {}), [{"type": "jpeg", "quality": JPEG_QUALITY}])[0]
+            except Exception:
+                jpeg = browser_access.black(vw["width"], vw["height"])
+            titles[bid] = title_of(pg, bid)
+            f = _publish(bid, jpeg, vw["width"], vw["height"], pg.url, titles[bid], "covered")
+            return {k: v for k, v in f.items() if k != "jpeg"}
         if chrome_blank(bid, pg):
             vw, (jpeg,) = blank_view(bid, pg, ({"format": "jpeg", "quality": JPEG_QUALITY},))
         else:
@@ -3243,7 +3518,7 @@ def _worker() -> None:
             jpeg = None
         titles[bid] = title_of(pg, bid)
         f = _publish(bid, jpeg or pg.screenshot(type="jpeg", quality=JPEG_QUALITY), vw["width"], vw["height"],
-                     pg.url, titles[bid], "screenshot")
+                     pg.url, titles[bid], "covered" if jpeg and _covered(bid) else "screenshot")
         return {k: v for k, v in f.items() if k != "jpeg"}
 
     def save_session(bid: str) -> None:
@@ -3393,7 +3668,7 @@ def _worker() -> None:
                 contexts[bid].unroute(cur[0], cur[1])
             except Exception:
                 pass
-        on = bid in _pay_mode
+        on = bid in _pay_mode or _pay_cmd(bid)
         if on and bid not in routed:
             fn = _guard_route(bid)
             contexts[bid].route("**/*", fn)
@@ -3448,30 +3723,317 @@ def _worker() -> None:
         if pg is None or pg.is_closed():
             return
         url = pg.url
-        if cmd in ACCOUNT_CMDS and (h_ := page_account(pg)):
+        if cmd in ACCOUNT_CMDS and (h_ := page_account(pg, access_now[0])):
             raise ValueError(WORDS["account_page"].format(host=h_))
         if cmd == "eval" and (h_ := provider_host(url)):
             raise ValueError(WORDS["provider_eval"].format(host=h_))
-        if cmd in CONSENT_CMDS and (h_ := consent_page(url, lambda: consent_probe(pg), act=True)):
-            op = back_of(bid, pg)
-            try:
-                asked = site(host_of(op.url)) if op is not None else ""
-            except Exception:
-                asked = ""
-            raise ValueError(WORDS["consent"].format(site=asked or "the site"))
 
-    def click_checked(bid: str, pg, sel: str, a: dict) -> None:
+    def uncovered(pg, el) -> bool:
+        """A notice over the sign-in's button is taken away first (browser_forms.clear_way)."""
+        try:
+            return browser_forms.clear_way(pg, el)
+        except Exception:
+            return True
+
+    def push(el, free: bool, timeout: int) -> None:
+        """The sign-in's own button pressed."""
+        if free:
+            el.click(timeout=timeout)
+        else:
+            el.dispatch_event("click")
+
+    def pressed(pg, sel: str, el, a: dict) -> dict:
+        try:
+            said = str(el.evaluate("e => (e.innerText || e.value || e.getAttribute('aria-label') || e.getAttribute('title') || '')"
+                                   ".replace(/\\s+/g, ' ').trim().slice(0, 480)") if el.evaluate(
+                "e => !/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || /^(submit|button|reset)$/i.test(e.type || '')") else "")
+            n = len(pg.query_selector_all(sel))
+        except Exception:
+            return {}
+        said = browser_forms.hide_of(a).cut(said, 80, 480) if said else ""
+        return {**({"pressed": said} if said else {}), **({"matches": n, "note": WORDS["click_matches"].format(n=n)} if n > 1 else {})}
+
+    def by_words(pg, sel: str, el):
+        """What `text=WORDS` means when several things on the page hold these words: the visible button or link that says exactly them, before a hint that only mentions them."""
+        if not sel.startswith("text="):
+            return el
+        try:
+            for x in pg.query_selector_all(sel)[:50]:
+                if x.is_visible() and x.evaluate(
+                        "(e, t) => { const c = e.closest('a,button,summary,label,input,[role=button],[role=link],[role=tab],"
+                        "[role=menuitem],[role=option],[onclick]'), n = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();"
+                        " return !!c && n(c.innerText || c.value) === n(t); }", sel[5:].strip().strip("\"'")):
+                    return x
+        except Exception:
+            pass
+        return el
+
+    def marks_of(bid: str, a: dict) -> browser_access.Marks | None:
+        m = _marked.get(bid)
+        if a.get("marks"):
+            from . import connections
+            if not connections.offered():
+                raise ValueError(browser_access.words("off"))
+            if m is None:
+                m = _marked[bid] = browser_access.Marks()
+                cast_stop(bid)
+            m.used = time.time()
+        elif m is not None and bid not in contexts and time.time() - m.used > ACCESS_IDLE_S:
+            _marked.pop(bid, None)
+            return None
+        if m is not None:
+            m.way, m.dots = forms._way, not on_member(bid)
+            if a.get("mask"):
+                m.mask = browser_forms.Hide(a["mask"])
+        return m
+
+    def closed_guard(bid: str, cmd: str, a: dict, res: Any = None) -> Any:
+        from . import connections
+        if not connections.offered() or not (at := connections.closed_pages(bid)):
+            return res
+        pg = pages.get(bid) if bid in contexts else None
+        live = pg is not None and not pg.is_closed()
+        if res is None:
+            urls = [a.get("url")] if cmd in ("open", "tab_new") else \
+                [f.url for f in pg.frames] if live and (cmd in ACCOUNT_CMDS or cmd == "nav" and a.get("op") == "reload") else []
+        elif cmd == "tabs" and isinstance(res, dict):
+            return {**res, "tabs": [{**t, "url": f"https://{host_of(t.get('url'))}/", "title": ""}
+                                    if browser_access.closed(t.get("url"), at) else t for t in res.get("tabs") or []]}
+        else:
+            urls = [pg.url] if live and cmd not in ("page_url", "close") else []
+        for u in urls:
+            if said := browser_access.closed(u, at):
+                raise ValueError(said)
+        return res
+
+    def no_downloads(bid: str, m: browser_access.Marks) -> None:
+        """An access job's browser saves no file: a key would lie on a disk."""
+        ctx = contexts.get(bid)
+        if ctx is None or m.quiet is ctx or on_member(bid):
+            return
+        try:
+            cdp = ctx.browser.new_browser_cdp_session()
+            try:
+                cdp.send("Browser.setDownloadBehavior", {"behavior": "deny"})
+            finally:
+                cdp.detach()
+        except Exception as e:
+            raise ValueError(browser_access.words("no_quiet")) from e
+        m.quiet = ctx
+
+    def target_of(p) -> str:
+        """A page's target id: its main frame's."""
+        cdp = p.context.new_cdp_session(p)
+        try:
+            return str(cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"])
+        finally:
+            cdp.detach()
+
+    def blank_page(bid: str, pg) -> None:
+        """The page on a blank one with nothing to go back to; and nothing of its site's answers in the browser's cache on the disk (the member's own browser keeps its cache)."""
+        pg.goto("about:blank", wait_until="commit", timeout=10000)
+        cdp = pg.context.new_cdp_session(pg)
+        try:
+            cdp.send("Page.resetNavigationHistory")
+            if not on_member(bid):
+                cdp.send("Network.clearBrowserCache")
+        finally:
+            cdp.detach()
+
+    def access_over(bid: str) -> None:
+        try:
+            live = live_pages(bid)
+            for p in live[1:]:
+                p.close()
+            if live:
+                pages[bid] = live[0]
+                blank_page(bid, live[0])
+        except Exception as e:
+            print(f"[browser] {bid}: an access job's page did not close: {type(e).__name__}", flush=True)
+
+    def leave_return(bid: str) -> None:
+        """An approval's answer was caught: its page is left — the tabs opened from it closed, itself on a blank page with nothing to go back to —, so its address stands in no tab, no title and no history."""
+        r = returns[bid]
+        r.left = True
+        ids, root, others = r.family(), None, []
+        for p in live_pages(bid) if bid in contexts else []:
+            try:
+                tid = target_of(p)
+            except Exception:
+                continue
+            if tid == r.root:
+                root = p
+            elif tid in ids:
+                others.append(p)
+        if root is not None:
+            pages[bid] = root
+        for p in others:
+            try:
+                p.close()
+            except Exception:
+                pass
+        if root is not None:
+            try:
+                blank_page(bid, root)
+            except Exception as e:
+                print(f"[browser] {bid}: an approval's page was closed: {type(e).__name__}", flush=True)
+                pages[bid] = new_page(bid)
+                root.close()
+        closed_cur.pop(bid, None)
+        titles.pop(bid, None)
+        note_stack(bid)
+        remember(bid)
+
+    def access_after(bid: str, m: browser_access.Marks, cmd: str, res: Any) -> Any:
+        """After a command of an access job: the page of a caught answer left, the clipboard emptied, the page looked through again."""
+        r, pg = returns.get(bid), pages.get(bid)
+        if r is not None and not r.left:
+            leave_return(bid)
+            return {**res, "returned": True} if isinstance(res, dict) else res
+        if pg is None or pg.is_closed() or chrome_blank(bid, pg) or cmd in ("tabs", "page_url", "expect_return", "end_return"):
+            return res
+        if cmd in browser_access.PRESSES and not on_member(bid):
+            try:
+                pg.evaluate(browser_access.EMPTY_JS)
+            except Exception:
+                pass
+        m.look(pg)
+        return m.told(cmd, res)
+
+    def mark_read(bid: str, pg, a: dict) -> dict:
+        m, W = a["_marks"], browser_access.words
+        hosts = [str(h).strip().lower() for h in a.get("hosts") or [] if str(h or "").strip()]
+        if not hosts:
+            raise ValueError(W("no_hosts"))
+
+        def here(u: str, key: str = "read_host", **kw: Any) -> str:
+            h = host_of(u)
+            if not any(same_site(h, x) for x in hosts):
+                raise ValueError(W(key, host=h or "another site", **kw))
+            return f"{h}{urllib.parse.urlsplit(u).path}"
+
+        m.look(pg)
+        if a.get("download"):
+            return read_file(bid, pg, m, m.find(a["download"]), here)
+        if a.get("n") is not None:
+            got = m.now.get(int(a["n"])) or m.named.get(int(a["n"]))
+            if got is None:
+                raise ValueError(W("value_gone", n=int(a["n"])))
+            v, url = got["v"], here(got["url"], "value_host", n=int(a["n"]))
+        else:
+            sel = m.find(a.get("selector") or "")
+
+            def read(el: Any) -> dict:
+                return {**el.evaluate(browser_forms.READ_JS), "href": el.evaluate("e => String(e.ownerDocument.location.href)"),
+                        "field": el.evaluate("e => /^(INPUT|TEXTAREA)$/.test(e.tagName)")}
+            got = forms._find(pg, sel, read)
+            url, v = here(got["href"]), got["v"].strip()
+            if got["type"] == "password" and on_member(bid):
+                raise ValueError(W("read_member"))
+            inside = {n: x["v"] for n, x in m.now.items() if any(r.search(v) for r in m.known[x["v"]]["rx"])}
+            if not v:
+                raise ValueError(W("read_none"))
+            if not got["field"] and inside:
+                if len(inside) > 1:
+                    raise ValueError(W("read_several", values=", ".join(f"value {n}" for n in sorted(inside))))
+                v = next(iter(inside.values()))
+            elif not got["field"] and re.search(r"\s", v):
+                one = re.fullmatch(r"[^:\n]{1,60}:\s*(\S+)", v)
+                if not one:
+                    raise ValueError(W("read_words"))
+                v = one.group(1)
+        if len(v) > browser_forms.VALUE_MAX:
+            raise browser_forms.refuse("read_long", n=len(v))
+        if v not in m.ids and len(v) >= browser_forms.MASK_MIN:
+            m.mark(v)
+        label = (m.known.get(v) or {}).get("label") or next((e["label"] for e in m.named.values() if e["v"] == v), "")
+        return {"value": v, "label": label, "length": len(v), "url": url}
+
+    def read_file(bid: str, pg, m: browser_access.Marks, sel: str, here: Any) -> dict:
+        W = browser_access.words
+        if on_member(bid):
+            raise ValueError(W("download_member"))
+        el = forms._find(pg, sel, lambda e: e)
+        fr = el.owner_frame() or pg.main_frame
+        here(fr.url)
+        got: dict[str, Any] = {}
+        cdp = pg.context.new_cdp_session(pg)
+
+        def arrived(ev: dict) -> None:
+            rid, head = ev["requestId"], {h["name"].lower(): h["value"] for h in ev.get("responseHeaders") or []}
+            kind = head.get("content-type", "").lower()
+            page = kind.startswith(("text/html", "application/xhtml")) and "attachment" not in head.get("content-disposition", "").lower()
+            try:
+                if ev.get("responseStatusCode") in (301, 302, 303, 307, 308) or page or got:
+                    cdp.send("Fetch.continueRequest", {"requestId": rid})
+                    return
+                got.update(url=ev["request"]["url"], kind=kind, size=int(head.get("content-length") or 0))
+                if got["size"] <= browser_access.DOWNLOAD_MAX:
+                    b = cdp.send("Fetch.getResponseBody", {"requestId": rid})
+                    raw = base64.b64decode(b["body"]) if b.get("base64Encoded") else b["body"].encode()
+                    got.update(size=len(raw), raw=raw)
+                cdp.send("Fetch.failRequest", {"requestId": rid, "errorReason": "Aborted"})
+            except Exception:
+                pass
+
+        cdp.on("Fetch.requestPaused", arrived)
+        try:
+            cdp.send("Fetch.enable", {"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"}]})
+            fr.evaluate(browser_access.CATCH_JS)
+            name = el.evaluate("e => (e.innerText || e.getAttribute('aria-label') || e.value || '').trim().slice(0, 120)")
+            el.click(timeout=15000)
+            end = time.time() + browser_access.DOWNLOAD_S
+            while not got and time.time() < end:
+                pg.wait_for_timeout(100)
+                try:
+                    f = fr.evaluate("() => window.__hcb_file || null")
+                except Exception:
+                    continue
+                if f and f.get("href"):
+                    here(f["href"])
+                    f = fr.evaluate(browser_access.FETCH_JS, f["href"])
+                    if f["ok"]:
+                        got.update(url=f["url"], kind=f["kind"], size=f["size"], raw=(f["text"] or "").encode())
+                    break
+                if f and f.get("size"):
+                    got.update(url=fr.url, kind=f["kind"], size=f["size"], raw=None if f["text"] is None else f["text"].encode())
+                    if f["text"] is None and f["size"] <= browser_access.DOWNLOAD_MAX:
+                        got.clear()
+        finally:
+            try:
+                fr.evaluate("() => window.__hcb_undo && window.__hcb_undo()")
+            except Exception:
+                pass
+            cdp.detach()
+        if not got:
+            raise ValueError(W("download_none"))
+        url = here(got["url"])
+        if got["size"] > browser_access.DOWNLOAD_MAX:
+            raise ValueError(W("download_big", kb=browser_access.DOWNLOAD_MAX // 1024))
+        try:
+            text = (got.get("raw") or b"").decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = ""
+        if not text.strip() or re.search(r"[\x00-\x08\x0e-\x1f]", text) or \
+                got["kind"].startswith(("image/", "text/html", "application/pdf")):
+            raise ValueError(W("download_kind"))
+        for f in browser_access.judge([{"t": x, "c": 1} for x in text.splitlines()])[0]:
+            m.mark(f["v"], f["label"])
+        return {"value": text, "label": m.text(name), "length": len(text), "url": url}
+
+    def click_checked(bid: str, pg, sel: str, a: dict) -> dict:
         for n in range(3):
-            el = pg.wait_for_selector(sel, state="visible", timeout=15000)
+            el = by_words(pg, sel, pg.wait_for_selector(sel, state="visible", timeout=15000))
             provider_guard(bid, "click")
-            fr = el.owner_frame()
-            if fr is not None and fr is not pg.main_frame and \
-                    consent_page(fr.url, lambda: consent_probe(fr), act=True):
-                raise ValueError(WORDS["consent"].format(site=site(host_of(pg.url)) or "the site"))
             try:
                 forms.rule_click(pg, a, el)
-                settled(pg, lambda: el.click(timeout=15000))
-                return
+                free = True
+                if a.get("signs_in"):
+                    free = uncovered(pg, el)
+                    provider_guard(bid, "click")
+                what = pressed(pg, sel, el, a)
+                settled(pg, lambda: push(el, free, 15000))
+                return what
             except Exception as e:
                 if n < 2 and "not attached" in str(e):
                     continue
@@ -3485,10 +4047,10 @@ def _worker() -> None:
         if cmd == "tabs" and isinstance(res, dict):
             tabs_ = []
             for t in res.get("tabs") or []:
-                h_ = account_page(t.get("url"))
+                h_ = account_page(t.get("url"), access_now[0])
                 tabs_.append({**t, "url": f"https://{h_}/", "title": ""} if h_ else t)
             res = {**res, "tabs": tabs_}
-        elif cmd != "page_url" and (h_ := page_account(pg)):
+        elif cmd != "page_url" and (h_ := page_account(pg, access_now[0])):
             raise ValueError(WORDS["account_page"].format(host=h_))
         if isinstance(res, dict) and gate_note(bid, url, run_id=run_now[0]):
             res = {**res, "gate": "google"}
@@ -3525,6 +4087,10 @@ def _worker() -> None:
     def close(bid: str, keep_session: bool = True, why: str = "closed", sync_stop: bool = False,
               end_link: bool = True, storage: bool = True) -> bool:
         cast_stop(bid)
+        over = bid in _marked and (why in ("closed", "deleted", "shutdown") or
+                                   why == "idle" and time.time() - _marked[bid].used > ACCESS_IDLE_S)
+        if over and bid in contexts and not cloud_dead(bid):
+            access_over(bid)
         guarded = bid in routed or bid in based or bid in _pay_mode
         routed.pop(bid, None)
         based.pop(bid, None)
@@ -3538,7 +4104,7 @@ def _worker() -> None:
             ctx = contexts.pop(bid)
             k = kinds.get(bid) or {}
             if k.get("kind") == "cloud":
-                if (guarded and not k.get("dead")) or sync_stop:
+                if ((guarded or bid in returns) and not k.get("dead")) or sync_stop:
                     try:
                         k["stopped"] = cloud_browser.stop(k.get("sid"), why)
                     except Exception as e:
@@ -3578,6 +4144,8 @@ def _worker() -> None:
         guarded_net.discard(bid)
         _stack_meta.pop(bid, None)
         closed_cur.pop(bid, None)
+        run_tab.pop(bid, None)
+        tab_by.pop(bid, None)
         if k.get("kind") == cloud_browser.MEMBER and end_link and bid not in contexts:
             end_member(k, why)
         if _backends.pop(bid, None) is not None and bid not in _forgotten and bid != "_global":
@@ -3590,6 +4158,15 @@ def _worker() -> None:
         unfronted.pop(bid, None)
         _page_url.pop(bid, None)
         _member_tabs.pop(bid, None)
+        if over:
+            _marked.pop(bid, None)
+            _parked.pop(bid, None)
+            for at in [k_ for k_, v_ in _left.items() if k_[0] == bid and v_.get("tabs")]:
+                _left.pop(at, None)
+            if why != "deleted" and k.get("kind") != cloud_browser.MEMBER:
+                stuck_closed.add(bid)
+        if why in ("closed", "deleted", "shutdown", "idle") and bid in returns:
+            returns.pop(bid).end()
         reloaded.pop(bid, None)
         refreshed.discard(bid)
         spent.pop(bid, None)
@@ -3922,6 +4499,9 @@ def _worker() -> None:
                 vp.pop(p, None)
         pages[bid] = next((n for p, n in zip(old, opened) if p is cur), opened[-1])
         closed_cur.pop(bid, None)
+        for r, p in list((run_tab.get(bid) or {}).items()):
+            if n := next((n for q, n in zip(old, opened) if q is p), None):
+                run_tab[bid][r] = n
         reloaded[bid] = time.time()
         refreshed.add(bid)
         remember(bid)
@@ -3948,7 +4528,7 @@ def _worker() -> None:
         now = time.time()
         for bid in list(casts):
             _mark(bid, "live view")
-            if now - _viewers.get(bid, 0) > VIEWER_TTL:
+            if now - _viewers.get(bid, 0) > VIEWER_TTL or _covered(bid):
                 cast_stop(bid)
                 continue
             pg = pages.get(bid)
@@ -4045,7 +4625,11 @@ def _worker() -> None:
         member_guarded = pumped()
         probed = [p_["page"] for p_ in probes.values() if p_.get("page") is not None and not p_["page"].is_closed()]
         recs = [pages[b_] for b_ in list(recording) if b_ in pages and not pages[b_].is_closed()]
-        if not casts and not routed and not netted and not member_guarded and not probed and not recs:
+        for bid in [b_ for b_, r in returns.items() if not r.left]:
+            _mark(bid, "upkeep")
+            leave_return(bid)
+        waits = [b_ for b_, r in returns.items() if r.waits()]
+        if not casts and not routed and not netted and not member_guarded and not probed and not recs and not waits:
             return
         if casts and now - last["title"] > 2:
             last["title"] = now
@@ -4054,7 +4638,7 @@ def _worker() -> None:
                 titles[bid] = title_of(pg, bid)
         _mark(None)
         pump = next(iter(casts.values()))[0] if casts else next(
-            (p for b_ in [*routed, *netted, *member_guarded] if (p := pump_page(b_)) is not None), None) or next(
+            (p for b_ in [*routed, *netted, *member_guarded, *waits] if (p := pump_page(b_)) is not None), None) or next(
             iter(probed), None) or next(iter(recs), None)
         try:
             if pump is not None:
@@ -4572,6 +5156,7 @@ def _worker() -> None:
 
     def vault_guard(a: dict, el) -> None:
         """A vault value goes only into a page of the entry's own site: checked on the very element it is typed into (its document's host — an embedded frame's own)."""
+        from . import signin
         want = a.get("expect_host")
         exact = a.get("expect_exact")
         if not want and exact is None:
@@ -4589,12 +5174,12 @@ def _worker() -> None:
             rx = hosts.get(host)
             if not scheme_ok or rx is None or not re.match(rx, path):
                 prov = str((exact or {}).get("provider") or "")
-                from . import signin
                 raise ValueError(WORDS["sso_exact"].format(
                     host=f"{host}, not a sign-in page of it" if host in hosts else (host or "a page without a site"),
                     name=a.get("vault_name") or "", provider=signin.PROVIDER_NAMES.get(prov, prov or "the provider"),
                     hosts=", ".join(sorted(hosts)) or "none"))
-        if want and not (exact is not None and want in hosts) and not same_site(host, want):
+        if want and not (exact is not None and (want in hosts or signin.sso_provider_company(
+                f"https://{want}/") == exact.get("provider"))) and not same_site(host, want):
             raise ValueError(f"refused: the field is on {host or 'a page without a site (about:blank)'}, but the vault "
                              f"entry “{a.get('vault_name') or ''}” is for {want} — a vault value is typed only on its "
                              "own site. Open that site's login page, or ask the member to correct the entry's URL on "
@@ -4797,7 +5382,7 @@ def _worker() -> None:
         if chrome_blank(bid, pg):
             return {"open": True, "host": "", "path": "/", "probe": {}, "wall": None, "gate": False,
                     "consent": False, "account": "", "login_like": False, "password": False}
-        return {"open": True, **probe_state(pg, check)}
+        return {"open": True, **probe_state(pg, check, _marked.get(bid))}
 
     def probe_found(pg) -> dict:
         """SIGNIN_PROBE_JS on every document of the page's own site, merged (signin_probe, a verify's page_state)."""
@@ -4864,6 +5449,8 @@ def _worker() -> None:
             return
         try:
             what = el.evaluate(CODE_FIELD_JS)
+            if what != "ok" and a.get("code_sent") and el.evaluate(ONLY_FIELD_JS):
+                what = "ok"
         except Exception:
             what = "unreadable"
         if what != "ok":
@@ -4893,6 +5480,16 @@ def _worker() -> None:
                 [text, SPLIT_BOXES_UP])
         except Exception:
             pass
+
+    def cut_at(pg, selector: str, text: str) -> int | None:
+        """How many characters the field kept when it cut what was typed short; None when it holds all of it, or something else than its beginning (a page that writes a number its own way)."""
+        try:
+            n = pg.eval_on_selector(selector, "(e, t) => { const v = e.value; t = t.replace(/\\r\\n?/g, '\\n'); return typeof v "
+                                    "=== 'string' && v && v.length < t.length && t.startsWith(v) && t.slice(v.length).trim() ? "
+                                    "[...v].length : 0; }", text)
+        except Exception:
+            return None
+        return int(n) if n else None
 
     def fill_code(pg, a: dict, el, text: str) -> dict:
         code_field_guard(a, el)
@@ -5073,7 +5670,7 @@ def _worker() -> None:
                 pass
             raise ValueError(WORDS["verify_net"].format(why=why))
 
-    def probe_state(pg, check: dict | None) -> dict:
+    def probe_state(pg, check: dict | None, marks: browser_access.Marks | None = None) -> dict:
         from . import browser_logins
         url = pg.url
         try:
@@ -5111,8 +5708,10 @@ def _worker() -> None:
                 try:
                     if fr is not pg.main_frame and not same_site(host_of(fr.url), top):
                         continue
-                    if fr.evaluate("s => { let e = null; try { e = document.querySelector(s); } catch (_) {} "
-                                   "return !!e && e.getClientRects().length > 0; }", str(ck["selector"])):
+                    if any(x.is_visible() for x in fr.query_selector_all(str(ck["selector"]))[:50]) \
+                            if str(ck["selector"]).startswith("text=") else \
+                            fr.evaluate("s => { let e = null; try { e = document.querySelector(s); } catch (_) {} "
+                                        "return !!e && e.getClientRects().length > 0; }", str(ck["selector"])):
                         out["selector"] = True
                         break
                 except Exception:
@@ -5122,7 +5721,8 @@ def _worker() -> None:
                 body = pg.inner_text("body", timeout=5000)
             except Exception:
                 body = ""
-            out["text"] = str(ck["text"]).casefold() in str(body or "").casefold()
+            hide = browser_forms.hide_of({"_marks": marks})
+            out["text"] = str(ck["text"]).casefold() in hide.text(str(body or "")).casefold()
         return out
 
     def probe_do(bid: str, a: dict) -> dict:
@@ -5156,17 +5756,12 @@ def _worker() -> None:
         if op == "click":
             el = pg.wait_for_selector(sel, state="visible", timeout=PROBE_FIELD_MS)
             url = pg.url
-            if h_ := consent_page(url, lambda: consent_probe(pg), act=True):
-                raise ValueError(WORDS["consent"].format(site=h_))
-            fr = el.owner_frame()
-            if fr is not None and fr is not pg.main_frame and \
-                    (h_ := consent_page(fr.url, lambda: consent_probe(fr), act=True)):
-                raise ValueError(WORDS["consent"].format(site=h_))
             if h_ := page_account(pg):
                 raise ValueError(WORDS["account_page"].format(host=h_))
             if payment_host(host_of(url)):
                 raise ValueError(CARD_REFUSAL.format(why="a payment processor's page"))
-            settled(pg, lambda: el.click(timeout=10000))
+            free = uncovered(pg, el)
+            settled(pg, lambda: push(el, free, 10000))
             probe_frames(bid, pg)
             return {"ok": True}
         text = str(a.get("text") or "")
@@ -5228,13 +5823,23 @@ def _worker() -> None:
             return {"ok": False, "closed": True}
         robot_ = a.get("actor") == "robot"
         if robot_ and not manual and bid != BOT_BID and cmd in ("open", "tab_new") and \
-                (h_ := account_page(a.get("url"))):
+                (h_ := account_page(a.get("url"), access_now[0])):
             raise ValueError(WORDS["account_page"].format(host=h_))
         if robot_ and not manual and cmd in ("open", "tab_new"):
             h = site_hold(bid, cmd, a)
             if h:
                 raise SiteLimited(site_limits.refusal(h), h["until"])
-        pg = page_for(bid, a.get("url") if cmd == "open" else None)
+        pg = page_for(bid, a.get("url") if cmd in ("open", "grant_open") else None)
+        if (m_ := a.get("_marks")) is not None:
+            m_.dots = not on_member(bid)
+            no_downloads(bid, m_)
+            if (r_ := returns.get(bid)) is not None and r_.ctx is not contexts[bid] and cmd != "expect_return":
+                try:
+                    r_.arm(contexts[bid])
+                except ValueError:
+                    returns.pop(bid).end()
+            if cmd in browser_access.READS and not chrome_blank(bid, pg):
+                m_.look(pg)
         if robot_ and not manual and cmd == "eval" and on_member(bid):
             from . import browser_link
             raise ValueError(browser_link.WORDS["eval_refused"])
@@ -5302,7 +5907,7 @@ def _worker() -> None:
         rec_ = manual and not a.get("not_member") and bid != BOT_BID and bid in recording
         if rec_:
             rec_arm(bid, pg)
-        if cmd in ("open", "tab_new") and (kinds.get(bid) or {}).get("kind") in REMOTE_KINDS and a.get("url") and \
+        if cmd in ("open", "tab_new", "grant_open") and (kinds.get(bid) or {}).get("kind") in REMOTE_KINDS and a.get("url") and \
                 (h_ := cloud_browser.private_host(a["url"], resolve=True)):
             raise ValueError(private_words(bid).format(host=h_))
         if cmd == "open":
@@ -5339,26 +5944,27 @@ def _worker() -> None:
                    "browser": (kinds.get(bid) or {}).get("kind", "local"), "rung": rung_of(bid)}
             if tried:
                 res["reloads"] = tried
-            if _note_refused(bid, pg.url, titles[bid], res["status"]):
+            wall = wall_seen(pg, resp, bid)
+            if _note_refused(bid, pg.url, titles[bid], None if wall else res["status"]):
                 W_ = cloud_browser.WORDS
                 return {**res, "refused": True, "note": W_["refused"].format(
                     site=cloud_browser.site_of(pg.url), tried=W_["refused_tried"].format(n=tried) if tried else "")}
-            wall = wall_seen(pg, resp, bid)
             return after_wall(bid, a, manual, wall, res) if wall else res
         elif cmd == "text":
             if chrome_blank(bid, pg):
                 return {"url": pg.url, "title": "", "text": "", "note": cloud_browser.WORDS["blank_tab"]}
-            txt = browser_forms.Hide(a.get("mask")).text(pg.inner_text("body", timeout=15000))
+            txt = browser_forms.hide_of(a).text(pg.inner_text("body", timeout=15000))
             return {"url": pg.url, "title": title_of(pg, bid), "text": txt[: int(a.get("max", 40000))]}
         elif cmd == "click":
             if chrome_blank(bid, pg):
                 raise ValueError(cloud_browser.WORDS["blank_no_element"].format(selector=a["selector"]))
             if robot and not manual and bid != BOT_BID:
-                click_checked(bid, pg, a["selector"], a)
+                what = click_checked(bid, pg, a["selector"], a) or {}
             else:
+                what = {}
                 settled(pg, lambda: pg.click(a["selector"], timeout=15000), bid)
             soon.setdefault(bid, time.time())
-            return {"url": pg.url, "title": title_of(pg, bid)}
+            return {"url": pg.url, "title": title_of(pg, bid), **what}
         elif cmd == "type":
             if chrome_blank(bid, pg):
                 raise ValueError(cloud_browser.WORDS["blank_no_element"].format(selector=a["selector"]))
@@ -5384,6 +5990,8 @@ def _worker() -> None:
             else:
                 if robot:
                     fill_checked(pg, a["selector"], a.get("text", ""))
+                    if not manual and (n := cut_at(pg, a["selector"], a.get("text", ""))) is not None:
+                        return {"ok": True, "note": WORDS["type_cut"].format(n=n, all=len(a.get("text", "")))}
                 else:
                     pg.fill(a["selector"], a.get("text", ""), timeout=15000)
             return {"ok": True}
@@ -5437,18 +6045,21 @@ def _worker() -> None:
                     if ref is not None:
                         raise ref from None
                     raise
-            return {"value": v}
+            return {"value": no_loops(v)}
         elif cmd == "elements":
             if chrome_blank(bid, pg):
                 return {"url": pg.url, "viewport": size_of(bid, pg), "elements": [],
                         "note": cloud_browser.WORDS["blank_tab"]}
-            found = pg.evaluate(ELEMENTS_JS)
-            if a.get("mask"):
-                hide = browser_forms.Hide(a["mask"])
-                found = [{**e_, "text": hide.cut(e_.get("text"), 80, 480), "href": hide.cut(e_.get("href"), 200, 600)}
+            found = pg.evaluate(ELEMENTS_NAMED_JS if a.get("_marks") else ELEMENTS_JS)
+            if a.get("mask") or a.get("_marks"):
+                hide = browser_forms.hide_of(a)
+                found = [{**{k: v for k, v in e_.items() if a.get("_marks") or k != "selector" or hide.text(v) == v},
+                          "text": hide.cut(e_.get("text"), 80, 480), "href": hide.cut(e_.get("href"), 200, 600),
+                          **({"label": hide.cut(e_["label"], 80, 480)} if e_.get("label") else {})}
                          for e_ in found]
             else:
-                found = [{**e_, "text": e_["text"][:80], "href": e_["href"][:200]} for e_ in found]
+                found = [{**e_, "text": e_["text"][:80], "href": e_["href"][:200],
+                          **({"label": e_["label"][:80]} if e_.get("label") else {})} for e_ in found]
             return {"url": pg.url, "viewport": size_of(bid, pg), "elements": found}
         elif cmd == "save_image":
             if robot and not manual and not chrome_blank(bid, pg):
@@ -5463,7 +6074,7 @@ def _worker() -> None:
         elif cmd in browser_forms.CMDS:
             return forms.run(cmd, bid, pg, a)
         elif cmd == "shot":
-            hide = browser_forms.Hide(a.get("mask"))
+            hide = browser_forms.hide_of(a)
             if robot and not manual and not chrome_blank(bid, pg):
                 forms.shot_guard(pg)
             ts = time.time()
@@ -5494,7 +6105,7 @@ def _worker() -> None:
                 if not cover:
                     for s_ in shots[1:]:
                         pg.screenshot(**s_)
-            if robot and not manual and bid != BOT_BID and (h_ := page_account(pg)):
+            if robot and not manual and bid != BOT_BID and (h_ := page_account(pg, access_now[0])):
                 for f_ in (str(path), a.get("copy_to")):
                     try:
                         if f_:
@@ -5751,6 +6362,46 @@ def _worker() -> None:
             return {"ok": True}
         elif cmd == "snap":
             return snap(bid)
+        elif cmd == "mark_read":
+            return mark_read(bid, pg, a)
+        elif cmd == "expect_return":
+            if on_member(bid):
+                raise ValueError(browser_access.words("return_member"))
+            r_ = browser_access.Return(a["address"], a["state_sha"], a["hook"], float(a["ttl_s"]))
+            r_.arm(contexts[bid])
+            old = returns.get(bid)
+            returns[bid] = r_
+            if old is not None:
+                old.end()
+                old.disarm()
+            return {"ok": True}
+        elif cmd == "end_return":
+            if bid in returns:
+                returns[bid].end()
+            return {"ok": True}
+        elif cmd == "grant_open":
+            r_ = returns.get(bid)
+            if on_member(bid):
+                raise ValueError(browser_access.words("return_member"))
+            if r_ is None or not r_.waits():
+                raise ValueError(browser_access.words("return_first"))
+            r_.arm(contexts[bid])
+            r_.root, resp = target_of(pg), None
+            try:
+                resp = pg.goto(a["url"], wait_until="domcontentloaded", timeout=float(a.get("wait_s") or 45) * 1000)
+                try:
+                    pg.wait_for_load_state("networkidle", timeout=8000)
+                except Exception:
+                    pass
+            except Exception:
+                if not r_.caught:
+                    raise
+            if r_.caught:
+                return {"ok": True, "url": "", "title": "", "status": None}
+            titles[bid] = title_of(pg, bid)
+            wall = wall_seen(pg, resp, bid)
+            return {"ok": True, "url": pg.url, "title": titles[bid], "status": resp.status if resp else None,
+                    **({"wall": wall, "note": browser_access.words("wall")} if wall else {})}
         elif cmd == "account_email":
             return {"email": account_email(pg.context, a["url"], in_page(bid, pg), server=not on_member(bid))}
         elif cmd == "pay_read":
@@ -5801,7 +6452,7 @@ def _worker() -> None:
     while True:
         try:
             cmd, a, fut = _q.get(timeout=0.02 if casts or routed or guarded_net or probes or recording or pumped()
-                                 else 0.5)
+                                 or any(r.waits() or not r.left for r in returns.values()) else 0.5)
         except queue.Empty:
             try:
                 if probes:
@@ -5870,6 +6521,22 @@ def _worker() -> None:
                     _mark(None)
             fut.set_result({"ok": True})
             continue
+        if cmd == "signin_peek":
+            b_ = a.get("business_id") or ""
+            _mark(b_, "signin_peek")
+            try:
+                pg_ = (run_tab.get(b_) or {}).get(a.get("tab_of") or "") or pages.get(b_)
+                open_ = robot_may("signin_probe", b_)[0] and b_ in contexts and pg_ is not None and pg_ is pages.get(b_) and \
+                    not pg_.is_closed() and closed_cur.get(b_) is None and b_ not in reloaded and b_ not in cur_gone and \
+                    not handed(b_) and not cloud_dead(b_) and not chrome_blank(b_, pg_)
+                fut.set_result({"open": True, **probe_state(pg_, None)} if open_ else {"open": False})
+            except Exception as e:
+                fut.set_exception(RuntimeError(type(e).__name__))
+            finally:
+                _mark(None)
+                if _stuck:
+                    unstick()
+            continue
         if cmd == "persist":
             _mark(a.get("business_id") or "_global", "persist")
             try:
@@ -5936,18 +6603,23 @@ def _worker() -> None:
         n_ = 0
         try:
             bid = a.get("business_id") or "_global"
-            n_ = _mark(bid, a.get("_robot_cmd") or cmd)
-            who_now[0] = "robot" if a.get("actor") == "robot" else "member"
+            n_ = _mark(bid, a.get("_robot_cmd") or cmd,
+                       a.get("run_id") if a.get("actor") == "robot" else None)
+            who_now[0] = "robot" if a.get("actor") == "robot" or cmd in browser_access.APP_ONLY else "member"
             cmd_now[0] = cmd
             cls_now[0] = a.get("_lease_class")
             run_now[0] = a.get("run_id")
+            access_now[0] = str(a.get("access_site") or "")
             _last_use[bid] = time.time()
-            if a.get("actor") == "robot":
+            if a.get("actor") == "robot" or cmd in ("mark_read", "grant_open"):
                 ok, why = robot_may(a.get("_robot_cmd") or cmd, bid)
                 if not ok:
                     fut.set_exception(HumanInControl(why))
                     continue
             manual = bool(a.get("manual"))
+            if (a.get("actor") == "robot" or manual) and _pay_over(bid, a.get("run_id")):
+                fut.set_exception(ValueError(WORDS["pay_ended"]))
+                continue
             if cmd == "close":
                 close(bid, keep_session=not a.get("forget"), why="deleted" if a.get("forget") else "closed")
                 if a.get("forget"):
@@ -5960,6 +6632,10 @@ def _worker() -> None:
                     shutil.rmtree(config.HOME / "browser" / bid, ignore_errors=True)
                 fut.set_result({"ok": True})
                 continue
+            if a.get("actor") == "robot" and not manual and bid != BOT_BID:
+                own_tab(bid, cmd, a.get("run_id"))
+            elif (manual or cmd == "cast") and bid in _handed_by:
+                asked_tab(bid, cmd)
             if cmd not in ("cast", "snap", "persist"):
                 last_cmd[bid] = time.time()
             if a.get("actor") == "robot" and cmd in READ_CMDS and bid in pages and \
@@ -5968,8 +6644,15 @@ def _worker() -> None:
             if bid in guarded_net and bid in pages and cmd in READ_CMDS:
                 net_frames(bid)
             robot_cmd = a.get("actor") == "robot" and not manual and bid != BOT_BID
+            if cmd in browser_access.APP_ONLY and (a.get("actor") == "robot" or manual):
+                raise ValueError(browser_access.words("app_only", cmd=cmd))
             if robot_cmd and bid in pages:
                 provider_guard(bid, cmd)
+            m = marks_of(bid, a)
+            if m is not None:
+                a = {**(m.before(cmd, a) if a.get("marks") or robot_cmd else a), "_marks": m}
+            elif robot_cmd:
+                closed_guard(bid, cmd, a)
             _busy.add(bid)
             limited_now.pop(bid, None)
             t_cmd = time.time()
@@ -6010,6 +6693,10 @@ def _worker() -> None:
                 blocked = take_net_blocks(bid)
                 if blocked and isinstance(res, dict):
                     res = {**res, "blocked": blocked}
+            if m is not None and (a.get("marks") or robot_cmd) and bid in contexts:
+                res = access_after(bid, m, cmd, res)
+            if robot_cmd:
+                keep_tab(bid, cmd, a.get("run_id"))
             if bid in contexts:
                 note_stack(bid)
             if manual and bid in casts and on_member(bid) and cmd in BLIND_CMDS | {"open", "nav", "tab"}:
@@ -6021,6 +6708,8 @@ def _worker() -> None:
             _busy.discard(bid)
             if robot_cmd:
                 res = provider_after(bid, cmd, res)
+                if m is None:
+                    res = closed_guard(bid, cmd, a, res)
             elif bid != BOT_BID and bid in pages and isinstance(res, dict) and cmd in ("open", "mouse", "key", "nav",
                                                                                          "tab", "done_tab", "close_tab"):
                 gate_note(bid, pages[bid].url)
@@ -6036,7 +6725,9 @@ def _worker() -> None:
                     res = {**res, "note": " ".join(x for x in (res.get("note"), *said) if x)}
             if a.get("actor") == "robot" and isinstance(res, dict) and told.get(bid):
                 res = {**res, "note": " ".join(x for x in (res.get("note"), *told.pop(bid)) if x)}
-            if a.get("mask"):
+            if m is not None:
+                res = res if cmd == "mark_read" else m.deep(res)
+            elif a.get("mask"):
                 res = browser_forms.Hide(a["mask"]).deep(res)
             fut.set_result(res)
         except Exception as e:
@@ -6054,7 +6745,8 @@ def _worker() -> None:
                     blocked = take_net_blocks(b_)
                     if blocked and not str(e).startswith("refused"):
                         e = ValueError(f"refused: {blocked[0]} — the bot's browser opens public pages only")
-                fut.set_exception(browser_forms.Hide(a["mask"]).error(e) if a.get("mask") else e)
+                hide = _marked.get(b_) or (browser_forms.Hide(a["mask"]) if a.get("mask") else None)
+                fut.set_exception(e if hide is None else hide.error(e))
         finally:
             if cls_now[0] == "B" and bid in kinds:
                 kinds[bid]["script"] = True
@@ -6266,6 +6958,8 @@ def call(cmd: str, timeout: float = 90, **args: Any) -> dict:
         with _use_lock:
             _robot_use[bid] = {**{r: t for r, t in (_robot_use.get(bid) or {}).items() if now - t < ROBOT_USE_KEEP_S},
                                rid: now}
+            if cmd == "close":
+                _robot_use[bid].pop(rid)
     if bid == BOT_BID:
         return res
     if cmd == "shot":
@@ -6280,6 +6974,32 @@ def call(cmd: str, timeout: float = 90, **args: Any) -> dict:
             not args.get("look"):
         events.emit("tool", f"browser {cmd}: {_masked(res.get('url'), bid)}", run_id=rid, business_id=bid)
     return res
+
+
+def mark_read(bid: str, *, n: int | None = None, selector: str = "", download: str = "", hosts: Any = (), timeout: float = 60) -> dict:
+    return call("mark_read", timeout, business_id=bid, marks=True, hosts=list(hosts),
+                **({"n": n} if n is not None else {"download": download} if download else {"selector": selector}))
+
+
+def expect_return(bid: str, address: str, gid: int, hook: Any, ttl_s: float) -> dict:
+    """The answer to approval `gid` (connections.grant) is caught in the business's browser before it leaves: `hook(query)` is called once, in a thread of its own."""
+    from . import connections
+    if not connections.offered():
+        raise ValueError(browser_access.words("off"))
+    g = db.q1("SELECT state_sha FROM registration_grants WHERE id=? AND business_id=? AND used_at IS NULL", (gid, bid))
+    if not g:
+        raise ValueError(browser_access.words("return_first"))
+    return call("expect_return", 60, business_id=bid, marks=True, address=address, state_sha=g["state_sha"], hook=hook, ttl_s=ttl_s)
+
+
+def end_return(bid: str) -> dict:
+    """Nobody waits for the approval any more: an answer that still comes is stopped and dropped."""
+    return call("end_return", 60, business_id=bid) if backend_of(bid) else {"ok": True}
+
+
+def open_approval(bid: str, url: str, wait_s: float = 45) -> dict:
+    _flag_link(url)
+    return call("grant_open", wait_s + 45, business_id=bid, marks=True, url=url, wait_s=wait_s)
 
 
 def _signin_context(bid: str) -> bool:
@@ -6320,6 +7040,8 @@ def forget(bid: str) -> None:
         _agent_since.pop(bid, None)
         _rec_checked.pop(bid, None)
     _robot_use.pop(bid, None)
+    _handed_by.pop(bid, None)
+    _shared.discard(bid)
     _gate_said.pop(bid, None)
     _gate_on.pop(bid, None)
     _storage_log.pop(bid, None)
@@ -6377,6 +7099,20 @@ def handoff_pin(bid: str, on: bool = True) -> None:
         _pinned[bid] = time.time() + HANDOFF_PIN_S
     else:
         _pinned.pop(bid, None)
+        _handed_by.pop(bid, None)
+
+
+def own_tab(bid: str, run_id: str | None) -> None:
+    """The tab run `run_id` works in is the business's current one now, before the app reads which page that run hands to the member: another robot may have worked in another tab since."""
+    if run_id and bid in _shared and backend_of(bid):
+        with contextlib.suppress(Exception):
+            call("page_url", business_id=bid, run_id=run_id, actor="robot", _robot_cmd="handoff", timeout=20)
+
+
+def handed_tab(bid: str, run_id: str | None) -> None:
+    """Run `run_id` handed its page over: until the pin goes the member sees that tab, whichever robot works in another one meanwhile (the worker's asked_tab)."""
+    if run_id:
+        _handed_by[bid] = run_id
 
 
 def command_times() -> dict:
@@ -6729,8 +7465,8 @@ def handoff_member(bid: str, mode: str, device: str, inferred: bool = False) -> 
     _member_handoff[bid] = {"mode": mode, "device": device, "at": time.time(),
                             **({"inferred": True} if inferred else {})}
     _rec_drop(bid)
-    take(bid)
     handoff_pin(bid)
+    take(bid)
 
 
 def taken_over(bid: str, inferred: bool = False) -> None:

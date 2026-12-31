@@ -36,6 +36,11 @@ def name(request: Any) -> str | None:
     return n if n and not secret else None
 
 
+def says_agent(request: Any) -> bool:
+    """Whether the request carries an agent's header at all, whatever stands in it (connections.owner_refusal)."""
+    return bool(request.headers.get("x-hcb-agent"))
+
+
 def clean_name(raw: Any) -> str | None:
     n, secret = _clean(raw)
     return n if n and not secret else None

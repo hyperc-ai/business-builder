@@ -6,9 +6,9 @@ from typing import Any
 
 from . import db
 
-MIN_S = 30
-MAX_S = 24 * 3600
-DEFAULT_S = 600
+MIN_S = 1
+MAX_S = 3600
+DEFAULT_S = 30
 STATUSES = (429,)
 RESOURCE_TYPES = ("document", "xhr", "fetch")
 
@@ -118,19 +118,18 @@ def _header(h: dict) -> str:
 def refusal(h: dict) -> str:
     """The robot's words for a command refused while its site holds (browser.SiteLimited)."""
     return (f"{h['site']} told this browser to wait until {_when(h['until'])} ({iso(h['until'])}; {_header(h)}): "
-            "the app sends it nothing more until then. Nothing to fix in your command — do other work and come back "
-            "after that time; never retry in a loop, never through another address. A menu that cannot be "
-            f"assembled meanwhile: `hcb menu fail --reason \"…\" --retry-at {iso(h['until'])}`.")
+            "pause this route until then, or use another available browser, address or source. Nothing to fix in "
+            "your command and no member decision is required. A menu that cannot be assembled meanwhile: "
+            f"`hcb menu fail --reason \"…\" --retry-at {iso(h['until'])}`.")
 
 
 def note(holds: list[dict]) -> str:
     """The line added to the command whose request was refused (the hold starts with it)."""
     one = holds[-1]
     more = f" (and {len(holds) - 1} more refused request{'s' if len(holds) > 2 else ''})" if len(holds) > 1 else ""
-    return (f"{one['site']} answered {_header(one)}{more}: the app refuses this business's browser commands on "
-            f"{one['site']} until {_when(one['until'])} ({iso(one['until'])}). Stop asking it now; if your work "
-            f"needs it, come back after that time (a menu: `hcb menu fail --reason \"…\" --retry-at "
-            f"{iso(one['until'])}`).")
+    return (f"{one['site']} answered {_header(one)}{more}: this browser route pauses on {one['site']} until "
+            f"{_when(one['until'])} ({iso(one['until'])}). Try another available route or come back then; a menu: "
+            f"`hcb menu fail --reason \"…\" --retry-at {iso(one['until'])}`.")
 
 
 def console(h: dict) -> str:

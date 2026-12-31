@@ -36,7 +36,7 @@ your older proposal open: the text you propose for the new instrument replaces i
 - **Discover** (logistics): research each venue as Discover's steps 2–3 do: deals, outcomes, costs, features,
   history, access, fees, hours and cut-offs. Add it to `research/discovery.md` under `## Change #N`. Research how a
   trade is placed there (`research/execution.md`): accounts, KYC, the order or cart, payment, delivery, payout. Then
-  **ask the member** for everything a venue takes before the robots can use it (see below). Then record the scheme again with the new parties (`hcb scheme report --why "change #N: …"`),
+  **ask the member** only for what you cannot supply or complete yourself (see below). Then record the scheme again with the new parties (`hcb scheme report --why "change #N: …"`),
   keep the market summary current (`hcb market summary`), and run the applicability design check when the app
   requires it.
 - **Collect data**: collectors for each new venue (`hcb collector add`, or extend yours), every venue's rows in the
@@ -65,16 +65,18 @@ your older proposal open: the text you propose for the new instrument replaces i
 
 ## Ask the member for each venue's access
 
-A new venue usually needs something only the member can give. Ask for each one in this change, while you go on
-with the rest; the exit check of Discover and Collect data waits until every one is asked:
+Ask only for a login, key, account or identity detail that you cannot supply or complete yourself, while you go on
+with the rest. The exit check of Discover and Collect data waits until each `needs_member` venue is asked about and
+each login or key is saved or requested:
 
 - **a login or an API key**: `hcb ask "…" --vault NAME --kind login|api_key --url <its sign-up page>`. The member
   saves it on the Passwords & Keys page, and that answers you. Never ask for a password or a key in the question's
   text. An entry already saved and usable here needs no question (`hcb vault list`).
 - **an account to open** (a seller account, a buyer's registration): `hcb register request SITE --url <its sign-up
-  page> --why "…" --title "Open a seller account on …"` (`--vault NAME` when you need its login). Never create one
-  yourself: the member opens it or lets the agent do it. Name the venue in the title.
-- **KYC or a licence** (an exchange's verification, a dealer's licence): a question with options (`hcb ask "…"
+  page> --why "…" --title "Open a seller account on …"` (`--vault NAME` when you need its login) is one way. Complete
+  the sign-up in the browser when you can (then the venue is `added` and needs no question), or the member opens it or
+  lets the agent do it. Name the venue in the title.
+- **KYC or a licence** (an exchange's verification, a dealer's licence) you cannot complete: a question with options (`hcb ask "…"
   --option …`) or a registration checklist item (`hcb checklist add --category registration --title "Verify your
   account on …" --link <its page>`). Name the venue in it.
 - **anything else the member must do there**: the same. The venue is `needs_member` until it is done.
@@ -109,9 +111,9 @@ Write `research/change.json`, then `hcb change report --stage <stage> --file res
 - At **Collect data**, an `added` or `changed` venue names its `collectors` (`hcb collector list`), or says `why`
   none is needed (a sell-only venue, another collector covers it).
 - Reported, the stage can end. What the exit check of Discover, Collect data and First menu still needs is in the
-  reply (`missing`) and in `hcb change show`. Every venue's access must be asked of the member first: a login or
-  key requested through the Vault (or already saved there), and an account, a registration or anything the member
-  must do there in a question or a checklist item about that venue. Discover also needs the scheme recorded again (for a change with
+  reply (`missing`) and in `hcb change show`. A login or key must be requested through the Vault (or
+  already saved there), and a `needs_member` venue needs a question or a checklist item about it. An account you
+  opened yourself needs neither. Discover also needs the scheme recorded again (for a change with
   venues), Collect data the data status, and First menu a passing `hcb p34 validate`, all since the change began.
 
 The change ends by itself when the business reaches Operate again; the member and their agent see each stage's

@@ -302,9 +302,10 @@ class Held(Exception):
         self.why = why
 
 
-# the member's own talks, partners' letters, a service's builder, a website's sign-up with the owner's papers, suppliers' letters.
+# the member's own talks, partners' letters, a service's builder, a website's sign-up with the owner's papers, suppliers' letters,
+# buyers' messages and orders.
 # What the app calls private stands in a module that this edition does not have: a test in HyperC's repository compares the two
-PRIVATE_ROLES = {"bot_codex", "biz_chat", "process_talk", "ugs_builder", "register", "listings"}
+PRIVATE_ROLES = {"bot_codex", "biz_chat", "process_talk", "ugs_builder", "register", "listings", "live_watch"}
 PRIVATE_PREFIXES = ("bot", "chat", "register:")
 SAID = ("message", "reasoning", "plan", "command", "tool", "file_change", "supervisor", "error")
 SKIP_DIRS = {"data", "fits", "menu_runs", "skills", "node_modules", "venv", "env", "site-packages", "tmp", "cache", "raw", "images", "letters"}

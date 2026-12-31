@@ -22,11 +22,12 @@ from hcb_community import browser_setup, env, seeds, shared
 def test_the_environment_table(tmp_path):
     e = {"HCB_HUB_URL": "http://hub", "ANTHROPIC_API_KEY": "x", "OPENAI_BASE_URL": "x", "CODEX_HOME": "x", "CLAUDECODE": "1",
          "DEEPSEEK_API_KEY": "x", "NO_PROXY": "corp.example,localhost", "HCB_EDITION": "cloud", "HCB_BIND": "0.0.0.0",
-         "HCB_HUB_COMMANDS": "on", "HCB_BROWSER_LINK": "on", "HCB_BUILD_ID": "mine", "PATH": "/bin"}
+         "HCB_HUB_COMMANDS": "on", "HCB_BROWSER_LINK": "on", "HCB_CONNECTIONS": "on", "HCB_BUILD_ID": "mine", "PATH": "/bin"}
     env.prepare(tmp_path / "h", tmp_path / "w", port=5, gateway_port=6, secret="s", environ=e)
     assert not {"ANTHROPIC_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME", "CLAUDECODE", "DEEPSEEK_API_KEY"} & set(e)
     assert (e["HCB_EDITION"], e["HCB_BIND"], e["HCB_PORT"], e["HCB_HUB_COMMANDS"]) == ("community", "127.0.0.1", "5", "off")
     assert e["HCB_BROWSER_LINK"] == "off"                                 # (the robots' browser is on this computer already)
+    assert e["HCB_CONNECTIONS"] == "off"                                  # (no address on the web for a site's answer)
     assert e["P34_WS_DATAGW_URL"] == "http://127.0.0.1:6/s/datagw" and e["HCB_UGS_GATEWAY_PEERS"] == ""
     assert e["NO_PROXY"] == e["no_proxy"] == "corp.example,localhost,127.0.0.1"
     assert e["HCB_HUB_URL"] == "http://hub" and e["HCB_BUILD_ID"] == "mine"
@@ -454,10 +455,10 @@ def test_file_modes_are_no_finding_on_windows(monkeypatch):
 
 def test_the_browser_is_not_said_to_be_on_hypercs_server():
     from bizbuilder import signin
-    from hcb_community import systems
-    words = systems.signin_words(dict(signin.WORDS))
+    from hcb_community import seams
+    words = seams._signin_words(dict(signin.WORDS))
     assert not [k for k, v in words.items() if isinstance(v, str) and ("our server" in v or "on a server" in v)]
-    assert "automated browser" in words["state_gate"] and "automated browser" in words["google_gate"]
+    assert "a robot drives it" in words["google_gate"]
 
 
 def test_the_owners_details_are_said_to_be_on_this_computer():
@@ -471,3 +472,29 @@ def test_the_owners_details_are_said_to_be_on_this_computer():
         said += [k for k in app if words[k] != app[k]]
         assert not [k for k, v in words.items() if isinstance(v, str) and ("workspace" in v.lower() or "computer can be off" in v)]
     assert {"stored", "doc_delete_ask", "e_disk", "e_disk_full", "agree_stored", "place_cloud_tip"} <= set(said)
+
+
+def test_what_the_readme_promises_stays_the_members(monkeypatch):
+    """CAPTCHAs, sign-ups, identity checks and payments (the hosted app lets its robots try them)."""
+    import copy
+
+    from bizbuilder import autopay, cloud_browser, config, registration_run, safety
+    from hcb_community import members_own as mo, seeds
+    monkeypatch.setattr(safety, "regulated_authorized", lambda: False)
+    monkeypatch.setattr(safety, "regulated_since", lambda: None)
+    said = mo._texts([mo.say(copy.deepcopy(autopay.WORDS)), mo.say(copy.deepcopy(autopay.SWITCH)), mo.say(copy.deepcopy(cloud_browser.WORDS)),
+                      mo._answer(safety.attestation)()])
+    assert not [theirs for theirs, _ in mo.SAID if theirs in said]
+    assert all(ours in said for _, ours in mo.SAID)
+    text = mo._signup_manual(registration_run.manual)()
+    assert mo.LEAVES in text and mo.TRIES not in text
+    assert seeds.defaults()["cloud_browser_captchas"] is False and "cloud_browser_captchas" in config.DEFAULT_SETTINGS
+
+
+def test_robots_and_sign_up_agents_stay_out_of_payment_sites(monkeypatch):
+    from bizbuilder import browser, registration_consent
+    from hcb_community import members_own as mo
+    hosts, = [s for s in mo.SEAMS if s.where == "browser.PAYMENT_HOSTS"]
+    monkeypatch.setattr(browser, "PAYMENT_HOSTS", hosts.make(browser.PAYMENT_HOSTS))
+    assert browser.payment_host("checkout.stripe.com") and registration_consent.never("dashboard.stripe.com") == "payment"
+    assert not browser.payment_host("example.com")

@@ -348,7 +348,7 @@ class _Job:
         self.words, self.error, self.late = "", None, False
 
 
-def take(b: dict, vid: int, n: Any, sha: Any, who: str, wait: float | None = None) -> dict:
+def take(b: dict, vid: int, n: Any, sha: Any, who: str, wait: float | None = None, accesses: bool = False) -> dict:
     """The member chose path `n` of the suggestion they read (`sha`): the copy is made and started."""
     from . import ops
     bid, E = b["id"], WORDS["err"]
@@ -369,7 +369,7 @@ def take(b: dict, vid: int, n: Any, sha: Any, who: str, wait: float | None = Non
                                                   "updated_at": now})
         _making.add(vid)
     job = _Job()
-    threading.Thread(target=_run, args=(job, bid, vid, who), daemon=True, name=f"process-variant-{vid}").start()
+    threading.Thread(target=_run, args=(job, bid, vid, who, accesses), daemon=True, name=f"process-variant-{vid}").start()
     job.done.wait(WAIT_S if wait is None else wait)
     with job.lock:
         if not job.done.is_set():
@@ -382,12 +382,12 @@ def take(b: dict, vid: int, n: Any, sha: Any, who: str, wait: float | None = Non
     return {"said": job.words, "link": {"label": WORDS["said"]["open"], "href": f"#/b/{job.made['id']}"}}
 
 
-def _run(job: _Job, bid: str, vid: int, who: str) -> None:
+def _run(job: _Job, bid: str, vid: int, who: str, accesses: bool = False) -> None:
     from . import appstore, businesses, contract
     try:
         r = _row(db.q1("SELECT * FROM bizproc_variants WHERE id=?", (vid,)))
         v = r["doc"]["variants"][r["chosen"]]
-        nb = contract.create_variant(bid, variant_label=v["label"], line_item=v["line_item"], copy_data=True, start=False,
+        nb = contract.create_variant(bid, accesses, variant_label=v["label"], line_item=v["line_item"], copy_data=True, start=False,
                                      steer=steer(db.business(bid), r, v), try_instrument=True)
         try:
             job.made, job.words = _finish(bid, vid, nb["id"], who)

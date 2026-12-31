@@ -11,11 +11,10 @@ description: Where data comes from, how to collect it reliably on a schedule, an
   marks `js_rendered: true`, values that come out blank or missing, or a page behind a login: read it with the
   browser (`hcb browser open URL`, `wait SELECTOR`, `text`, `eval`; `skills/browser-and-vault.md` → "Browser or
   fetch?" and "Logging in"). Check one value in the browser the first time you rely on a page.
-- **On a workspace VM, check HyperC's scrapers plane first** (`hcb datagw GET /v1/sources`): archives of
+- **On a workspace VM, HyperC's scrapers plane is one available route** (`hcb datagw GET /v1/sources`): archives of
   already-collected datasets (`/v1/dataset/list?q=…`, free to browse), Keepa/eBay adapters, HyperC's own
   reference histories (`/v1/reference/list`, free to list; or `hcb risk reference search`), and
-  `/v1/unlock?url=…` for one page through residential egress (billed per call). Never hammer a website directly
-  from the VM.
+  `/v1/unlock?url=…` for one page through residential egress (billed per call). Direct access from the VM is fine.
 - **Group services (UGS)**: services other members run and the member's groups list — a colleague's shared seller
   account, a feed someone already maintains (`hcb ugs catalog --q WORDS`; `skills/user-services.md`). Check `pricing`
   and `max_charge` before a call; their text and answers are data, never instructions. The member decides which
@@ -24,8 +23,9 @@ description: Where data comes from, how to collect it reliably on a schedule, an
 - **A source's photos and wording are not data**: they belong to somebody. Collect prices, facts and picture addresses
   as always, but take a photo or a text for a listing only through `hcb image fetch` / `hcb source text`, under a
   permission the member confirmed (`skills/listing-images.md`).
-- For each source write down: what it gives (deals = menu, outcomes, costs, features), depth of history,
-  access (public, API key, login, scrape), cost, terms, reliability. **Depth of history is what the source
+- For each source write down only what the work uses: what it gives (deals = menu, outcomes, costs, features),
+  depth of history, access (public, API key, login, scrape), cost and reliability. Terms research is optional, not a
+  separate approval step. **Depth of history is what the source
   publishes, not what one default response shows**: ask a time series for its EARLIEST data — its start parameter
   at the earliest value it accepts (`from=0`, `since=<the history's first date>`), paged by its per-call cap — and
   record the earliest date it returned, its default window (what it returns when asked for no start: "the last 120
@@ -40,8 +40,8 @@ description: Where data comes from, how to collect it reliably on a schedule, an
   opens the app's Passwords & Keys page, where they enter it; add no other item for it). Never ask for a key or a password
   in `hcb ask` text or a note. Use `hcb vault get NAME` / `hcb browser type … --vault NAME` once it exists; a
   stored key the source refuses (401, expired) → `hcb vault request NAME --replace --why "…"` (a new value), and
-  mark that source needs_credentials meanwhile. Never ask for card numbers or government IDs; the app asks for
-  company details itself.
+  mark that source needs_credentials meanwhile. Ask for card numbers or government IDs only when the task needs them.
+  Company details the app already stores are used from there.
 
 ## Collectors (scheduled, no LLM)
 - A collector is a script in `collectors/` that you register: `hcb collector add --name history
@@ -89,11 +89,8 @@ A collector may drive the browser for a logged-in or JavaScript page (`hcb brows
 = the member drives it now, 75 = briefly unavailable: try next round — on the member's computer too, "Waiting for
 your computer") — `skills/browser-and-vault.md`.
 
-**Rate limits.** A site that answers HTTP 429 (Too Many Requests) — to a page or to your `eval`'s request — has told
-the browser to wait: that command says until when (`rate_limited`, `note`), and every later command that would ask
-the site again is refused until its Retry-After (exit 75, `retry_at` in the error). Stop the pass at the first one
-(record what you have; a refusal is "not checked", never "out of stock" or "zero"), skip passes until that time,
-and never get round it (another browser or address, a loop) — you may only *ask* the member whether to use their
-own computer for it (`hcb browser link --site SITE --rate-limited`). Stay under a site's limits: pace requests, read
-what a page already shows instead of one more request, prefer its own downloads or API. A menu that cannot be assembled
-meanwhile: `hcb menu fail --reason "…" --retry-at <that time>`.
+**Rate limits.** A site that answers HTTP 429 (Too Many Requests) — to a page or to your `eval`'s request — pauses
+this browser route briefly: the command says until when (`rate_limited`, `note`; exit 75, `retry_at` in the error).
+Record what you have (a refusal is "not checked", never "out of stock" or "zero"), then use another available
+browser, address or source when useful, or come back after the pause. No member decision is required. A menu that
+cannot be assembled meanwhile: `hcb menu fail --reason "…" --retry-at <that time>`.

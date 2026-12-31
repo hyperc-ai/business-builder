@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from . import autopay, browser, db, events, vault
+from . import autopay, browser, connections, db, events, vault
 
 router = APIRouter()
 
@@ -50,6 +50,7 @@ CARD_WORDS = {
                  "Passwords & Keys page."),
     "on": "“{biz}” may use “{e}” now.",
     "off": "“{biz}” no longer uses “{e}”.",
+    "short": " Its request stays open: “{e}” has not the right it asks for ({r}).",
     "same": "Nothing changed: “{biz}” {may} use “{e}”.",
     "frozen": (" It was usable by all businesses: it now lists the other {n} by name — a business you add later won't "
                "get it until you tick it."),
@@ -319,7 +320,7 @@ def business_view(b: dict) -> dict:
     bid = b["id"]
     rows = [r for r in db.q("SELECT * FROM vault ORDER BY name") if not r["name"].startswith("__")]
     used = {e["name"] for e in vault.list_entries(business_id=bid)}
-    kinds = {k["key"]: k["label"] for k in vault.KIND_CHOICES}
+    kinds = {k["key"]: k["label"] for k in vault.KIND_CHOICES} | {k: vault.KIND_WORDS[k] for k in vault.APP_KINDS}
     entries = []
     for r in rows:
         r_public = vault._public(r)
@@ -449,16 +450,22 @@ def make_usable(name: str, bid: str, alias: str | None = None) -> dict:
     bs = _businesses()
     names = [name, *vault.aliases_of(row), *([alias] if alias else [])]
     before = snapshot(names, bs)
+    asked, short = (alias or "").strip() or name, ""
+    if row["kind"] == "connection":
+        from . import connection_ask
+        short = connection_ask.short(name, bid, asked)
+    alias = None if short else alias
     e = vault.extend(name, business_id=bid, alias=(alias or "").strip() or None)
     from . import app as _app
-    done = vault.fulfil(name, business_id=bid, answer_fn=_app._answer_task)
+    done = vault.fulfil(name, business_id=bid, answer_fn=_app._answer_task,
+                        chosen=asked)
     autopay.vault_changed()
     _signin_changed()
     events.state(bid, "portfolios")
     events.state(bid, "market")
     after = snapshot(names, bs)
     said = (CARD_WORDS["usable"].format(biz=b["name"], e=name) + (CARD_WORDS["answers"].format(a=alias) if alias else "")
-            + "." + _robot_words(done) + said_changes(before, after, bs) + browser_note([row], f"“{b['name']}”"))
+            + "." + (CARD_WORDS["short"].format(e=name, r=short) if short else "") + _robot_words(done) + said_changes(before, after, bs) + browser_note([row], f"“{b['name']}”"))
     return {**(e or {}), "fulfilled": [{"id": d["id"], "list": d["list"], "business_id": d["business_id"]}
                                        for d in done], "said": said}
 
@@ -480,6 +487,7 @@ def get_business(bid: str, request: Request = None) -> dict:
 @router.post("/api/vault-business/{bid}")
 def post_business(bid: str, body: dict = Body(...), request: Request = None) -> dict:
     _member(request)
+    connections.owner_only(body.get("entry"), request)
     b = db.business(bid)
     if not b:
         raise HTTPException(404, "No such business.")
@@ -497,6 +505,7 @@ def post_business(bid: str, body: dict = Body(...), request: Request = None) -> 
 @router.post("/api/vault/{name}/usable")
 def post_usable(name: str, body: dict = Body(...), request: Request = None) -> dict:
     _member(request)
+    connections.owner_only(name, request)
     alias = body.get("alias")
     if alias is not None and not isinstance(alias, str):
         raise HTTPException(422, "alias: the name the robot asked for")

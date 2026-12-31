@@ -58,7 +58,8 @@ def _refuse_readonly(row: dict | None) -> None:
     if row and (row.get("readonly") or is_shared(row)):
         raise ReadOnly(_shared_words("readonly", row))
 
-KINDS = ("login", "api_key", "note", "code", "totp", "mailbox", "signin", "phone")
+KINDS = ("login", "api_key", "note", "code", "totp", "mailbox", "signin", "phone", "connection")
+APP_KINDS = ("connection",)
 SEALED_KINDS = ("totp", "mailbox")
 VALUELESS_KINDS = ("signin", "phone")
 STEPS_MAX = 12
@@ -70,7 +71,8 @@ SSO_HOSTS = {
     "apple": {"appleid.apple.com": r"^/(auth|sign-in)(/|$)", "idmsa.apple.com": r"^/appleauth/"},
 }
 KIND_WORDS = {"login": "login", "api_key": "API key", "note": "note", "code": "checkout code", "totp": "2FA & Authenticator",
-              "mailbox": "mailbox (codes by e-mail)", "signin": "sign-in steps", "phone": "phone number (codes by text)"}
+              "mailbox": "mailbox (codes by e-mail)", "signin": "sign-in steps", "phone": "phone number (codes by text)",
+              "connection": "access the app renews"}
 _LABELS = {"username": "Username / login", "secret": "Password / key / secret", "url": "URL"}
 
 
@@ -125,7 +127,9 @@ PAGE_WORDS = {"title": "Passwords & Keys",
 KIND_SWITCH_WORDS = {"totp": "Enter a new secret when changing to or from 2FA & Authenticator.",
                      "mailbox": "Enter a new app password when changing to or from a mailbox (codes by e-mail) — a new "
                                 "secret is needed when the kind changes.",
-                     "signin": "Sign-in steps are their own entry — save them under a new name."}
+                     "signin": "Sign-in steps are their own entry — save them under a new name.",
+                     "connection": "The app keeps this access up to date itself. Disconnect it first to enter a key by hand.",
+                     "connection_off": "Enter the new value: the key that is stored here belongs to an access the app does not use now."}
 LISTING_ENTRIES = ("ebay-seller", "etsy-seller", "shopify-seller")
 SECRET_MIN = 6
 CODE_MIN = 4
@@ -224,7 +228,12 @@ def _fs() -> Fernet:
     return sealer(SEALED_INFO)
 
 
+CONNECTION_INFO = b"hcb-vault/connection/v1"
+
+
 def _enc_for(kind: str | None, s: str) -> bytes:
+    if kind == "connection":
+        return sealer(CONNECTION_INFO).encrypt(s.encode())
     return _fs().encrypt(s.encode()) if kind == "mailbox" else _enc(s)
 
 
@@ -240,6 +249,11 @@ def _sealed_ok(b: bytes | None) -> bool:
 
 
 def _dec_for(kind: str | None, b: bytes | None) -> str:
+    if kind == "connection":
+        try:
+            return sealer(CONNECTION_INFO).decrypt(bytes(b)).decode() if b else ""
+        except InvalidToken:
+            return ""
     if kind != "mailbox" or not b:
         return _dec(b)
     try:
@@ -262,6 +276,9 @@ def _public(row: dict) -> dict:
         out["server"] = mailbox.server_label(out["spec"])
     if row.get("kind") == "phone":
         out["spec"] = {k: v for k, v in out["spec"].items() if k in ("manual", "mailbox")}
+    if row.get("kind") == "connection":
+        out["spec"] = {k: v for k, v in out["spec"].items() if k in ("site", "account", "expires_at")}
+        out["app_kept"] = True
     return out
 
 
@@ -286,12 +303,19 @@ def put(name: str, *, kind: str = "login", username: str = "", secret: str | Non
     name = name.strip()
     if not name:
         raise ValueError("name is required")
-    if kind not in KINDS:
-        raise ValueError(f"kind: {' | '.join(KINDS)}")
     existing = db.q1("SELECT * FROM vault WHERE name=?", (name,))
+    app_kept = (existing or {}).get("kind") in APP_KINDS
+    if kind not in KINDS or kind in APP_KINDS and not app_kept:
+        raise ValueError(f"kind: {' | '.join(k for k in KINDS if k not in APP_KINDS)}")
     _refuse_readonly(existing)
+    if app_kept:
+        from . import connections
+        if connections.offered():
+            raise ValueError(KIND_SWITCH_WORDS["connection"])
+        if kind in ("login", "api_key", "code", "totp") and not str(secret or "").strip():
+            raise ValueError(KIND_SWITCH_WORDS["connection_off"])
     new_spec = ""
-    drop_secret = False
+    drop_secret = app_kept
     if existing and existing["kind"] != kind and "signin" in (existing["kind"], kind):
         raise ValueError(KIND_SWITCH_WORDS["signin"])
     if kind == "mailbox":
@@ -355,6 +379,8 @@ def put(name: str, *, kind: str = "login", username: str = "", secret: str | Non
     else:
         fields.update({"name": name, "created_at": db.now()})
         db.insert("vault", fields)
+    if app_kept:
+        connections.saved_over(name)
     forget_known()
     _key_changed(name)
     return _public(db.q1("SELECT * FROM vault WHERE name=?", (name,)))
@@ -431,6 +457,8 @@ def set_url(name: str, url: str) -> dict | None:
     if not row:
         return None
     _refuse_readonly(row)
+    if row["kind"] == "connection":
+        raise ValueError(KIND_SWITCH_WORDS["connection"])
     if row["kind"] == "mailbox" and str(url or "").strip():
         from . import mailbox
         raise ValueError(mailbox.WORDS["has_url"])
@@ -447,6 +475,24 @@ def set_url(name: str, url: str) -> dict | None:
     return _public(db.q1("SELECT * FROM vault WHERE name=?", (name,)))
 
 
+def put_connection(conn: Any, name: str, *, username: str, url: str, secret: str, spec: dict, scope: str, notes: str,
+                   answers_to: list[str] | tuple[str, ...] = (), kind: str = "connection") -> None:
+    """The entry of a website's access that the app keeps (connections.publish, its only caller), written in the caller's own transaction together with what the key is renewed with."""
+    now = db.now()
+    cols = {"kind": kind, "username": username, "url": url, "notes": notes, "secret": _enc_for(kind, secret),
+            "spec": json.dumps(spec, sort_keys=True, ensure_ascii=False) if spec else "", "scope": normalize_scope(scope),
+            "updated_at": now, "saved_at": now, "answers_to": ",".join(answers_to)}
+    if conn.execute(f"UPDATE vault SET {','.join(f'{k}=?' for k in cols)} WHERE name=?", (*cols.values(), name)).rowcount == 0:
+        cols |= {"name": name, "created_at": now}
+        conn.execute(f"INSERT INTO vault ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", tuple(cols.values()))
+
+
+def set_connection_key(conn: Any, name: str, secret: str, spec: dict) -> None:
+    """The next short key of a connection (connections._save)."""
+    conn.execute("UPDATE vault SET secret=?, spec=?, updated_at=? WHERE name=? AND kind='connection'",
+                 (_enc_for("connection", secret), json.dumps(spec, sort_keys=True, ensure_ascii=False), db.now(), name))
+
+
 def set_phone_spec(name: str, spec: dict) -> None:
     """What a phone's Test learned about its forwarding (phonebox._learned, its only caller): the entry's `spec` — its number, notes and who may use it stay."""
     db.x("UPDATE vault SET spec=?, updated_at=?, saved_at=? WHERE name=? AND kind='phone'",
@@ -454,7 +500,14 @@ def set_phone_spec(name: str, spec: dict) -> None:
 
 
 def delete(name: str) -> None:
-    _refuse_readonly(db.q1("SELECT * FROM vault WHERE name=?", (name,)))
+    row = db.q1("SELECT * FROM vault WHERE name=?", (name,))
+    _refuse_readonly(row)
+    if row and row["kind"] == "connection":
+        from . import connections
+        if not connections.offered() and (conn := connections.of_name(name)):
+            connections.disconnect(conn["id"])
+            return
+        connections.removed(name)
     db.x("DELETE FROM vault WHERE name=?", (name,))
     forget_known()
     _key_changed(name)
@@ -464,7 +517,7 @@ def put_shared(name: str, *, kind: str, username: str = "", secret: str = "", ur
                origin: str, shared_by: str = "", group_name: str = "") -> dict:
     """The group vault's own writer (group_vault.py — never a route): a read-only entry opened from a group share, usable by every business (scope `*`)."""
     name = name.strip()
-    if not name or name.startswith("__") or kind not in KINDS or kind in ("code", "mailbox", "signin", "phone") \
+    if not name or name.startswith("__") or kind not in KINDS or kind in ("code", "mailbox", "signin", "phone", *APP_KINDS) \
             or not origin.startswith(GROUP_ORIGIN):
         raise ValueError("not a group-shared entry")
     existing = db.q1("SELECT * FROM vault WHERE name=?", (name,))
@@ -539,6 +592,8 @@ def get(name: str, *, business_id: str | None = None, run_id: str | None = None,
                     del _generated[code]
     elif row["kind"] in ("mailbox", *VALUELESS_KINDS):
         out["secret"] = ""
+    elif row["kind"] == "connection":
+        out["secret"] = _dec_for("connection", row["secret"]) if action == "read" else ""
     else:
         out["secret"] = _dec(row["secret"])
     return out
@@ -721,7 +776,7 @@ def audit_row(name: str, action: str, *, business_id: str | None = None, run_id:
 def mailbox_read(name: str, *, business_id: str | None, run_id: str | None = None, sender_site: str,
                  to: str | list[str], since: float, want: str = "code", site: str | None = None, final: bool = False,
                  started: float | None = None, mode: str = "signin", senders: Any = None, names: Any = None,
-                 asked: bool = False) -> dict | None:
+                 asked: bool = False, like: str = "") -> dict | None:
     if not business_id:
         raise ValueError("a mailbox is read only for a business")
     r = resolve(name, business_id)
@@ -732,15 +787,16 @@ def mailbox_read(name: str, *, business_id: str | None, run_id: str | None = Non
     from . import mailbox
     sp = spec_of(row)
     box = mailbox.box_id(sp, row.get("username"))
+    shaped = {"like": like} if like else {}
     if mode != "signin":
         got = mailbox.fetch(sp, row.get("username") or "", secret(row["name"]), sender_site=sender_site, to=to,
                             since=since, want=want, name=box, site=site, final=final, started=started, mode=mode,
-                            senders=senders, names=names, asked=asked)
+                            senders=senders, names=names, asked=asked, **shaped)
     elif sp.get("source") == "hyperc_gmail":
-        got = mailbox.fetch_gmail(sender_site, to, since, want, name=box, site=site, started=started)
+        got = mailbox.fetch_gmail(sender_site, to, since, want, name=box, site=site, started=started, **shaped)
     else:
         got = mailbox.fetch(sp, row.get("username") or "", secret(row["name"]), sender_site=sender_site, to=to,
-                            since=since, want=want, name=box, site=site, final=final, started=started)
+                            since=since, want=want, name=box, site=site, final=final, started=started, **shaped)
     value = got.get(want)
     if value and len(str(value)) < SECRET_MIN:
         remember_business_code(business_id, value, mailbox.CODE_TTL_S)
@@ -999,6 +1055,10 @@ def robot_row(e: dict, business_id: str | None = None, rows: list[dict] | None =
         from . import phonebox
         st = phonebox.state(e)
         out.update(username="", spec={"state": st["state"], "ready": st["ok"], "words": st["words"]})
+    elif e.get("kind") == "connection":
+        ok = _has_value(e)
+        out.update(has_secret=ok, spec={"site": spec_of(e).get("site") or "", "ready": ok,
+                                        "words": CONNECTION_WORDS["ready" if ok else _off("waits", "off")].format(name=e["name"])})
     return out
 
 
@@ -1051,10 +1111,12 @@ def extend(name: str, *, business_id: str | None = None, alias: str | None = Non
     return _public(db.q1("SELECT * FROM vault WHERE name=?", (name,)))
 
 
-def copy_scope(src: str, dst: str) -> list[str]:
+def copy_scope(src: str, dst: str, *, accesses: bool = True) -> list[str]:
     out = []
-    for r in db.q("SELECT name, scope FROM vault"):
+    for r in db.q("SELECT name, kind, scope FROM vault"):
         ids = scope_ids(r["scope"])
+        if r["kind"] in APP_KINDS and not accesses:
+            continue
         if src in ids and dst not in ids:
             db.update("vault", "name", r["name"], {"scope": ",".join([*ids, dst])})
             out.append(r["name"])
@@ -1074,7 +1136,7 @@ KNOWN_READS = 3
 _known: dict[str, Any] = {"at": 0.0, "values": [], "gen": 0}
 _known_lock = threading.Lock()
 _generated: dict[str, float] = {}
-KNOWN_SOURCES = ("identity", "registration_records")
+KNOWN_SOURCES = ("identity", "registration_records", "connections")
 
 
 def forget_known() -> None:
@@ -1370,7 +1432,9 @@ def request_body(name: str, kind: str, why: str = "", signup: str = "", replace:
     """A request's text for the member: the robot's reason, then where to enter it (never in an answer)."""
     where = (f"{_PRESS}: the Vault page opens with the name “{name}” filled in — {_fill(kind)}, then **Save**. "
              "The robot reads it from there and continues by itself; the value is never shown in its console.")
-    if replace:
+    if replace and kind == "signin":
+        where = f"This changes the saved sign-in steps “{name}”: they stay as they are until you save. {where}"
+    elif replace:
         where = (f"The robot says the saved {KIND_WORDS.get(kind, 'credential')} “{name}” does not work (refused or "
                  f"expired). {where.replace(_fill(kind), 'enter the new one: ' + _fill(kind), 1)}")
     if signup:
@@ -1432,6 +1496,9 @@ def _has_value(row: dict) -> bool:
     if row.get("kind") == "phone":
         from . import phonebox
         return phonebox.state(row)["ok"]
+    if row.get("kind") == "connection":
+        from . import connections
+        return connections.offered() and connections.holds_key(row["name"])
     return bool(row.get("secret")) or (row.get("kind") == "note" and bool(row.get("notes")))
 
 
@@ -1439,6 +1506,15 @@ def _has_any(row: dict) -> bool:
     if row.get("kind") == "phone":
         return _has_value(row)
     return bool(row.get("secret") or row.get("username") or row.get("notes") or spec_of(row))
+
+
+def kept(name: str, business_id: str | None) -> dict | None:
+    """The entry this business reads by NAME, when it is an access the app keeps (connections.py), working or not (`met` knows only one that works)."""
+    from . import connections
+    if not name or name.startswith("__") or not connections.offered():
+        return None
+    row = resolve(name, business_id)["row"]
+    return _public(row) if row and row["kind"] == "connection" and _in_scope(row, business_id) else None
 
 
 def _state_of(r: dict, business_id: str | None) -> str:
@@ -1495,9 +1571,17 @@ def _stored(row: dict) -> str:
     if row.get("kind") == "phone":
         from . import phonebox
         return "the number; " + phonebox.state(row)["words"]
+    if row.get("kind") == "connection":
+        return CONNECTION_WORDS[_off("stored", "stored_off")].format(site=spec_of(row).get("site") or row.get("url") or "the site")
     parts = [w for k, w in (("username", "username"), ("secret", "secret"), ("url", "url"), ("notes", "notes"))
              if row.get(k) or (k == "secret" and row.get("has_secret"))]
     return ", ".join(parts) or "nothing"
+
+
+def _off(on: str, off: str) -> str:
+    """The key of the words about an access the app keeps, or of those while the feature is switched off: nothing gets it again then."""
+    from . import connections
+    return on if connections.offered() else off
 
 
 def _how(name: str, row: dict) -> str:
@@ -1510,6 +1594,8 @@ def _how(name: str, row: dict) -> str:
     if row.get("kind") == "phone":
         from . import phonebox
         return phonebox.words("manual_robot" if phonebox.state(row)["how"] == "manual" else "robot_get", name=name) + "."
+    if row.get("kind") == "connection":
+        return CONNECTION_WORDS["how" if _has_value(row) else _off("how_waits", "how_off")].format(name=name)
     has_secret =bool(row.get("secret") or row.get("has_secret"))
     if not has_secret and row.get("notes") and row.get("kind") != "login":
         return f"Read it with `hcb vault get \"{name}\" --field notes`."
@@ -1538,12 +1624,34 @@ def answer_text(name: str, row: dict) -> str:
 
 
 def robot_note_exists(name: str, row: dict) -> str:
+    if row.get("kind") == "connection":
+        return CONNECTION_WORDS["exists"].format(name=name, stored=_stored(row), how=_how(name, row))
     return (f"“{name}” is already in the vault (stored: {_stored(row)}) — nothing was added for the member. "
             + _how(name, row) + f" Refused or expired (\"invalid credentials\", a 401)? Ask for a new value: `hcb ask "
             f"\"…\" --vault \"{name}\" --replace` (then `hcb blocked --reason need_user`), or `hcb vault request "
             f"\"{name}\" --replace --why \"…\"` when you can work on meanwhile.")
 
 
+CONNECTION_WORDS = {
+    "stored": "the access to {site}, which the app renews",
+    "ready": "works; read it before every use (skills/connections.md)",
+    "off": "no key: `hcb vault request \"{name}\" --why \"…\"` asks the member for one",
+    "how_off": ("There is no key in it: the app does not keep this access any more. `hcb vault request \"{name}\" --why \"…\"` asks the "
+                "member for one."),
+    "stored_off": "an access to {site} that the app does not keep any more",
+    "waits": "no key now: `hcb vault get \"{name}\"` says why. Nothing to ask the member for",
+    "how": ("Read it before every use, for its key changes: `hcb vault get \"{name}\" --field headers` (what to send with a "
+            "request) or `--field secret` (the key alone), inside the process that needs it. Never store or print it "
+            "(skills/connections.md)."),
+    "how_waits": ("The site does not take its key now, and the app gets it again: `hcb vault get \"{name}\"` says what it waits "
+                  "for. Go on with other work, ask the member for nothing (skills/connections.md)."),
+    "exists": ("“{name}” is already in the vault (stored: {stored}) — nothing was added for the member. {how} Refused (a 401)? "
+               "`hcb connect refused \"{name}\" --why \"…\"`: the app gets a new key, never the member."),
+    "request_ready": "The app keeps “{name}” and renews it by itself. There is nothing to enter.",
+    "typed": ("“{name}” is a key for programs and is never typed on a page: `hcb vault get \"{name}\" --field headers` gives a "
+              "program what to send (skills/connections.md). A login for the page: `hcb vault request NAME --kind login --why \"…\"`"),
+    "request_waits": "The app keeps “{name}”, and it does not work at the moment. The app gets it again. There is nothing to enter.",
+}
 REQUEST_WORDS = {
     "alias": "“{biz}”'s robots read “{name}” from “{real}” (it answers to “{name}” for this business). ",
     "ambiguous": ("Two entries answer to “{name}” for “{biz}”: {cands} — its robots read neither. Untick “{biz}” on "
@@ -1584,8 +1692,14 @@ def own_name(name: str, biz: str) -> str:
 def _use_options(name: str, kind: str, bid: str, site: str, rows: list[dict]) -> list[dict]:
     from . import browser
     host = browser.host_of(site)
+
+    def fits(r: dict) -> bool:
+        if r.get("kind") == "connection" and kind == "api_key" and _has_value(r):
+            from . import connection_ask
+            return not connection_ask.short(r["name"], bid, name)
+        return r.get("kind") == kind
     used_as = {a for r in rows for a in aliases_of(r)}
-    out = [r for r in rows if r["name"] != name and not r["name"].startswith("__") and r.get("kind") == kind
+    out = [r for r in rows if r["name"] != name and not r["name"].startswith("__") and fits(r)
            and kind != "code" and not is_shared(r) and r["name"] not in used_as
            and alias_conflict(r["name"], [*aliases_of(r), name],
                               r["scope"] if is_all(r["scope"]) or bid in scope_ids(r["scope"])
@@ -1617,8 +1731,13 @@ def request_view(t: dict) -> dict:
     is_task = bool(t.get("id"))
     who = f"The robot of “{biz}”" if biz else "A robot"
     scope = None
+    held = bool(row) and row["kind"] == "connection"
+    app_keeps = held and bool(_off("on", ""))
+    enters = "api_key" if held else (row or {}).get("kind") or kind
     same = own = use = None
-    if state == "saved":
+    if app_keeps and state not in ("other scope", "ambiguous"):
+        banner = CONNECTION_WORDS["request_ready" if _has_value(row) else "request_waits"].format(name=name)
+    elif state == "saved":
         banner = (f"“{name}” is saved" + (f" for “{biz}”" if biz else "") + ". "
                   + ("The robot was told and continues by itself." if is_task and t.get("status") != "open"
                      else "The robot reads it from here."))
@@ -1638,7 +1757,7 @@ def request_view(t: dict) -> dict:
                 "name": name}
         own = None if (row.get("kind") or kind) == "code" else {
             "label": REQUEST_WORDS["own"].format(biz=biz), "tip": REQUEST_WORDS["own_tip"].format(biz=biz, name=asked),
-            "name": own_name(asked, biz), "scope": bid, "answers_to": [asked], "kind": row.get("kind") or kind,
+            "name": own_name(asked, biz), "scope": bid, "answers_to": [asked], "kind": enters,
             "url": row.get("url") or ""}
         banner = REQUEST_WORDS["other" if own else "other_code"].format(name=name, others=others, biz=biz,
                                                                        same=same["label"])
@@ -1667,7 +1786,7 @@ def request_view(t: dict) -> dict:
         banner = REQUEST_WORDS["alias"].format(biz=biz, name=asked, real=name) + banner
     signup = _signup(t)
     if b and state in ("missing", "other scope"):
-        opts = _use_options(asked, kind if state == "missing" else (row.get("kind") or kind), bid, signup, rows)
+        opts = _use_options(asked, kind if state == "missing" else enters, bid, signup, rows)
         if opts:
             use = {"label": REQUEST_WORDS["use"], "button": REQUEST_WORDS["use_button"].format(biz=biz),
                    "tip": REQUEST_WORDS["use_tip"].format(biz=biz, name=asked), "options": opts}
@@ -1699,7 +1818,7 @@ def request_view(t: dict) -> dict:
         "banner": banner, "why": why[:600],
         "focus": focus, "how": how,
         "scope": scope, "same": same, "own": own, "use": use,
-        "edit": state not in ("other scope", "ambiguous") or not b,
+        "edit": (state not in ("other scope", "ambiguous") or not b) and not app_keeps,
         "url": signup, "signup": signup_link(signup) if signup and kind not in ("signin", "mailbox", "phone") else None,
         "entry": _public(row) if row and state != "other scope" else (_public(row) if row and not b else None),
         "back": {"label": f"Back to the tasks of “{biz}”",
@@ -1758,7 +1877,8 @@ def answer_refusal(t: dict) -> str:
 
 
 def fulfil(name: str, *, business_id: str | None = None,
-           answer_fn: Callable[[int, str], None] | None = None, by: str = "the member saved") -> list[dict]:
+           answer_fn: Callable[[int, str], None] | None = None, by: str = "the member saved",
+           chosen: str = "") -> list[dict]:
     from . import events
     name = (name or "").strip()
     if not name or name.startswith("__"):
@@ -1779,6 +1899,10 @@ def fulfil(name: str, *, business_id: str | None = None,
         row = resolve(asked, bid, rows)["row"]
         if not row or row["name"].startswith("__") or not _in_scope(row, bid) or not _has_any(row) or _stale(row, t):
             continue
+        if row["kind"] in APP_KINDS:
+            from . import connection_ask, connections
+            if connections.offered() and connection_ask.apart(t, asked == chosen, broken=True)["vault_name"] != asked:
+                continue
         if t["list"] == "checklist":
             if row.get("kind") == "signin":
                 from . import signin

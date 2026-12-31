@@ -648,7 +648,7 @@ def draft(b: dict) -> dict | None:
     if len(steps) < 2 or not any(s["role"] != "decision" for s in steps):
         return None
     sites = [(v.get("kind") != "login", host(v.get("url")), v["name"]) for v in _vault(b)
-             if v.get("kind") not in ("code", "mailbox", "signin", "phone") and host(v.get("url"))]
+             if v.get("kind") not in ("code", "mailbox", "signin", "phone", "connection") and host(v.get("url"))]
     for i, s in enumerate(steps, 1):
         s["n"] = i
         s["next_n"] = i + 1 if i < len(steps) else None

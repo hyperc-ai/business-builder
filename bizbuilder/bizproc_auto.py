@@ -410,9 +410,9 @@ def execute_line(b: dict) -> str:
             if how:
                 return (f" The way tested for “{P._text(s['title'], 80)}”: {P._text(how, 600)} (`hcb process show --step "
                         f"{s['key']}`). Go this way, also on a page: after `ready_to_pay` you may press its last button, "
-                        "with our balance or a method saved there — never on the member's own computer (Browser Link): "
-                        "there the payment is theirs, `hcb browser handoff`. Never type a card's data; new terms, a code "
-                        "or a captcha go to the member.")
+                        "with our balance or a method saved there, including on the member's own computer (Browser Link) when "
+                        "autopilot is on. Card fields, a code, a CAPTCHA and ordinary terms are steps to complete; hand "
+                        "over only what the tools cannot finish.")
     except Exception as e:
         events.emit("error", f"the tested way to buy was not read: {type(e).__name__}: {e}", business_id=b.get("id"))
     return ""

@@ -34,7 +34,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Mount
 
 from . import (VERSION, agents_own, browser_setup, chatgpt, datagw, engine, isolation, peers, seams, seeds, share, signin,
-               unjailed)
+               system_browser, unjailed)
 
 WEB = pathlib.Path(__file__).resolve().parent / "web"
 TAGS = ('<link rel="stylesheet" href="community/web/community.css">\n'
@@ -78,6 +78,7 @@ def state(wait: float = 0.0) -> dict:
         "datagw": datagw.state(wait),
         "isolation": isolation.state(),
         "browser": browser_setup.state(),
+        "system_browser": system_browser.state(),
         "own_models": len(registry.models()),
         "own_small": sum(registry.fits(m, "small") for _, m in registry.models()),        # (those the supervisor can use)
         "hyperc_runs": len(signin.hyperc_runs()) if hyperc else 0,
@@ -257,7 +258,7 @@ def install(app, nonce: str = "") -> None:
     before = len(app.router.routes)
     app.include_router(models_router)
     app.include_router(router)
-    for part in (engine, chatgpt, agents_own, unjailed, share):
+    for part in (engine, chatgpt, agents_own, unjailed, share, system_browser):
         app.include_router(part.router)
     added = app.router.routes[before:]
     app.router.routes[before:] = []

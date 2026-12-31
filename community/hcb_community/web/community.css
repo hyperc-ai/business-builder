@@ -63,6 +63,7 @@ html.calm .hcbc-spin { animation-duration: 3s; }
 .hcbc-nocloud .grid, .hcbc-nocloud .bb-captchas, .hcbc-nocloud .bb-pick, .hcbc-nocloud .bb-status, .hcbc-nocloud .bb-line,
 .hcbc-nocloud > p:not(.hcbc-local) { display: none !important; }
 .hcbc-nobrowser { margin-bottom: 12px; } .hcbc-nobrowser + .livebrowser { display: none; }
+.hcbc-window { margin-bottom: 12px; } .hcbc-window:empty { margin: 0; } .hcbc-window.yours + .livebrowser { display: none; }
 .console .cutc::after { content: " UTC"; }                                     /* the lines beside it are local time */
 html:not(.hcbc-data) #datatot { display: none !important; }                    /* (community.js data) */
 

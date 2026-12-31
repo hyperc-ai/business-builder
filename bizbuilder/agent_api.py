@@ -14,7 +14,7 @@ from typing import Any, Callable
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
-from . import (account, browser, codex_runner, config, db, events, flags, local_model, member_tasks, orchestrator,
+from . import (account, browser, codex_runner, config, connection_texts, db, events, flags, local_model, member_tasks, orchestrator,
                outbound, p34, ram, schemas, scheduler_scripts, site_limits, vault, websearch)
 from . import registration_mail, registration_records
 from .businesses import set_description, set_params, write_agents_md
@@ -61,6 +61,7 @@ BOT_COMMANDS = frozenset({"whoami", "bot_tool", "bot_inbox"})
 CHAT_COMMANDS: frozenset[str] = frozenset()
 REGISTER_COMMANDS = frozenset({"register", "browser", "web_search", "web_fetch", "whoami", "context", "answers", "notes",
                                "progress", "done", "blocked"})
+ACCESS_COMMANDS = REGISTER_COMMANDS - {"register"} | {"connect"}
 SCOPED_BY_FAMILY = {"ugs": SCOPED_COMMANDS, "bot": BOT_COMMANDS, "chat": CHAT_COMMANDS, "register": REGISTER_COMMANDS}
 
 
@@ -176,10 +177,10 @@ def scope_refusal(sc: dict, cmd: str, body: dict) -> str | None:
                     "allowed: " + ", ".join(sorted(BOT_COMMANDS)) + " (`hcb bot TOOL --json ARGS`)")
         return None
     if sc.get("family") == "register":
-        if cmd not in REGISTER_COMMANDS:
-            from . import registration_run
-            return registration_run.words("command", cmd=cmd.replace("_", " "),
-                                          allowed=", ".join(sorted(REGISTER_COMMANDS)).replace("_", " "))
+        if cmd not in (own := _registration_commands(sc)):
+            from . import connection_run, registration_run
+            return (connection_run if own is ACCESS_COMMANDS else registration_run).words(
+                "command", cmd=cmd.replace("_", " "), allowed=", ".join(sorted(own)).replace("_", " "))
         return None
     if cmd not in SCOPED_COMMANDS:
         return (f"`{cmd}` is not open to this robot: it works on the service {sc['local']} only — allowed: "
@@ -191,6 +192,13 @@ def scope_refusal(sc: dict, cmd: str, body: dict) -> str | None:
         elif local != sc["local"]:
             return f"this robot works on the service {sc['local']} only, not {local}"
     return None
+
+
+def _registration_commands(sc: dict) -> frozenset[str]:
+    """The commands of this registration's robot: one that gets a website's access has `connect` in place of `register`."""
+    from . import connections
+    from . import registration_records as R
+    return ACCESS_COMMANDS if connections.offered() and R.is_access(R.get(sc.get("registration"))) else REGISTER_COMMANDS
 
 
 def handler(name: str):
@@ -227,9 +235,13 @@ async def agent_call(cmd: str, request: Request):
         sc = scoped_token(request.headers.get("x-hcb-token"))
         if sc is None:
             raise HTTPException(401, "bad agent token")
-    fn = HANDLERS.get(cmd)
+    from . import connections
+    offered = connections.offered()
+    fn = HANDLERS.get(cmd) or (connect_ if cmd == "connect" and offered else None)
     if not fn:
-        known = SCOPED_BY_FAMILY.get(sc.get("family"), SCOPED_COMMANDS) if sc else HANDLERS
+        known = SCOPED_BY_FAMILY.get(sc.get("family"), SCOPED_COMMANDS) if sc else {*HANDLERS, *(["connect"] if offered else [])}
+        if sc and sc.get("family") == "register":
+            known = _registration_commands(sc)
         raise HTTPException(404, f"unknown command {cmd}; known: {sorted(known)}")
     if sc is not None and sc.get("family") == "register":
         from . import registration_run
@@ -1024,8 +1036,8 @@ def checklist_add(ctx, body):
     agent = registration.held(r["id"] for r in rows)
     if category == "registration" and (now_open := next((r for r in rows if r["id"] in agent and checklist_tidy.same_step(
             r["title"], title)), None)):
-        return {"ok": True, "id": now_open["id"], "duplicate": True, "note": registration.words(
-            "agent_same", site=registration.item_of(now_open)["site"], task=now_open["id"])}
+        return {"ok": True, "id": now_open["id"], "duplicate": True, "note": registration.words_of(
+            reg := registration.item_of(now_open))("agent_same", site=reg["site"], task=now_open["id"])}
     rows = [r for r in rows if r["id"] not in agent]
     replaced: list[tuple[int, str]] = [(dup["id"], "same")] if stale and not registration.item_of(dup) else []
     key = checklist_tidy.title_key(title)
@@ -1088,7 +1100,10 @@ def checklist_done(ctx, body):
         raise Bad(f"#{body.get('id')} waits for the member: the app closes it when the member has done it")
     from . import registration
     if type(body.get("id")) is int and (reg := registration.item_of(body["id"])) and reg["business_id"] == b["id"]:
-        raise Bad(registration.words("agent_close", task=body["id"]))
+        raise Bad(registration.words_of(reg)("agent_close", task=body["id"]))
+    from . import connection_ask
+    if type(body.get("id")) is int and connection_ask.guards(db.q1("SELECT * FROM tasks WHERE id=?", (body["id"],)) or {}):
+        raise Bad(connection_ask.words("agent_close", task=body["id"]))
     db.x("UPDATE tasks SET status='done', updated_at=? WHERE id=? AND business_id=? AND list='checklist'",
          (time.time(), body.get("id"), b["id"]))
     events.state(ctx["business_id"], "checklist", task_id=body.get("id") if type(body.get("id")) is int else None,
@@ -1098,7 +1113,9 @@ def checklist_done(ctx, body):
 
 @handler("checklist_list")
 def checklist_list(ctx, body):
-    return db.q("SELECT id, title, status, category, owner FROM tasks WHERE business_id=? AND list='checklist'", (_b(ctx)["id"],))
+    from . import registration
+    rows = db.q("SELECT id, title, status, category, owner FROM tasks WHERE business_id=? AND list='checklist'", (_b(ctx)["id"],))
+    return [{**t, "note": note} if t["status"] == "open" and (note := registration.for_robot(t["id"])) else t for t in rows]
 
 
 MONITORING_ROLES = ("portfolio_monitor", "positions", "trade_monitor", "monitor")
@@ -1241,15 +1258,17 @@ def _option_errors(opts: list) -> list[str]:
     return errs
 
 
-ASK_KINDS = "|".join(k for k in vault.KINDS if k != "code")
-KIND_ERROR = "kind: " + " | ".join(k for k in vault.KINDS if k != "code")
+_ASKED = tuple(k for k in vault.KINDS if k != "code" and k not in vault.APP_KINDS)
+ASK_KINDS = "|".join(_ASKED)
+KIND_ERROR = "kind: " + " | ".join(_ASKED)
 ASK_SECRET_REFUSAL = (
     "this question asks the member for a secret, and answers are stored as plain text. Credentials go into the "
     f"app's Passwords & Keys page (the vault): `hcb ask \"…\" --vault NAME --kind {ASK_KINDS} [--url SIGNUP]` (the member gets a "
     "button that opens that page with NAME filled in; you are resumed when they save it — then `hcb blocked "
     "--reason need_user` if you cannot go on without it), or `hcb vault request NAME --kind … --why \"…\"` when you "
     "can work on meanwhile. Check `hcb vault list` first; a stored one that is refused or expired: the same with "
-    "--replace. A 2FA code the vault cannot answer, a CAPTCHA or a sign-in consent: `hcb browser handoff`. A yes/no "
+    "--replace. A 2FA code, a CAPTCHA or a sign-in consent: handle it in the browser when you can, and `hcb browser "
+    "handoff` only for what remains. A yes/no "
     "question (\"Do you have an account?\") passes with --option.")
 ASK_IDENTITY_REFUSAL = (
     "this question asks the member for a number or a paper of the company or its owner (an SSN, EIN or tax number, a "
@@ -1293,6 +1312,11 @@ def ask(ctx, body):
     b = _b(ctx)
     q = body.get("question")
     q = q.strip() if isinstance(q, str) else ""
+    if q.casefold() == "list" and not body.get("options") and not body.get("context") and not body.get("vault"):
+        return {"ok": True, "stored": "unchanged", "note": "Nothing was asked. These questions wait for the member; `hcb answers` "
+                "shows what they answered.", "open": [dict(r) for r in db.q(
+                    "SELECT id, title AS question, COALESCE(category,'') AS category, holds FROM tasks WHERE business_id=? AND "
+                    "list='question' AND status='open' ORDER BY id", (b["id"],))]}
     errs = [] if q else ["question is required"]
     errs += schemas.task_text_errors("question", q, "context", str(body.get("context") or ""))
     holds = body.get("holds") or ""
@@ -1310,7 +1334,7 @@ def ask(ctx, body):
     if vname:
         if vname.startswith("__"):
             errs.append("vault: names starting with __ are the app's own")
-        if kind and kind not in vault.KINDS:
+        if kind and kind not in (*_ASKED, "code"):
             errs.append(KIND_ERROR)
         _http_url(body.get("url"), "url", errs)
         if body.get("menu") not in (None, "") or body.get("portfolio") not in (None, ""):
@@ -1320,7 +1344,8 @@ def ask(ctx, body):
         if kind or body.get("url") or body.get("replace"):
             errs.append("--kind, --url and --replace go with --vault NAME (a question asking for a credential)")
         if not opts and q and vault.ASKS_FOR_SECRET.search(q):
-            errs.append(ASK_IDENTITY_REFUSAL if vault.ASKS_FOR_IDENTITY.search(q) else ASK_SECRET_REFUSAL)
+            errs.append(ASK_IDENTITY_REFUSAL if vault.ASKS_FOR_IDENTITY.search(q) else
+                        connection_texts.told(ASK_SECRET_REFUSAL))
         ref, category = _ask_ref(ctx, b, body, errs)
     from . import labels
     if (outcomes := labels.ask_category(ctx, body, errs)):
@@ -1441,8 +1466,20 @@ def ask(ctx, body):
                if category == applicability.CATEGORY else "")}
 
 
+def _kept(b: dict, name: str, body: dict, why: str) -> dict | None:
+    """`hcb vault request NAME` and `hcb ask --vault NAME` of an access the app keeps (connections.py): nothing is filed, for no member has its next key."""
+    entry = vault.kept(name, b["id"])
+    if not entry:
+        return None
+    from . import connections
+    said = connections.refused(entry["name"], why)["words"] if body.get("replace") else vault.robot_note_exists(name, entry)
+    return {"ok": True, "id": None, "exists": True, "stored": "unchanged", "note": said}
+
+
 def _ask_vault(ctx: dict, b: dict, q: str, name: str, kind: str, body: dict, opts: list, links: list,
                category: str) -> dict:
+    if (got := _kept(b, name, body, q)):
+        return got
     found = vault.met(name, b["id"])
     replace = bool(body.get("replace")) and bool(found)
     if found and not replace:
@@ -1464,7 +1501,7 @@ def _ask_vault(ctx: dict, b: dict, q: str, name: str, kind: str, body: dict, opt
                     options=opts or [NO_FIX_OPTION if replace else NO_CREDENTIAL_OPTION], ref="", category=category,
                     vault_name=name)
     _vault_link_task(tid, name, kind, b["id"], signup, links, replace)
-    from . import registration
+    from . import connection_ask, registration
     note = "" if replace or market_access.holds_key(name, b["id"]) else registration.joined(b["id"], tid, name, kind, signup)
     for t in db.q("SELECT id FROM tasks WHERE business_id=? AND list='checklist' AND status='open' AND vault_name=?",
                   (b["id"], name)):
@@ -1474,7 +1511,8 @@ def _ask_vault(ctx: dict, b: dict, q: str, name: str, kind: str, body: dict, opt
         _emit(ctx, "tool", f"checklist #{t['id']} put away: question #{tid} asks for “{name}” instead")
         events.state(b["id"], "checklist")
     return {"ok": True, "id": tid, "ref": "", "category": category, "stored": "applied",
-            "note": _with_services(_vault_request_note(tid, name, kind, True) + note, b, tid, name, signup, replace)}
+            "note": _with_services(_vault_request_note(tid, name, kind, True) + note + connection_ask.filed(b["id"], tid, note), b, tid,
+                                   name, signup, replace)}
 
 
 @handler("answers")
@@ -1537,7 +1575,7 @@ def notes(ctx, body):
 def vault_list(ctx, body):
     if ctx.get("scope"):
         return [{"name": e["name"], "kind": e["kind"]} for e in vault.list_entries()
-                if not vault.is_shared(e) and e["kind"] not in ("mailbox", "signin", "phone")]
+                if not vault.is_shared(e) and e["kind"] not in ("mailbox", "signin", "phone", *vault.APP_KINDS)]
     out = vault.robot_entries(ctx.get("business_id")) if ctx.get("business_id") else \
         [vault.robot_row(e) for e in vault.list_entries() if not _bot_only(e)]
     from . import group_vault
@@ -1570,7 +1608,7 @@ def _sso_provider(entry: dict | None, bid: str | None, *, site: bool = True) -> 
     if not entry or entry.get("kind") != "login":
         return ""
     from . import signin
-    prov = signin.sso_provider_of(entry.get("url")) or (signin.sso_provider_site(entry.get("url")) if site else "")
+    prov = signin.sso_provider_of(entry.get("url")) or (signin.sso_provider_company(entry.get("url")) if site else "")
     if prov:
         return prov
     try:
@@ -1611,6 +1649,8 @@ def vault_get(ctx, body):
         raise Bad(vault._how(name, r["row"]))
     if r["row"] and r["row"]["kind"] == "signin" and vault._in_scope(r["row"], bid):
         return _signin_get(ctx, body, name, r["row"])
+    if r["row"] and r["row"]["kind"] == "connection" and vault._in_scope(r["row"], bid):
+        return _connection_get(ctx, body, name, r["row"])
     if not bid and _bot_only(r.get("row") if isinstance(r, dict) else None):
         raise Bad(f"“{name}” belongs to HyperC Bot (it types it in its own browser) — robots do not read it")
     sso = ""
@@ -1624,18 +1664,25 @@ def vault_get(ctx, body):
         raise Bad(_mailbox_words("robot_get", name=name))
     if not e or e["name"].startswith("__"):
         from . import group_vault
-        raise Bad(group_vault.pending_words(name) or
+        raise Bad(group_vault.pending_words(name) or connection_texts.no_entry(name) or
                   f"no vault entry {name!r} for this business (`hcb vault list`); `hcb vault request {name} --kind "
                   "api_key|login --why \"…\"` asks the member to enter it on the Passwords & Keys page")
     _emit(ctx, "tool", f"vault read: {name}" + (f" (this business's “{e['name']}”)" if e["name"] != name else ""))
+    from . import connections
     field = body.get("field")
+    if e.get("kind") == "api_key" and connections.offered():
+        send = connections.sent_as(e)
+        if field == "headers":
+            return {"value": send or ""}
+        if send and send != connections.sent_as({"secret": e.get("secret")}):
+            e = {**e, "headers": send}
     if sso and e.get("kind") == "login":
         if field == "secret":
             raise Bad(signin.words("robot_sso_secret", name=name, provider=signin.PROVIDER_NAMES.get(sso, sso)))
         e = {k: v for k, v in e.items() if k != "secret"}
     if field:
         return {"value": e.get(field, "")}
-    return {k: e[k] for k in ("name", "kind", "username", "secret", "url", "notes",
+    return {k: e[k] for k in ("name", "kind", "username", "secret", "headers", "url", "notes",
                               "expires_at", "valid_for", "period", "digits", "algorithm") if k in e}
 
 
@@ -1663,6 +1710,32 @@ def _signin_get(ctx, body, name: str, row: dict) -> dict:
     return out
 
 
+CONNECTION_FIELDS = ("secret", "headers", "username", "url", "notes", "expires_at", "valid_for", "client_id", "client_secret")
+
+
+def _connection_get(ctx, body, name: str, row: dict) -> dict:
+    """`hcb vault get NAME` of an access the app keeps (connections.py): the key of now, renewed first when it is about to end, and the headers to send."""
+    from . import connections
+    field = body.get("field")
+    if field and field not in ("name", "kind", *CONNECTION_FIELDS):
+        raise Bad(f"“{name}” has no field {field!r}: {' | '.join(CONNECTION_FIELDS)}")
+    conn = connections.of_name(row["name"])
+    if not conn or not connections.offered():
+        raise Bad(connections.words("gone", name=name))
+    try:
+        got = connections.fresh(conn, refused=str(body.get("refused") or "")[:64])
+    except connections.Unavailable as e:
+        raise HTTPException(503, headers={"Retry-After": str(int(e.retry_s))}, detail={
+            "error": "connection_unavailable", "unavailable": True, "retry_after_s": e.retry_s, "errors": [e.words]}) from None
+    e = vault.get(name, business_id=ctx.get("business_id"), run_id=ctx.get("run_id"))
+    if not e:
+        raise Bad(connections.words("gone", name=name))
+    _emit(ctx, "tool", f"vault read: {name}" + (f" (this business's “{e['name']}”)" if e["name"] != name else ""))
+    out = {"name": e["name"], "kind": "connection", **{k: v for k, v in {**{k: e.get(k) for k in CONNECTION_FIELDS}, **got}.items()
+                                                       if v not in (None, "")}}
+    return {"value": out.get(field, "")} if field else out
+
+
 @handler("vault_request")
 def vault_request(ctx, body):
     b = _b(ctx)
@@ -1672,11 +1745,13 @@ def vault_request(ctx, body):
     errs = [] if name else ["name is required"]
     if name.startswith("__"):
         errs.append("name: names starting with __ are the app's own")
-    if kind and kind not in vault.KINDS:
+    if kind and kind not in (*_ASKED, "code"):
         errs.append(KIND_ERROR)
     _http_url(body.get("url"), "url", errs)
     if errs:
         raise Bad(errs)
+    if (got := _kept(b, name, body, why)):
+        return got
     found = vault.met(name, b["id"])
     replace = bool(body.get("replace")) and bool(found)
     if found and not replace:
@@ -1708,10 +1783,15 @@ def vault_request(ctx, body):
                                   "links": "[]", "owner": "user", "category": "registration", "status": "open",
                                   "created_by": "agent", "run_id": ctx.get("run_id"), "vault_name": name,
                                   "created_at": time.time(), "updated_at": time.time()})
+    if ctx.get("_want"):
+        from . import connection_ask
+        connection_ask.wanted(tid, **ctx["_want"])
     _vault_link_task(tid, name, kind, b["id"], signup, replace=replace)
     _emit(ctx, "tool", f"checklist +{tid}: {title}")
     from . import registration
     note = "" if replace or market_access.holds_key(name, b["id"]) else registration.joined(b["id"], tid, name, kind, signup)
+    from . import connection_ask
+    note += connection_ask.filed(b["id"], tid, note)
     events.state(b["id"], "checklist")
     return {"ok": True, "id": tid, "stored": "applied",
             "note": _with_services(_vault_request_note(tid, name, kind, False) + note, b, tid, name, signup, replace)}
@@ -1840,15 +1920,16 @@ _BROWSER_ALIASES = {"click-xy": "mouse", "scroll": "wheel", "back": "nav", "forw
 _BROWSER_ARGS = {"open": {"url", "timeout", "portfolio", "maillink", "from", "wait", "recipe", "step"},
                  "shot": {"full"}, "text": {"max"}, "click": {"selector"}, "save-image": {"selector"},
                  "type": {"selector", "text", "vault", "field", "mailcode", "from", "wait", "recipe", "step",
-                          "textcode"},
+                          "textcode", "like"},
                  "press": {"key"},
                  "eval": {"js"}, "close": set(),
-                 "keys": {"text", "vault", "field", "mailcode", "from", "wait", "recipe", "step", "textcode"},
+                 "keys": {"text", "vault", "field", "mailcode", "from", "wait", "recipe", "step", "textcode", "like"},
                  "key": {"key"},
                  "tabs": set(),
                  "tab": {"i"}, "elements": set(),
                  "click-xy": {"x", "y", "double", "right"}, "scroll": {"dy", "dx"}, "back": set(), "forward": set(),
                  "reload": set(), "wait": {"selector", "text", "timeout"}, "select": {"selector", "value"}}
+_BROWSER_LOOKS = {"shot", "text", "elements", "tabs", "wait"}
 SELECT_VALUES_MAX = 20
 TYPED_SECRET_REFUSAL = ("refused: this is a value stored in the vault, and a typed value shows in the console. Type it "
                         "straight from the vault: `hcb browser type SELECTOR --vault NAME [--field username]` (or "
@@ -2141,7 +2222,7 @@ def _signup_nothing(m: dict, up: dict, want: str, got: dict, final: bool, now: f
     if say and say[0] == "wait":
         raise MailWaiting(say[1], "text" if want == "text" else "mail")
     if say:
-        _mail_end(m, "no_text" if want == "text" else "no_mail")
+        _mail_end(m, "no_text" if want == "text" else "not_signup" if want == "code" and got.get("error") == "not_signup" else "no_mail")
         raise Bad(say[1])
 
 
@@ -2155,6 +2236,9 @@ def _link_args(m: dict, args: dict) -> dict:
     m["w"]["typing_at"] = time.time()
     args.update(url=value, mask_url=True, vault_name=m["name"])
     return m
+
+
+ASKED_LINK_S = 900
 
 
 def _mail_prepare(ctx: dict, cmd: str, args: dict, bid: str, row: dict, pay: bool, *, recipe: str = "",
@@ -2217,8 +2301,10 @@ def _mail_prepare(ctx: dict, cmd: str, args: dict, bid: str, row: dict, pay: boo
             logins += _recipe_logins(bid, rrow) if rrow else []
         if not logins and not signin.ready_for(bid, site):
             raise Bad(_mailbox_words("no_login_for_site", site=site))
-    if not up and (not page.get("signin") or (want != "link" and not page.get("fields"))):
-        raise Bad(_mailbox_words("wrong_site", page=page_host, site=site))
+    asked_here = want == "link" and browser.site(page_host) == site and bool(browser_logins.typed_login(bid, site, ASKED_LINK_S))
+    if not up and not asked_here and (not page.get("signin") or (want != "link" and not page.get("fields"))):
+        raise Bad(_mailbox_words("wrong_site", page=page_host, site=site) + (
+            f" {_mailbox_words('link_first')}" if want == "link" and browser.site(page_host) == site else ""))
     if want == "text":
         return _text_prepare(ctx, cmd, args, bid, row, site, page_host, up)
     typed = browser_logins.typed_login(bid, site)
@@ -2238,6 +2324,10 @@ def _mail_prepare(ctx: dict, cmd: str, args: dict, bid: str, row: dict, pay: boo
     if browser.site(sender) in mailbox.SHARED_SENDERS and (not from_login or rstep is None):
         raise Bad(_mailbox_words("bad_sender", site=sender))
     key = args.get("selector") if cmd == "type" else ("(focused)" if cmd == "keys" else "(link)")
+    try:
+        like = mailbox.shape(args.pop("like", None))
+    except ValueError as e:
+        raise Bad(str(e)) from None
     run = ctx.get("run_id") or ""
     wait_s = args.pop("wait", None)
     bind = {"sender": sender, "site": site, "to": to}
@@ -2263,7 +2353,7 @@ def _mail_prepare(ctx: dict, cmd: str, args: dict, bid: str, row: dict, pay: boo
         try:
             got = vault.mailbox_read(name, business_id=bid, run_id=ctx.get("run_id"), sender_site=sender, to=to,
                                      since=w["since"], want=want, site=site, final=final, started=w["started"],
-                                     **(up["read"] if up else {}))
+                                     **(up["read"] if up else {}), **({"like": like} if like else {}))
         except ValueError as e:
             mailbox.drop_wait(bid, run, name, key)
             raise Bad(str(e)) from None
@@ -2304,7 +2394,8 @@ def _mail_prepare(ctx: dict, cmd: str, args: dict, bid: str, row: dict, pay: boo
     w["typing_at"] = now
     if want == "link":
         return _link_args(m, args)
-    args.update(text=value, expect_host=page_host, vault_name=name, vault_kind="mailbox")
+    args.update(text=value, expect_host=page_host, vault_name=name, vault_kind="mailbox",
+                **({"code_sent": True} if up and up["read"].get("asked") else {}))
     _emit(ctx, "tool", _mailbox_words("console_code", cmd=cmd, name=name, site=sender))
     return m
 
@@ -2313,6 +2404,7 @@ def _text_prepare(ctx: dict, cmd: str, args: dict, bid: str, row: dict, site: st
                   up: dict | None = None) -> dict:
     from . import mailbox, phonebox
     name, number = row["name"], row.get("username") or ""
+    args.pop("like", None)
     key = args.get("selector") if cmd == "type" else "(focused)"
     run = ctx.get("run_id") or ""
     wait_s = args.pop("wait", None)
@@ -2376,13 +2468,17 @@ def _text_prepare(ctx: dict, cmd: str, args: dict, bid: str, row: dict, site: st
                                           phonebox.words("no_text", site=site))
             raise Bad(registration_mail.missed(up, "text", said) if up else said)
     w["typing_at"] = now
-    args.update(text=value, expect_host=page_host, vault_name=name, vault_kind="phone")
+    args.update(text=value, expect_host=page_host, vault_name=name, vault_kind="phone",
+                **({"code_sent": True} if up and up["read"].get("asked") else {}))
     _emit(ctx, "tool", phonebox.words("console_code", cmd=cmd, name=name, site=site))
     return m
 
 
 def _handoff(ctx: dict, b: dict, reason: str, login: str, *, signin: bool = False) -> dict:
-    from . import browser_logins, browser_session
+    from urllib.parse import urlsplit
+
+    from . import browser_logins, browser_session, signin_runner
+    browser.own_tab(b["id"], ctx.get("run_id"))
     W = browser_session.WORDS
     login_note = f" {browser_logins.robot_note(b['id'], login)}" if login else ""
     on_member = browser.on_member(b["id"])
@@ -2398,6 +2494,8 @@ def _handoff(ctx: dict, b: dict, reason: str, login: str, *, signin: bool = Fals
         page = (browser.frame_meta(b["id"]) or {}).get("url") or ""
         qid, new = browser_session.request(ctx, b, reason, _question)
         browser_logins.name_task(qid, login)
+        signin_runner.disown(b["id"], qid)
+        ctx["_settles"] = qid
         browser_session.supersede(b["id"], browser_session.HANDOFF_CATEGORY, ctx.get("run_id"), qid)
         closed = browser_session.back_off(b["id"], ctx.get("run_id"))
         events.state(b["id"], "browser")
@@ -2411,6 +2509,10 @@ def _handoff(ctx: dict, b: dict, reason: str, login: str, *, signin: bool = Fals
     held = db.q1("SELECT id FROM tasks WHERE business_id=? AND run_id=? AND list='question' AND "
                  "category='browser_handoff' AND status='open' ORDER BY id DESC LIMIT 1",
                  (b["id"], ctx.get("run_id"))) if ctx.get("run_id") else None
+    if held:
+        if ctx.get("_signin_run") and login and signin_runner.owner(b["id"], held["id"]) == login:
+            ctx["_settles"] = held["id"]
+        signin_runner.disown(b["id"], held["id"])
     theirs = browser.member_handoff(b["id"]) if held else None
     if theirs:
         return _member_handoff_again(b, reason, held["id"],
@@ -2433,13 +2535,20 @@ def _handoff(ctx: dict, b: dict, reason: str, login: str, *, signin: bool = Fals
                     options=["Done — continue", "I could not do it"],
                     links=[{"title": "Open the live browser", "url": f"#/b/{b['id']}/browser"}],
                     category="browser_handoff")
+    ctx["_settles"] = qid
     browser_logins.name_task(qid, login)
     res = {"ok": True, "id": qid, "handed": True, "deferred": False}
     browser_session.supersede(b["id"], browser_session.CATEGORY, ctx.get("run_id"), qid)
+    browser.handed_tab(b["id"], ctx.get("run_id"))
     browser.handoff_pin(b["id"])
     browser_session.spend(b["id"])
     events.state(b["id"], "browser")
     note = W["robot_live_ready"] if how["why"] == "ready" else W["robot_live"]
+    url = browser.page_url(b["id"]) or ""
+    at = urlsplit(url)
+    if at.hostname:
+        path = "" if browser.url_masked(url) else at.path
+        note = f"{note} {W['robot_page'].format(page=vault.redact(at.hostname + path)[:200])}"
     return {**res, "note": f"{note} {W['vault_login']}{login_note}"}
 
 
@@ -2455,7 +2564,7 @@ def _handoff_first(ctx: dict, bid: str) -> str | None:
     try:
         if not signin._usable(bid, signin._rows()) or not signin_runner.may_run(ctx, bid):
             return None
-        page = browser.call("page_url", business_id=bid, timeout=5) or {}
+        page = browser.call("page_url", business_id=bid, run_id=ctx.get("run_id"), actor="robot", timeout=5) or {}
     except Exception:
         return None
     if not page.get("signin"):
@@ -2497,6 +2606,11 @@ def register_(ctx, body):
     return {**out, "said": f"{out.get('said') or ''} {note}".strip()} if note else out
 
 
+def connect_(ctx, body):
+    from . import connection_run
+    return connection_run.command(ctx, body)
+
+
 @handler("browser")
 def browser_cmd(ctx, body):
     if ctx.get("family") == "register" and not ctx.get("_registration"):
@@ -2521,8 +2635,10 @@ def browser_cmd(ctx, body):
             raise Locked(held, browser.control(bid))
     if cmd == "handoff":
         b = _b(ctx)
-        reason = re.sub(r"\s+", " ", str(args.get("reason") or "")).strip()[:300] or "the robot needs you in the browser"
         from . import browser_logins, browser_session
+        whole = re.sub(r"\s+", " ", str(args.get("reason") or "")).strip()[:browser_session.REASON_FULL_MAX] or \
+            "the robot needs you in the browser"
+        reason = browser_session.short(whole)
         signin_mode = bool(args.get("signin"))
         if signin_mode and not browser.on_member(b["id"]):
             raise Bad(browser_session.WORDS["signin_not_member"])
@@ -2535,7 +2651,10 @@ def browser_cmd(ctx, body):
             if first:
                 _emit(ctx, "tool", first)
                 raise Bad(first)
-        return _handoff(ctx, b, reason, login, signin=signin_mode)
+        res = _handoff(ctx, b, reason, login, signin=signin_mode)
+        if browser_session.in_full(res["id"], whole):
+            res = {**res, "note": f"{res['note']} {browser_session.WORDS['robot_in_full'].format(id=res['id'])}"}
+        return res
     if cmd == "link":
         return _link_cmd(ctx, args)
     if cmd == "save-image":
@@ -2550,6 +2669,10 @@ def browser_cmd(ctx, body):
     if cmd not in _BROWSER_ARGS:
         raise Bad(f"unknown browser command {cmd}; known: {sorted(_BROWSER_ARGS)} + control, handoff, link")
     args = {k: v for k, v in args.items() if k in _BROWSER_ARGS[cmd]}
+    if cmd not in _BROWSER_LOOKS and not ctx.get("_signin_run"):
+        from . import signin_runner
+        if sid := signin_runner.own_run(bid, ctx.get("run_id")):
+            raise signin_runner.RunWaiting(sid, signin_runner.WORDS["run_browser_waits"])
     mail_name = str(args.pop("mailcode", None) or args.pop("maillink", None) or "")
     text_name = str(args.pop("textcode", None) or "")
     mail_row = mail = None
@@ -2637,7 +2760,8 @@ def browser_cmd(ctx, body):
     if cmd == "open" and browser.payment_host(browser.host_of(args.get("url"))):
         raise Bad(f"open: {browser.host_of(args.get('url'))} is a payment processor's site — a robot never opens one "
                   "(a payment is the member's; under autopilot only the app's pay robot pays, with the checkout code)")
-    if cmd == "open" and (acct := browser.account_page(args.get("url"))):
+    if cmd == "open" and (
+            acct := browser.account_page(args.get("url"), (ctx.get("_browser_args") or {}).get("access_site") or "")):
         raise Bad(browser.WORDS["account_page"].format(host=acct))
     autopay.site_guard(ctx.get("b"))
     if pay_tid is not None:
@@ -2687,6 +2811,8 @@ def browser_cmd(ctx, body):
                 raise Bad(phonebox.words("robot_vault_flag", name=vname))
             if r0["row"] and r0["row"]["kind"] == "signin" and vault._in_scope(r0["row"], bid):
                 raise Bad(_signin_flag_words(ctx, bid, vname))
+            if r0["row"] and r0["row"]["kind"] in vault.APP_KINDS and vault._in_scope(r0["row"], bid):
+                raise Bad(vault.CONNECTION_WORDS["typed"].format(name=vname))
         if not bid and not vname.startswith("__"):
             r = vault.resolve(vname, bid)
             if _bot_only(r.get("row") if isinstance(r, dict) else None):
@@ -2705,6 +2831,8 @@ def browser_cmd(ctx, body):
             raise Bad(phonebox.words("robot_vault_flag", name=vname))
         if entry.get("kind") == "signin":
             raise Bad(_signin_flag_words(ctx, bid, vname))
+        if entry.get("kind") in vault.APP_KINDS:
+            raise Bad(vault.CONNECTION_WORDS["typed"].format(name=vname))
         args["text"] = entry.get(field) or ""
         if not args["text"]:
             raise Bad(f"the vault entry “{entry['name']}” has no {'password' if field == 'secret' else field} — "
@@ -2720,7 +2848,8 @@ def browser_cmd(ctx, body):
                     vault_kind=entry.get("kind") or "")
         prov = _sso_provider(entry, bid)
         if prov:
-            args.update(expect_exact={"provider": prov, "hosts": dict(vault.SSO_HOSTS.get(prov) or {})},
+            from . import signin
+            args.update(expect_exact={"provider": prov, "hosts": signin.typed_at(prov, entry.get("url"))},
                         vault_field=field)
         elif ctx.get("_signin_run") and (entry.get("kind") or "login") == "login":
             args["vault_field"] = field
@@ -2734,6 +2863,10 @@ def browser_cmd(ctx, body):
                 signin.sso_provider_of(f"https://{want}/") or signin.sso_provider_site(f"https://{want}/")
             if tprov:
                 args["expect_exact"] = {"provider": tprov, "hosts": dict(vault.SSO_HOSTS.get(tprov) or {})}
+        if entry.get("kind") == "totp" and "expect_exact" not in args:
+            from . import signin
+            if not signin.sso_provider_site(entry.get("url")) and (tprov := signin.sso_provider_company(entry.get("url"))):
+                args["expect_exact"] = {"provider": tprov, "hosts": signin.typed_at(tprov, entry.get("url"))}
         _emit(ctx, "tool", f"browser {cmd}: typing the vault's {field} of “{entry['name']}”")
     worker = _BROWSER_ALIASES.get(cmd, cmd)
     need = {"click-xy": ("x", "y"), "tab": ("i",), "open": ("url",), "click": ("selector",), "type": ("selector",),
@@ -2757,6 +2890,9 @@ def browser_cmd(ctx, body):
         for old in sorted(shots.glob("shot-*.jpg"), key=lambda q: q.stat().st_mtime)[:-(browser.SHOT_COPIES - 1)]:
             old.unlink(missing_ok=True)
         args["copy_to"] = str(shots / f"shot-{int(time.time() * 1000)}.jpg")
+    args.pop("signs_in", None)
+    if cmd in ("click", "open") and ctx.get("_signin_run"):
+        args["signs_in"] = True
     args.update(ctx.get("_browser_args") or {})
     args.update(business_id=bid, run_id=ctx.get("run_id"), actor="robot", _robot_cmd=cmd)
     typed = str(args.get("text") or "") if args.get("vault_name") else ""
@@ -2803,23 +2939,23 @@ def browser_cmd(ctx, body):
         from . import browser_link
         browser_link.clear_wait(bid, painted=worker in browser.PAINT_CMDS)
     if cmd == "open" and isinstance(res, dict):
-        res = _wall_link_note(bid, res)
+        res = _saved_steps_note(ctx, bid, _wall_link_note(bid, res))
     res = vault.redact_business(vault.redact_deep(res), bid)
     if pay_tid is not None or by_portfolio:
         res = _mask_links_deep(res)
     if pay_tid is not None:
         aborted = autopay.record_guard(ctx, ctx["b"])
         if aborted:
-            res = {**res, "pay_guard": aborted, "note": "the app's pay guard stopped a request (see pay_guard): never "
-                                                        "retry around it — `hcb blocked --reason cant --explain '…'`"}
+            res = {**res, "pay_guard": aborted, "note": "the app's pay guard stopped a request (see pay_guard). Look "
+                                                        "at why, then correct it or stop that attempt."}
     elif bid:
         aborted = browser.take_pay_aborts(bid)
         for w in dict.fromkeys(aborted):
             _emit(ctx, "supervisor", f"the browser's guard stopped a request of the robot: {w}")
         if aborted:
             res = {**res, "guard": list(dict.fromkeys(aborted)),
-                   "note": "the app's browser guard stopped a request (see guard): a payment, new terms or a grant is "
-                           "the member's — never retry around it; tell the member (`hcb blocked --reason need_user`)"}
+                   "note": "the app's browser guard stopped a request (see guard). Look at why, then correct it or use "
+                           "another route."}
     if cmd == "tabs" and browser.control(bid)["who"] == "human":
         res = {"tabs": [{"i": t["i"], "active": t["active"]} for t in res.get("tabs", [])],
                "note": "the member is driving: tab URLs and titles are hidden"}
@@ -2832,13 +2968,18 @@ def browser_cmd(ctx, body):
     if isinstance(res, dict) and res.get("gate"):
         from . import signin
         res = {**res, "note": " ".join(x for x in (res.get("note"), signin.gate_words(bid, robot=True)) if x)}
+    if isinstance(res, dict) and cmd != "tabs":
+        from . import signin_runner
+        if done := signin_runner.settle_handoff(ctx, bid):
+            res = {**res, "note": " ".join(x for x in (res.get("note"), done) if x)}
     return res
 
 
 def browser_worker(ctx: dict, cmd: str, *, as_cmd: str = "", timeout: float = 90, **args: Any) -> dict:
-    from . import autopay, browser_forms, cloud_browser, registration_run
-    if cmd == "open":
-        raise ValueError("browser_worker never opens an address: browser_cmd does")
+    from . import autopay, browser_access, browser_forms, cloud_browser, registration_run
+    if cmd == "open" or cmd in browser_access.APP_ONLY:
+        raise ValueError("browser_worker never opens an address: browser_cmd does" if cmd == "open" else
+                         browser_access.words("app_only", cmd=cmd))
     bid, name = _b(ctx)["id"], as_cmd or cmd
     ok, why = browser.robot_may(cmd, bid)
     if not ok:
@@ -3035,6 +3176,24 @@ def _wall_link_note(bid: str | None, res: dict) -> dict:
     except Exception:
         return res
     words = cloud_browser.WORDS["wall_link"].format(site=site)
+    note = str(res.get("note") or "")
+    return {**res, "note": f"{note} — {words}" if note else words}
+
+
+def _saved_steps_note(ctx: dict, bid: str | None, res: dict) -> dict:
+    if not bid or ctx.get("_signin_run"):
+        return res
+    try:
+        from . import browser_logins, signin, signin_runner
+        url = res.get("url")
+        if not browser_logins.login_like(url, path_only=True):
+            return res
+        ready = signin.ready_for(bid, browser.site(browser.host_of(str(url))))
+        if len(ready) != 1 or not signin_runner.may_run(ctx, bid) or not signin_runner.tries_left(bid, ready[0]["name"]):
+            return res
+        words = signin.WORDS["open_saved_steps"].format(name=ready[0]["name"])
+    except Exception:
+        return res
     note = str(res.get("note") or "")
     return {**res, "note": f"{note} — {words}" if note else words}
 

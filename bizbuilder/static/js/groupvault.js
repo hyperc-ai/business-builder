@@ -46,7 +46,7 @@ export async function decorateVault(main, data, nav) {
   const share = v.available && v.share && v.share.available ? v.share : null;
   if (share) {
     for (const e of entries) {
-      if (e.readonly || String(e.origin || "").startsWith("group:") || e.kind === "code" || e.kind === "mailbox" || e.kind === "signin" || e.kind === "phone" || !e.has_secret || String(e.name).startsWith("__")) continue;
+      if (e.readonly || String(e.origin || "").startsWith("group:") || e.kind === "code" || e.kind === "mailbox" || e.kind === "signin" || e.kind === "phone" || e.kind === "connection" || !e.has_secret || String(e.name).startsWith("__")) continue;
       const row = rowOf(main, e.name);
       const cell = row && row.querySelector(".row");
       if (!cell || cell.querySelector(".gv-share")) continue;
