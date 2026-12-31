@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from typing import Any, Callable
 
@@ -37,6 +38,7 @@ TRIGGERS = {
     "listing_missing": "whether a robot makes the pictures and texts of the goods that are not listed yet",
     "listing_picture": "a picture their marketplace does not take",
     "register_need": "what an agent needs to open an account for them",
+    "live_watch": "whether what the robots put online on websites is still right",
     "register_ask": "what an agent may enter and agree to on a website in their name",
 }
 CATEGORIES = tuple(TRIGGERS)
@@ -50,6 +52,8 @@ WORDS = {
     "away": ("Put away", "Not asked again until something about it changes"),
     "failed": "That did not work: {why}. Nothing was changed, and the question is open again.",
     "guest": "Only the owner of this app may decide this.",
+    "meanwhile": "Question #{id} (“{title}”) was answered while you were ending: {answer}. Go on with what waited for it.",
+    "went_on": "(put away by the app: the robot waited for another answer, which is here, and goes on now)",
 }
 
 
@@ -255,6 +259,74 @@ def tell(tid: int, words: str) -> None:
 
 def said(tid: int) -> str:
     return _said.pop(int(tid), "")
+
+
+def go_on(bid: str, waited: Callable[[dict], bool], steer: str, over: str) -> bool:
+    from . import browser_link, caller, codex_runner, orchestrator
+    b, last = db.business(bid), orchestrator.last_main(bid)
+    if not b or b["status"] != "needs_user" or not last or last.get("signal") != "blocked" or not waited(last):
+        return False
+    q = orchestrator.waited_question(bid)
+    if q:
+        if not browser_link._general_question(bid, q) or not codex_runner.claim(
+                "UPDATE tasks SET status='dismissed', answer=?, answered_by=NULL, answer_seen=1, updated_at=? WHERE id=? AND "
+                "status='open'", (over, time.time(), q["id"])):
+            return False
+        events.state(bid, "tasks")
+    orchestrator.resume(bid, steer, who=caller.MEMBER)
+    return True
+
+
+_WAITS = frozenset("""i we am is are was were be a an the to for of on in at and or if it its this that them they there then so no not my our your
+    their his her have has had do does did can could may must might will would should now here until before after when whether first
+    please member members user owner you wait waits waiting waited asked ask asking answer answers answered question questions reply decide
+    decides decision say says said tell tells yes permission approval approve allow allows allowed consent need needs needed input continue
+    proceed go goes going on further next step steps more nothing else other work left done finished all everything task tasks
+    robot robots agent site website business cannot unable able finish complete start prepared ready texts drafts draft shop store still only
+    just also blocked open""".split())
+
+
+def waits_on(said: str, tid: int) -> bool:
+    """A robot's last words begin with the wait for this very question, named by its number, and with nothing about money."""
+    from . import watch
+    first = watch.first_sentence(said)
+    return bool(re.search(r"(?i)\bwait(?:s|ing|ed)?\b", first)) and not re.search(r"[$€£]", first) and \
+        [int(n) for n in re.findall(r"#(\d{1,9})\b", first)] == [int(tid)]
+
+
+def asks_for(said: str, tid: int) -> bool:
+    """A robot's last words ask for the answer to this very question, named by its number, in whatever sentence: it reports first where things stand."""
+    return any(re.search(rf"#{int(tid)}\b", s) and
+               re.search(r"(?i)\b(?:wait\w*|asks?|asking|asked|answer|please|needs?|needed|open|approv\w+|allow)\b", s) and
+               not re.search(r"(?i)(?<!not )(?<!not yet )(?<!not been )\banswered\b", s)
+               for s in re.split(r"(?<=[.!?;])\s+|\n", str(said or "")))
+
+
+def answered_meanwhile(bid: str, run: dict, explain: str) -> str:
+    """A run ends asking for a question of the app's that the member answered while it was ending: what to tell it, else ''."""
+    from . import applicability
+    cats = (*CATEGORIES, applicability.CATEGORY)
+    marks = ",".join("?" for _ in cats)
+    for t in db.q(f"SELECT * FROM tasks WHERE business_id=? AND status='answered' AND updated_at>=? AND category IN ({marks}) "
+                  "ORDER BY updated_at DESC LIMIT 10", (bid, run.get("started_at") or 0, *cats)):
+        if asks_for(explain, t["id"]):
+            return WORDS["meanwhile"].format(id=t["id"], title=t["title"], answer=t.get("answer") or "")
+    return ""
+
+
+def answered_for(bid: str, category: str, ref: str, name: str, about: str, steer: str) -> bool:
+    t = db.q1("SELECT id, created_at FROM tasks WHERE business_id=? AND category=? AND ref=? ORDER BY id DESC", (bid, category, ref))
+
+    def waited(last: dict) -> bool:
+        if t and waits_on(last.get("summary"), t["id"]):
+            return True
+        said = str(last.get("summary") or "").lower()
+        asked = t and float(t["created_at"] or 0) >= float(last.get("started_at") or time.time())
+        mine, rest = {*about.split(), *name.lower().split(".")}, said.replace(name.lower(), " ")
+        if not asked and rest == said or re.search(r"[$€£]|\d+(?!\d|\s*(?:listings?|pictures?|photos?)\b)", rest):
+            return False
+        return all(w in _WAITS or w in mine for w in re.findall(r"[^\W\d_]+", re.sub(r"['’]\w+", "", said)))
+    return go_on(bid, waited, steer, WORDS["went_on"])
 
 
 def register_hooks(hooks: list) -> None:

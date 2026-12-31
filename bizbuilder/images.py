@@ -172,6 +172,8 @@ PRESETS: dict[str, dict[str, Any]] = {
     "bricklink": {"box": [800, 600], "source": "https://www.bricklink.com/help.asp?helpID=26"},
     "shopify": {"side": 2048, "alpha": True, "source": "https://www.shopify.com/legal/aup"},
 }
+ANY = {"side": 2000}
+SITE_FLAGS = {"side": (100, 10_000), "square": (100, 6000), "min": (1, 10_000), "max_mb": (0.05, 20.0)}
 AI_MARKS = ("trainedAlgorithmicMedia", "compositeWithTrainedAlgorithmicMedia")
 _AI_CODE = "http://cv.iptc.org/newscodes/digitalsourcetype/"
 
@@ -205,7 +207,8 @@ WORDS: dict[str, Any] = {
         "library": "This needs the picture library (Pillow), which is not installed here.",
         "folder": "The folder for pictures cannot be used: something else has its name.",
         "id": "#{id}: this business has no such picture", "job": "#{id}: this business has no such job",
-        "venue": "--for: one of {known}", "state": "--state: one of {known}",
+        "venue": "--for: one of {known}, other, or the address of the site (example.com)",
+        "flag_both": "--side or --square, not both", "flag": "{flag}: a number from {low} to {high}", "state": "--state: one of {known}",
         "why": "--why: say in a few words what is wrong with it",
         "room": "Business data storage is full, so no picture can be saved. Free some space first.",
         "origin": "Say either that these are your own photos, or which permission covers them.",
@@ -220,7 +223,7 @@ WORDS: dict[str, Any] = {
         "grant": "This permission is not confirmed.",
         "rejected": "It was rejected.",
         "member_computer": "refused: the browser runs on the member’s own computer, and the app saves no files from "
-                           "there. Open the page without --member, or ask the member for the pictures.",
+                           "there. Ask the member for the pictures.",
         "pay": "refused: this robot only pays. It saves no pictures.",
         "selector": "browser save-image: name the picture on the page (a CSS selector)",
         "page_read": "{url} could not be read: {why}",
@@ -257,6 +260,9 @@ WORDS: dict[str, Any] = {
         "smaller": "It is {w} × {h} px, smaller than the {side} px {venue} shows best. It was not enlarged.",
         "white": "Its background is not pure white. {venue} needs that for the first picture: cut the product out first.",
         "big_file": "The file is larger than 20 MB.",
+        "any": "The app does not know what pictures {venue} takes. Read it on the site's own form or help page, and give the "
+               "numbers: --side or --square, --min, --max-mb.",
+        "heavy": "The file is {mb} MB, over the {max} MB asked for. Make it smaller: --side N.",
         "type": "{venue} does not take {ext} files. `hcb image prepare` makes a JPEG.",
         "ok": "Ready for {venue}.", "usable": "It can be used.",
         "no_crop": "The permission does not allow cropping, so the picture was only made smaller.",
@@ -1123,13 +1129,61 @@ member_tasks.register(CATEGORY, refuse=_task_refuse, page=True, away=True)
 
 
 def _venue(v: Any, need: bool = True) -> str:
-    key = rights.venue(v)
-    if key not in PRESETS and (need or key):
+    if not need and not str(v or "").strip():
+        return ""
+    from . import listing_content
+    if not (key := listing_content.venue_at(v)):
         raise Invalid(WORDS["err"]["venue"].format(known=", ".join(PRESETS)))
     return key
 
 
-def check(b: dict, image_id: Any, venue: str = "") -> dict:
+def _asks(v: str, given: dict | None) -> dict[str, Any]:
+    """What a marketplace is sent: its row of PRESETS, made stricter by the numbers the robot read there (SITE_FLAGS) and never looser; for another site those numbers alone."""
+    E, given = WORDS["err"], {k: x for k in SITE_FLAGS if (x := (given or {}).get(k)) not in (None, "")}
+    errs, out = [], {}
+    for k, x in given.items():
+        low, high = SITE_FLAGS[k]
+        try:
+            n = float(x) if not isinstance(x, bool) else 0
+        except (TypeError, ValueError):
+            n = 0
+        if not low <= n <= high:
+            errs.append(E["flag"].format(flag=f"--{k.replace('_', '-')}", low=low, high=high))
+        else:
+            out[k] = n if k == "max_mb" else int(n)
+    if "side" in out and "square" in out:
+        errs.append(E["flag_both"])
+    if errs:
+        raise Invalid(errs)
+    if v in PRESETS:
+        return _stricter(PRESETS[v], out)
+    if square := out.pop("square", 0):
+        return {**out, "canvas": square, "fill": 1.0}
+    return {**({} if "side" in out else ANY), **out, **({} if given else {"guess": True})}
+
+
+def _stricter(p: dict, given: dict) -> dict:
+    """A row of PRESETS with the numbers that ask for less room, more pixels or a smaller file than it does."""
+    p, low = dict(p), p.get("min", 0)
+    p.update({"min": max(low, given["min"])} if "min" in given else {},
+             **({"max_mb": min(p.get("max_mb") or given["max_mb"], given["max_mb"])} if "max_mb" in given else {}))
+    if side := max(given.get("side", 0), low if "side" in given else 0):
+        for k in ("side", "canvas"):
+            if k in p:
+                p[k] = min(p[k], side)
+        if "box" in p:
+            p["box"] = [min(x, side) for x in p["box"]]
+    if square := max(given.get("square", 0), low if "square" in given else 0):
+        most = min(p.pop("side", square), p.get("canvas", square), *p.pop("box", [square]))
+        p.update(canvas=min(square, most), fill=p.get("fill", 1.0))
+    return p
+
+
+def _site_name(v: str) -> str:
+    return "the site" if v == "other" else rights.venue_name(v)
+
+
+def check(b: dict, image_id: Any, venue: str = "", given: dict | None = None) -> dict:
     """What stands against a picture, for a marketplace when one is named: {id, ok, usable, problems, notes}."""
     W = WORDS["check"]
     i = _ids(b, [image_id])[0]
@@ -1137,20 +1191,24 @@ def check(b: dict, image_id: Any, venue: str = "") -> dict:
     ok, why = usable(i, use=v)
     problems, notes = [] if ok else [why], []
     if v:
-        p, name, side = PRESETS[v], rights.venue_name(v), max(r["width"], r["height"])
-        want = p.get("side") or p.get("canvas") or max(p.get("box") or [0])
+        p, name, side = _asks(v, given), _site_name(v), max(r["width"], r["height"])
+        want = 0 if v not in PRESETS else p.get("side") or p.get("canvas") or max(p.get("box") or [0])
+        if p.get("guess"):
+            notes.append(W["any"].format(venue=name))
+        if p.get("max_mb") and r["size"] > p["max_mb"] * 1_000_000:
+            problems.append(W["heavy"].format(mb=round(r["size"] / 1e6, 2), max=p["max_mb"]))
         if side < p.get("min", 0):
             problems.append(W["small"].format(w=r["width"], h=r["height"], venue=name, min=p["min"]))
         elif side < want:
             notes.append(W["smaller"].format(w=r["width"], h=r["height"], side=want, venue=name))
-        if r["mime"] not in ("image/jpeg", "image/png", *(("image/webp",) if v == "shopify" else ())):
+        if v in PRESETS and r["mime"] not in ("image/jpeg", "image/png", *(("image/webp",) if v == "shopify" else ())):
             problems.append(W["type"].format(venue=name, ext=r["path"].rsplit(".", 1)[-1].upper()))
     return {"id": i, "ok": not problems, "usable": ok, "problems": problems, "notes": notes,
             **({"venue": v} if v else {}),
-            "said": " ".join(problems) or (W["ok"].format(venue=rights.venue_name(v)) if v else W["usable"])}
+            "said": " ".join(problems) or (W["ok"].format(venue=_site_name(v)) if v else W["usable"])}
 
 
-def prepare(b: dict, image_id: Any, venue: str, *, by: str = "", run_id: str | None = None) -> dict:
+def prepare(b: dict, image_id: Any, venue: str, given: dict | None = None, *, by: str = "", run_id: str | None = None) -> dict:
     """The picture as a marketplace takes it, as a new picture made from this one: {row, notes}."""
     i, v = _ids(b, [image_id])[0], _venue(venue)
     r = row(i)
@@ -1162,7 +1220,7 @@ def prepare(b: dict, image_id: Any, venue: str, *, by: str = "", run_id: str | N
     src = file_of(r)
     if src is None:
         raise Refused(WORDS["why"]["file"])
-    p, W, notes = PRESETS[v], WORDS["check"], []
+    p, W, notes = _asks(v, given), WORDS["check"], []
     trim = bool(p.get("trim"))
     if trim and not usable(i, use=v, edit=("crop",))[0]:
         trim = False
@@ -1171,7 +1229,7 @@ def prepare(b: dict, image_id: Any, venue: str, *, by: str = "", run_id: str | N
     out = d / f".prepare-{uuid.uuid4().hex[:12]}.part"
     try:
         got = child({"op": "prepare", "path": str(src), "out": str(out), "trim": trim,
-                     **{k: p[k] for k in ("side", "box", "canvas", "fill", "alpha") if k in p}})
+                     **{k: p[k] for k in ("side", "box", "canvas", "fill", "alpha", "max_mb") if k in p}})
         raw = out.read_bytes()
     finally:
         with contextlib.suppress(OSError):
@@ -1182,7 +1240,7 @@ def prepare(b: dict, image_id: Any, venue: str, *, by: str = "", run_id: str | N
                     edited=1, unit=r["unit"], alt=r["alt"], mark=mark, edits=("crop",) if trim else ())
     if p.get("white") and not got["white"]:
         notes.append(W["white"].format(venue=rights.venue_name(v)))
-    found = check(b, new["id"], v)
+    found = check(b, new["id"], v, given)
     return {"row": new, "notes": [*notes, *found["problems"], *found["notes"]]}
 
 
@@ -2357,7 +2415,7 @@ def register_agent_commands() -> None:
     def image_check(ctx, body):
         b = _b(ctx)
         ids = say(lambda: _ids(b, body.get("ids")))
-        return {"checks": [say(lambda i=i: check(b, i, body.get("venue") or "")) for i in ids]}
+        return {"checks": [say(lambda i=i: check(b, i, body.get("venue") or "", body)) for i in ids]}
 
     @handler("image_reject")
     def image_reject(ctx, body):
@@ -2371,7 +2429,7 @@ def register_agent_commands() -> None:
         b, out, errs = _b(ctx), [], []
         for i in say(lambda: _ids(b, body.get("ids"))):
             try:
-                got = prepare(b, i, body.get("venue") or "", **who(ctx))
+                got = prepare(b, i, body.get("venue") or "", body, **who(ctx))
                 out.append({"from": i, "image": robot_view(got["row"]), **({"notes": got["notes"]} if got["notes"]
                                                                            else {})})
             except (Invalid, Refused) as e:

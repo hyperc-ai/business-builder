@@ -981,8 +981,8 @@ def fail(b: dict, reason: str, *, who: str, run_id: str | None = None, retry_at:
 
 
 MENU_RETRY_MAX_S = 24 * 3600
-MENU_RETRY_MIN_S = 300
-MENU_RETRY_AUTO = 3
+MENU_RETRY_MIN_S = 60
+MENU_RETRY_AUTO = 10
 MENU_RETRY_REASON = "menu_failed"
 MENU_RETRY_NOTICE = ("“{name}”: menu #{seq} could not be assembled — {why} It was temporary, by the robot's account: "
                      "a new menu is assembled by itself at {when}. After {n} such retries in a row you are asked.")

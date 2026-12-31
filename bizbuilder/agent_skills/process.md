@@ -4,8 +4,8 @@ description: The execution process - who carries out each step from purchase to 
 # The execution process: who carries out each step, and proof that it works
 
 From P34's portfolio to the money back, goods are bought, received, shipped, listed, sold, written off.
-The process says what must happen to **every** portfolio; a **channel** says who or what does each step; **code**
-follows the units. The member sees it all on the **Execute** tab. `process/PROCESS.md` is the app's copy.
+The process says what must happen to **every** portfolio; a **channel** says who does each step; **code**
+follows the units. The member sees it on the **Execute** tab. `process/PROCESS.md` is the app's copy.
 
 You write facts. The app works out the state and shows it as one dot:
 
@@ -63,7 +63,7 @@ A business scales when it can earn its **profit target** (usually $1,000 a month
 - Listing needs pictures and texts we may use: `skills/listing-images.md`.
 - A payment over a service's interface: `--mode api`. An order by e-mail: `--mode mail` (a price needs a yes each time: no full auto).
 - Does its usual and its longest time fit the step's `days.max`?
-- May we do it: licence, account type, terms, goods (`accepts`, `refuses`)?
+- Does it take our account and goods (`accepts`, `refuses`)? Licences and terms are facts, not a review.
 
 When it does not, say which (`hcb process verdict`):
 
@@ -76,8 +76,7 @@ When it does not, say which (`hcb process verdict`):
 | `economics` | a service does it and leaves no profit: the whole chain's cost a unit and `profit_unit` |
 | `access` | it is refused for good, and no other way is allowed. Needs `--for-good`: who says so, where |
 
-Look for another way before red: another service, two steps at one partner, goods sent straight to the next
-place. `--clear` takes a verdict back.
+Before red, look for another way: a service, two steps at one partner, goods sent straight on. `--clear` takes a verdict back.
 
 **Last resort**, nothing left to search here: `hcb process variant` suggests a copy of the business on a path where
 the blocked step needs nobody. The member decides.
@@ -89,25 +88,25 @@ Record **every leg** the goods travel because of a candidate:
 `{"leg": "wholesaler to prep centre", "cost_unit": 0.42, "days": 3, "km": 900, "evidence": "https://…"}`
 
 1. Cost each leg a unit (a pallet's price / its units).
-2. Find the **costliest leg**. Search near its ends, and for a partner that makes it disappear.
-3. No leg because it is on the way? Record it with cost 0 and why. An unrecorded one is unknown, not free: it
+2. Find the **costliest leg**. Search near its ends, and for a partner that removes it.
+3. No leg because it is on the way? Record cost 0 and why. An unrecorded one is unknown, not free: it
    ranks last.
-4. `hcb process rank STEP` adds fee, monthly fee, legs and the cost of money tied up in the extra days. Choose
+4. `hcb process rank STEP` adds fee, monthly fee, legs and the money tied up in the extra days. Choose
    the best that passes the hard limits; write the reason with the numbers.
 
-One partner for neighbouring steps saves legs: record all in its `steps`, and compare whole chains. `days.max` is
-the process's own number: where the horizon allows it, correct it before you reject a good service.
+One partner for neighbouring steps saves legs: record all in its `steps`, compare whole chains. `days.max` is
+our own number: if the horizon allows, correct it before you reject a good service.
 
 ## Facts
 
-`hcb process schema` lists them. Each is `{value, unit, source, evidence}`; `evidence` is a page's address or who wrote
-what and when. Source: `stated` (they said it), `documented` (a public page), `measured` (our own portfolios). Measured
-capacity is the partner's **limit**, never the most we happened to send. Always look for: `capacity_per_day` or
+`hcb process schema` lists them. Each is `{value, unit, source, evidence}`; `evidence`: a page's address, or who wrote
+what when. Source: `stated` (they said it), `documented` (a public page), `measured` (our own portfolios). Measured
+capacity is the partner's **limit**, never the most we happened to send. Look for: `capacity_per_day` or
 `unlimited`, `lead_days`, `lead_days_max`, `fee_unit`, `accepts`, `refuses`, `api`.
 
 ## Step code
 
-`process/steps/<key>.py`, on the kit `process/hcb_process.py` (its docstring shows a whole script). Rules:
+`process/steps/<key>.py`, on the kit `process/hcb_process.py` (whole script in its docstring):
 
 - Write it once the partner is confirmed (`partner confirm`), before that only the design.
 - `ref` is the partner's own id of the event. The same ref is booked once; a time or a counter books units twice. A
@@ -120,12 +119,12 @@ capacity is the partner's **limit**, never the most we happened to send. Always 
 - `@step.act` asks before it sends (`ask`). The app says yes only within the terms the member approved. A request with
   no answer is `unknown`: find out at the partner; never send it again. One the partner refused (`failed`) is not sent
   again under its `ref`: remove the cause, then let the script ask with a new `ref` (add a count).
-- After a change of partner correct the script and register it again (`channel … --script`).
+- Partner changed: correct the script and register it again (`channel … --script`).
 - Logins come from the Vault, never from the file: `from hcb_process import Step, vault`, then `vault("name")`. Let its
   error through, or the script reports the wrong cause.
 - A health check asks for what only a login sees.
 
-The app runs the script, retries, and calls a repair robot. Do not follow units yourself while it works.
+The app runs the script, retries, and calls a repair robot. Do not follow units meanwhile.
 Mode `agent` is for rare units and pages without an interface. Money that leaves goes through `ask`.
 
 ## Partner mail
@@ -152,7 +151,7 @@ hcb process tried STEP --how "…" --evidence "…" | --failed --needs "…" [--
 hcb process done STEP --why "…"  done once, without a partner
 hcb process partner list | add --file F | facts ID --file F [--source S] | reject ID --why "…"
 hcb process partner brief ID --file F.md | confirm ID --evidence "…" [--failed]
-hcb process rank STEP  the candidates by total cost, and `load`
+hcb process rank STEP  the candidates by total cost and `load`
 hcb process choose STEP [--partner ID] --why "…"
 hcb process test STEP  a dry run: nothing is sent or booked
 hcb process work STEP  units waiting there, the incident, open requests
@@ -171,12 +170,13 @@ hcb process reviewed --file process/review.json  ends a review or a check
 hcb process variant --file process/variant.json  red: copies on another path
 ```
 
-Amounts: + the partner owes us, - we owe the partner.
+Amounts: + owed to us, - owed by us.
 
-## Never
+## Rules
 
-- Never approve anything: a partner, terms, a message, a request, a payment. Never close the member's checklist item.
-- Never buy, sell, pay (but what `ask` said yes to), sign, accept terms, or open an account in the member's name.
+- Use standing approvals for partners, terms, messages and payments; ask only for a new decision.
+- Sign, accept ordinary terms, open accounts and pay partners within the member's limits. A portfolio's cart is bought
+  and recorded by the Execute robot or the app's pay robot, never here.
 - Never replace a partner the member approved: open an issue with the numbers.
 - Never report a unit without evidence, nor a test you did not make.
 - Never put a password, key or token in a file, a message or a command.

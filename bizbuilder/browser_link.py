@@ -67,7 +67,7 @@ DEVICES_EVERY_S = 300
 ANSWER_TRUST_S = 30
 BACKOFF_MAX_S = 60.0
 NOTE_WINDOW_S = N.NOTE_WINDOW_S
-OFFER_SNOOZE_S = 14 * 86400
+OFFER_SNOOZE_S = 86400
 PENDING_MAX = 4096
 FRAME_MAX = 65_535 + 64
 OWN_ID = 1_900_000_000
@@ -3134,7 +3134,7 @@ def business_view(bid: str) -> dict:
 
 
 WAIT_SHOW_S = 1800
-DENIED_S = 6 * 3600
+DENIED_S = 3600
 LINK_CODES = ("member_offline", "link_pending", "link_busy", "link_paused", "member_front")
 FRONT_ASK_S = 30.0
 FRONT_YES_S = 12 * 3600
@@ -3358,7 +3358,7 @@ PAID_TRIGGERS = ("wall", "wall_top")
 DEFERRED_SETTING = "browser_link_deferred"
 DEFERRED_TWICE = 2
 DEFERRED_KEEP_S = 14 * 86400
-OFFER_ROBOT_SITES = 5
+OFFER_ROBOT_SITES = 20
 WAITING_KEEP_S = 86400
 
 

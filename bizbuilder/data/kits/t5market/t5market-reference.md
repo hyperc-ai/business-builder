@@ -177,8 +177,7 @@ Collection discipline that worked, and the reasons:
 - **Page by session range and make it restartable** — one file per range,
   skip a range whose file already exists and is non-empty. A collection that
   cannot resume will be restarted from zero at the first timeout.
-- **Pause between requests** and back off on failure; the API is somebody
-  else's service.
+- **Use a short pause after a failure when useful**, then retry or take another route.
 - **Record `retrieved_at` beside every file**, plus the market, the session
   range and the endpoint. The platform's own `observed_at` is not your fetch
   time.

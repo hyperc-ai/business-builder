@@ -169,9 +169,28 @@ The app asks how you want to work, what your robots should think with, what pick
   can sign in later, and your businesses stay.
 
 Robots open web pages in a browser of their own. It is not part of the installer: the app offers to download it (about 120 MB).
+They can also use the Chrome or Edge you have ([below](#let-robots-use-your-chrome-or-edge)).
 
 You can change all of this later. **Settings, HyperC connection** shows whether you are connected and as whom. There you can sign in
 again, use another account, replace the key, or sign out. When a key ends, the robots wait and the app tells you.
+
+### Let robots use your Chrome or Edge
+
+Some sites refuse the robots' own browser, and only an installed one can upload files from the business's folder. In **Settings, Installed browser** you can let robots work in
+Google Chrome, Microsoft Edge, Brave or Chromium, for all businesses or only for some. It is off until you turn it on.
+
+- A window opens on your screen, and you can watch. Robots click, type into forms, and upload files from the business's folder and the
+  documents you had made for it. The console lists every file and the site it went to. Downloads go to `downloads` in the business's folder.
+- The window has a separate profile for each business. Robots do not see your own tabs, passwords or sign-ins, and you sign in to the sites they need.
+- To work in the window yourself, press **Take control** in the business's **Browser** tab first, and **Give back to the robot** when you are done.
+- If a site does not let you sign in there, press **Sign in without the robot**. The page opens again in a window that no robot is connected to. Sign in
+  and give it back. Robots leave CAPTCHAs to you. Only a cloud browser can solve them, if you
+  choose one and switch that on in Settings.
+- You can close the window. It opens again when a robot needs it, or when you open the business's **Browser** tab.
+
+Sites can still notice that a program drives the browser, and some do not allow it: read their terms. A web page can try to talk a robot into
+uploading something, so leave out businesses whose files must stay on your computer. The browser has to be installed the usual way: one from Snap or
+Flatpak does not work.
 
 ## Your own models
 
@@ -247,8 +266,8 @@ on, the app sends HyperC all of this:
 HyperC uses the descriptions, code and conversations to train and improve its models, and may publish those models. People at HyperC who
 work on them can read them. HyperC does not sell or publish these three. The app first removes saved passwords and keys, e-mail addresses
 and folder names. **It cannot find everything**: names of people and companies can remain. You can see an example before you agree. Each
-item waits 24 hours, and you can read it and remove it. It goes without your name or account. The conversations of an agent that opens an account are
-never sent, and your saved company details are taken out of everything else. What ChatGPT or Claude made is not sent,
+item waits 24 hours, and you can read it and remove it. It goes without your name or account. The conversations of an agent that opens an account, or that looks
+after your listings and answers buyers, are never sent, and your saved company details are taken out of everything else. What ChatGPT or Claude made is not sent,
 because the terms of OpenAI and Anthropic restrict training other companies' models on what their models write.
 
 The others go at once, and with your account when you are signed in. When you are not, market events and ideas still go, with a fixed number
@@ -279,10 +298,11 @@ The rest depends on what you use:
 | GitHub | a request for the list of releases. It says nothing about you or the app; GitHub sees your internet address | a minute after each start and then once a day, unless you turn off **Tell me about new versions** in the app's menu; and when you ask for a new version or install one |
 | GitHub | a request for the new version and its checksum. GitHub sees your internet address and which version you get | when you press **Update now** |
 | your model provider | the prompts and answers of robots and of the Business chat | when they use your own model or your ChatGPT plan. Your HyperC key is never sent there |
-| websites | what any visitor sends, from your own internet address | when robots collect data or work on a site. One of these sites, t5market.com, is HyperC's |
+| websites | what any visitor sends, from your own internet address, and what robots type into forms. Pictures for your listings, on sites where you allowed it. Other files too, if you let robots use an installed browser | when robots collect data or work on a site. One of these sites, t5market.com, is HyperC's |
 | websites | the details and documents you allowed for that website | when an agent opens an account for you there |
 | your mail provider | your address and app password, to read codes | when a sign-in or a sign-up needs a code from a mailbox you saved |
 | OpenRouter | a product's picture and the words for the new one | when you have pictures for a listing made with your OpenRouter key |
+| the maker of the installed browser (Google, Microsoft or Brave) | what that browser sends by itself, such as checks for updates and for dangerous sites. They see your internet address | only if you let robots use an installed browser, while its window is open |
 | Microsoft (Bing) | the words a robot searches for | when a robot searches the web without HyperC's search |
 | jsDelivr | a download | when you open the terminal in the app |
 | the makers of Codex, Claude Code or Grok | a download, your sign-in, and then the prompts of those robots | only if you sign in to one of these agents in the app |

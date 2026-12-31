@@ -219,11 +219,11 @@ def note_typed(bid: str | None, name: str | None, url: str | None, kind: str = "
         pass
 
 
-def typed_login(bid: str | None, site: str) -> str:
+def typed_login(bid: str | None, site: str, within_s: float = TYPED_TTL_S) -> str:
     """The LOGIN the robot typed into a page of `site` lately (`note_typed`, TYPED_TTL_S) — '' for none: the account a mailed code is for (agent_api --mailcode binds the recipient to its address)."""
     with _lock:
         ty = dict(_typed_login.get(bid or "") or {})
-    if ty and site and ty.get("site") == site and time.time() - ty["at"] <= TYPED_TTL_S:
+    if ty and site and ty.get("site") == site and time.time() - ty["at"] <= within_s:
         return str(ty.get("name") or "")
     return ""
 
@@ -350,9 +350,9 @@ def _away(row: dict, *, exact: str = "", badge: str = "", site: str = "") -> dic
 
 def _sso_hosts(row: dict, bid: str) -> dict | None:
     """A provider's sign-in entry (agent_api._sso_provider: its URL on an exact SSO host, or a recipe's sso step names it): that provider's exact sign-in hosts — None for any other entry."""
-    from . import agent_api
+    from . import agent_api, signin
     prov = agent_api._sso_provider(row, bid)
-    return dict(vault.SSO_HOSTS.get(prov) or {}) if prov else None
+    return signin.typed_at(prov, row.get("url")) if prov else None
 
 
 def _card_entry(row: dict, bid: str, host: str, path: str = "/", *, exact: str = "", badge: str = "") -> dict:
@@ -669,7 +669,8 @@ def recording_view(bid: str, rows: list[dict] | None = None) -> dict | None:
                 "fields": dict(lead.get("fields") or {}), "accepts": "login", "kind": vault.KIND_WORDS["login"],
                 "options": o, "entry": ent if ent in names(o) else "", "new": {"kind": "login", "url": url, "name": ""}}
 
-    m = signin.prefer_login(signin.probe_matches(bid, site, host, rows), str(rec.get("login_name") or ""), bid, rows)
+    m = signin.prefer_login(signin.probe_matches(bid, site, host, rows),
+                            str(rec.get("login_name") or (d or {}).get("replaces") or ""), bid, rows)
     taken = {r["name"] for r in rows}
     steps: list[dict] = []
     for n, st in enumerate(rec.get("steps") or [], 1):

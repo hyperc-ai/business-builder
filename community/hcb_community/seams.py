@@ -17,8 +17,8 @@ import types
 from dataclasses import replace
 from typing import Any, Callable
 
-from . import seams_agents, seams_chat, seams_engine, signedout, systems
-from .seam import Instead, Seam, SeamError, keep as _keep
+from . import members_own, seams_agents, seams_chat, seams_engine, signedout, systems
+from .seam import Instead, Seam, SeamError, keep as _keep, parameters
 
 
 def _in(module: str, name: str) -> Callable:
@@ -575,10 +575,40 @@ def _ua_like(now: Any) -> str | None:
     return None if fits else "is not the user agent's form any more"
 
 
+def _gate_for(_app: Callable) -> Callable:
+    def _gate_for(bid: str, cache: dict, url: str | None = None) -> bool:
+        """Whether Google refuses "Sign in with Google" before anybody tried. The app takes that for granted of a browser on
+        a hosted machine, and leaves the step out. This one runs at the member's own address: the step is tried, and
+        Google's page says it when it refuses (browser.gate_note, which the app follows)."""
+        return False
+    return _gate_for
+
+
+# what the app says of the robots' browser, and what is true of one on the member's own computer: [part of the words, ours]
+ON_A_SERVER = {"state_gate": (" (it runs on our server)", ""),
+               "google_gate": (" (it is an automated browser on our server)", " (a robot drives it)"),
+               "unsupported": (" (it runs on a server)", "")}
+
+
+def _signin_words(app: dict) -> dict:
+    for name, (theirs, ours) in ON_A_SERVER.items():
+        app[name] = app[name].replace(theirs, ours)   # (in place, as `_defaults`)
+    return app
+
+
+def _signin_words_like(now: Any) -> str | None:
+    try:
+        moved = [n for n, (theirs, _) in ON_A_SERVER.items() if theirs not in now[n]]
+    except (TypeError, KeyError) as e:
+        return f"has no words {e}"
+    return f"says something else now: {', '.join(moved)}" if moved else None
+
+
 def _launch_context(app: Callable) -> Callable:
     def launch_persistent_context(self: Any, user_data_dir: Any, **kw: Any) -> Any:
-        from . import browser_setup
-        return browser_setup.launch(lambda **more: app(self, user_data_dir, **{**kw, **more}), kw)
+        from . import browser_setup, system_browser
+        return system_browser.launch(user_data_dir, kw, lambda d, **mine: app(self, d, **mine), lambda: browser_setup.launch(
+            lambda **more: app(self, user_data_dir, **{**kw, **more}), kw))
     return launch_persistent_context
 
 
@@ -588,6 +618,213 @@ def _launch_browser(app: Callable) -> Callable:
         from . import browser_setup
         return browser_setup.launch(lambda **more: app(self, **{**kw, **more}), kw)
     return launch
+
+
+def _click_like(now: Any) -> str | None:
+    got = parameters(now)
+    return None if got.startswith("self, selector, *, ") else f"takes ({got})"
+
+
+def _click(app: Callable) -> Callable:
+    @functools.wraps(app)
+    def click(self: Any, selector: str, **kw: Any) -> Any:
+        from . import system_browser
+        return system_browser.click(self, selector, lambda: app(self, str(selector), **kw))
+    return click
+
+
+def _wait_like(now: Any) -> str | None:
+    got = parameters(now)
+    return None if got.startswith("self, selector, *, ") and "state" in got else f"takes ({got})"
+
+
+def _wait_for(app: Callable) -> Callable:
+    @functools.wraps(app)
+    def wait_for_selector(self: Any, selector: str, **kw: Any) -> Any:
+        from . import system_browser
+        if isinstance(selector, system_browser.Upload):      # (the field that takes the files is hidden on most pages)
+            kw["state"] = "attached"
+        return app(self, str(selector), **kw)
+    return wait_for_selector
+
+
+def _rule_click(app: Callable) -> Callable:
+    @functools.wraps(app)
+    def rule_click(self: Any, pg: Any, a: dict, el: Any) -> None:
+        """The app asks this about the very element that a robot's click presses next."""
+        from . import system_browser
+        app(self, pg, a, el)
+        system_browser.next_click(el, a.get("selector"))
+    return rule_click
+
+
+def _handle_click(app: Callable) -> Callable:
+    @functools.wraps(app)
+    def click(self: Any, **kw: Any) -> Any:
+        from . import system_browser
+        return system_browser.press(self, lambda: app(self, **kw))
+    return click
+
+
+def _handoff(app: Callable) -> Callable:
+    def _handoff(ctx: dict, b: dict, reason: str, login: str, *, signin: bool = False) -> dict:
+        from . import system_browser
+        return system_browser.handoff(app, ctx, b, reason, login, signin)
+    return _handoff
+
+
+def _viewport(app: Callable) -> Callable:
+    def set_viewport_size(self: Any, viewport_size: Any) -> None:
+        """A real window keeps its size: the member works in it, and would not see what is below its edge."""
+        from . import system_browser
+        if not system_browser.is_ours(self.context):
+            app(self, viewport_size)
+    return set_viewport_size
+
+
+def _handlers(app: dict) -> dict:
+    """In the app's own table: its later parts add their commands to it."""
+    from . import system_browser
+    app["browser"] = system_browser.robots_command(app["browser"])
+    return app
+
+
+def _note_launched(app: Callable) -> Callable:
+    def note_launched(ctx: Any, ua: str) -> None:
+        from . import system_browser
+        if not system_browser.is_ours(ctx):           # (its version is not the one the robots' own browser has)
+            app(ctx, ua)
+    return note_launched
+
+
+def _member_present(app: Callable) -> Callable:
+    def _member_present(bid: str) -> bool:
+        from . import system_browser
+        return app(bid) or system_browser.working(bid)
+    return _member_present
+
+
+def _give_back(app: Callable) -> Callable:
+    def give_back(bid: str, who: str | None = None, task: int | None = None, source: str = "app") -> dict:
+        from . import system_browser
+        system_browser.end_signin(bid)
+        system_browser._lent.discard(bid)
+        return app(bid, who, task, source)
+    return give_back
+
+
+def _call(app: Callable) -> Callable:
+    @functools.wraps(app)
+    def call(cmd: str, timeout: float = app.__defaults__[0], **args: Any) -> dict:
+        from . import system_browser
+        return system_browser.command(app, cmd, timeout, args)
+    return call
+
+
+def _take(app: Callable) -> Callable:
+    def take(bid: str, task: int | None = None, url: str | None = None, *, member: bool = True) -> dict:
+        """The browser's thread hears of it as it does of a release: file dialogs are the member's now."""
+        from bizbuilder import browser
+
+        from . import system_browser
+        had = (browser._control.get(bid) or {}).get("who") == "human"
+        out = app(bid, task, url, member=member)
+        if not had and system_browser.window_of(bid):
+            browser._post("persist", business_id=bid)
+        return out
+    return take
+
+
+def _cloud_start(app: Callable) -> Callable:
+    @functools.wraps(app)
+    def start(bid: str, *a: Any, **kw: Any) -> dict:
+        from . import system_browser
+        system_browser._dead.discard(bid)            # (what comes is no window of ours)
+        system_browser.bring(bid)
+        return app(bid, *a, **kw)
+    return start
+
+
+def _reviews(app: tuple) -> tuple:
+    """The state review gives a browser back that nobody watches in the app. The member works in its window."""
+    def check_browser(cx: Any) -> None:
+        from bizbuilder import browser
+
+        from . import system_browser
+        held = {b: browser._viewers.get(b) for b in list(browser._control) if b in system_browser._plain or system_browser.working(b)}
+        browser._viewers.update(dict.fromkeys(held, cx.now))
+        try:
+            old(cx)
+        finally:
+            for b, at in held.items():
+                if browser._viewers.get(b) == cx.now:
+                    browser._viewers.pop(b) if at is None else browser._viewers.update({b: at})
+    old = next(f for f in app if f.__name__ == "check_browser")
+    return tuple(check_browser if f is old else f for f in app)
+
+
+def _the_handoff(t: dict) -> bool:
+    """Whether this was the open question of the page the member has now. An older one may still be open beside it."""
+    from bizbuilder import browser_session
+    if t.get("category") != "browser_handoff" or t.get("status") != "open":
+        return False
+    last = browser_session.open_handoff(t["business_id"])
+    return not last or last["id"] <= t["id"]
+
+
+def _answer(app: Callable) -> Callable:
+    @functools.wraps(app)
+    def _answer_task(tid: int, ans: str, who: str = app.__defaults__[0], route: bool = False) -> str:
+        from bizbuilder import caller, db
+
+        from . import system_browser
+        t = db.q1("SELECT id, business_id, category, status FROM tasks WHERE id=?", (tid,))
+        if t and caller.is_member(who) and _the_handoff(t):
+            system_browser.answered(t["business_id"])
+        return app(tid, ans, who, route)
+    return _answer_task
+
+
+def _task_closed(app: Callable) -> Callable:
+    def task_closed(t: dict, op: str, who: str) -> None:
+        from . import system_browser
+        app(t, op, who)
+        if op != "reopen" and _the_handoff(t):
+            system_browser.answered(t.get("business_id"))
+    return task_closed
+
+
+def _later(app: Callable) -> Callable:
+    def later(bid: str, tid: int | None, who: dict, ask: Callable[..., int]) -> dict:
+        from . import system_browser
+        out = app(bid, tid, who, ask)                # (first: it may refuse, and then the window stays)
+        system_browser.answered(bid)
+        return out
+    return later
+
+
+def _archive_browser(app: Callable) -> Callable:
+    def _close_browser(bid: str) -> list[str]:
+        from . import system_browser
+        system_browser.end_signin(bid)
+        return app(bid)
+    return _close_browser
+
+
+def _forget(app: Callable) -> Callable:
+    def forget(bid: str) -> None:
+        from . import system_browser
+        system_browser.end_signin(bid, system_browser.END_S)
+        app(bid)
+    return forget
+
+
+def _shutdown(app: Callable) -> Callable:
+    def shutdown(timeout: float = app.__defaults__[0]) -> None:
+        from . import system_browser
+        system_browser.end_all()
+        app(timeout)
+    return shutdown
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -635,6 +872,8 @@ def _one_start(_app: Any) -> Any:
 
 BROWSER = "playwright.sync_api._generated.BrowserType.launch_persistent_context"
 TEST_BROWSER = "playwright.sync_api._generated.BrowserType.launch"
+PAGE = "playwright.sync_api._generated.Page"
+HANDLE = "playwright.sync_api._generated.ElementHandle"
 CORE = (
     Seam("heap.objects_on_malloc", "", _one_start, "the process is loaded already and starts only once"),
     Seam("config.DEFAULT_SETTINGS", dict, _defaults, "privacy off by default; the harness the bundle has"),
@@ -703,7 +942,6 @@ CORE = (
     Seam("browser.storage_review", "bid, apply", systems.storage_review, "no false alarm about file modes on Windows"),
     Seam("identity.review", "now, fix", systems.details_review, "the same for the owner's documents"),
     Seam("images.read_inside", "b, path, most", systems.read_inside, "a name on Windows cannot lead out of the folder"),
-    Seam("signin.WORDS", dict, systems.signin_words, "the robots' browser is not on HyperC's server"),
     Seam("identity.WORDS", dict, systems.here_words, "the owner's details are kept on this computer"),
     Seam("registration_consent.WORDS", dict, systems.here_words, "so says the question before a sign-up"),
     Seam("registration_run.WORDS", dict, systems.here_words, "a sign-up stops when this computer is off"),
@@ -713,6 +951,31 @@ CORE = (
     Seam(BROWSER, _launch_like("user_data_dir"), _launch_context,
          "Playwright turns the sandbox off unless it is asked not to"),
     Seam(TEST_BROWSER, _launch_like(), _launch_browser, "the same for the browser that tests a sign-in's steps"),
+    Seam("signin._gate_for", "bid, cache, url", _gate_for, "a Google step of a sign-in is tried here, not left out"),
+    Seam("signin.WORDS", _signin_words_like, _signin_words, "the robots' browser is on no server of ours"),
+    Seam(PAGE + ".click", _click_like, _click, "files into a page, and no file dialog left on the member's screen"),
+    Seam(PAGE + ".wait_for_selector", _wait_like, _wait_for, "a file field may be hidden"),
+    Seam("browser_forms.Forms.rule_click", "self, pg, a, el", _rule_click, "which element a robot's click presses"),
+    Seam(HANDLE + ".click", lambda now: None if parameters(now).startswith("self, *, ") else "takes something else", _handle_click,
+         "the same for that element: files into it, and no file dialog left"),
+    Seam("agent_api._handoff", "ctx, b, reason, login, *, signin", _handoff, "a page handed over in the installed browser is a window on the screen"),
+    Seam(PAGE + ".set_viewport_size", "self, viewport_size", _viewport, "the window of an installed browser keeps its size"),
+    Seam("agent_api.HANDLERS", lambda now: None if callable(now.get("browser")) else "has no browser", _handlers,
+         "a robot may upload a file, and hand a sign-in over without itself"),
+    Seam("browser.note_launched", "ctx, ua", _note_launched, "an installed browser says nothing about the robots' own"),
+    Seam("browser._member_present", "bid", _member_present, "a member who works in that window is not seen by the app"),
+    Seam("browser.give_back", "bid, who, task, source", _give_back, "the member's window without a robot closes first"),
+    Seam("browser.forget", "bid", _forget, "so it does when the business is deleted"),
+    Seam("archive._close_browser", "bid", _archive_browser, "or archived"),
+    Seam("browser_session.later", "bid, tid, who, ask", _later, "or when the member puts the hand-off off"),
+    Seam("app._answer_task", "tid, ans, who, route", _answer, "or answers its question"),
+    Seam("browser_link.task_closed", "t, op, who", _task_closed, "or puts the question away"),
+    Seam("reconcile.GLOBAL_FIRST", lambda now: None if [f.__name__ for f in now].count("check_browser") == 1 else "has no check_browser",
+         _reviews, "a member who works in that window watches no live view"),
+    Seam("browser.call", "cmd, timeout, **args", _call, "a window the member closed is not taken for open"),
+    Seam("browser.take", "bid, task, url, *, member", _take, "file dialogs in that window are the member's while they have it"),
+    Seam("cloud_browser.start", "bid, profile, initiator, rung, cls", _cloud_start, "a sign-in made in that window goes along"),
+    Seam("browser.shutdown", "timeout", _shutdown, "and when the app stops"),
     Seam("resources.OPTIONS", list, _options, "a bigger plan of HyperC's gives this computer no memory and no disk"),
     Seam("resources.read_meminfo", "proc", _in("memory", "read_meminfo"), "what the system can take back from idle programs is not used up"),
     Seam("resources.memory", "proc, cgroot", _in("memory", "memory"), "why the figure is lower than the system's own"),
@@ -763,8 +1026,8 @@ CORE = (
     Seam("app_access.owner", "force", _keep, "signin.py calls it"),
     Seam("ugs.bwrap_binary", "", _keep, "isolation.py calls it"),
 )
-# Three parts keep a table of their own. A name stands in one table only: what several parts want of it goes through hooks here.
-SEAMS = (*CORE, *seams_engine.SEAMS, *seams_agents.SEAMS, *seams_chat.SEAMS)
+# Four parts keep a table of their own. A name stands in one table only: what several parts want of it goes through hooks here.
+SEAMS = (*CORE, *members_own.SEAMS, *seams_engine.SEAMS, *seams_agents.SEAMS, *seams_chat.SEAMS)
 _applied = False
 
 

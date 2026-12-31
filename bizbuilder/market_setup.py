@@ -1346,7 +1346,7 @@ def _usable_by_any(name: str) -> bool:
         return False
     rows = [r for r in db.q("SELECT * FROM vault") if vault.is_all(r["scope"])]
     row = vault.resolve(name, "\x00a business created now", rows)["row"]
-    return bool(row) and vault._has_value(row)
+    return bool(row) and (vault._has_value(row) or bool(vault.kept(row["name"], None)))
 
 
 def _cred_view(c: dict) -> dict:
@@ -1645,7 +1645,7 @@ def _request_credentials(b: dict, creds: list[dict], created_by: str) -> list[di
     for c in creds:
         name = c["name"]
         kind = c.get("kind") or vault.guess_kind(name, c.get("why", ""))
-        if vault.met(name, bid):
+        if vault.met(name, bid) or vault.kept(name, bid):
             out.append({"name": name, "kind": kind, "state": "saved", "task_id": None, "vault_link": None})
             continue
         same = db.q1("SELECT id FROM tasks WHERE business_id=? AND status='open' AND vault_name=? ORDER BY id DESC "
@@ -1674,7 +1674,7 @@ def _cred_states(b: dict, creds: list[dict]) -> list[dict]:
     for c in creds:
         name = c["name"]
         kind = c.get("kind") or vault.guess_kind(name, c.get("why", ""))
-        if vault.met(name, b["id"]):
+        if vault.met(name, b["id"]) or vault.kept(name, b["id"]):
             out.append({"name": name, "kind": kind, "state": "saved", "task_id": None, "vault_link": None})
             continue
         t = db.q1("SELECT id FROM tasks WHERE business_id=? AND status='open' AND vault_name=? ORDER BY id DESC "

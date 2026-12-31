@@ -189,6 +189,7 @@ WORDS = {
     "code": "A checkout code is never shared.",
     "mailbox": "A mailbox or sign-in steps are never shared (each member keeps their own).",
     "phone": "A phone number is never shared (each member keeps their own).",
+    "connection": "An access the app keeps is never shared: its key changes by itself.",
     "shared_in": "That password was shared with you — only its owner shares it.",
     "no_secret": "That entry has no password / key / secret to share.",
     "bad_group": "Choose one of your groups.",
@@ -687,6 +688,8 @@ def _entry_refusal(row: dict | None, name: str) -> str | None:
         return WORDS["code"]
     if row["kind"] in ("mailbox", "signin", "phone"):
         return WORDS["phone" if row["kind"] == "phone" else "mailbox"]
+    if row["kind"] in vault.APP_KINDS:
+        return WORDS["connection"]
     if row["kind"] not in KINDS:
         return WORDS["bad_entry"]
     if not row.get("secret"):
@@ -937,7 +940,7 @@ def _settle_outbox(data: dict, now: float) -> dict:
             continue
         entry = db.q1("SELECT * FROM vault WHERE name=?", (row["local_entry"],))
         why = _entry_refusal(entry, row["local_entry"])
-        if why in (WORDS["bad_entry"], WORDS["shared_in"], WORDS["code"], WORDS["mailbox"], WORDS["phone"]):
+        if why in (WORDS["bad_entry"], WORDS["shared_in"], WORDS["code"], WORDS["mailbox"], WORDS["phone"], WORDS["connection"]):
             try:
                 _hub("DELETE", f"/v1/group-credentials/{quote(cid, safe='')}", timeout=20)
             except hub_store.HubError as e:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import functools
 from typing import Any, Callable
 
-from . import engine, signedout
+from . import engine, members_own, signedout
 from .seam import Instead, Seam
 
 ESCALATED = ("The model on this computer failed several times for “{name}”. Settings says whether it works. You can fit again, or send it less "
@@ -201,6 +201,11 @@ def _manual(app: Callable) -> Callable:
     @functools.wraps(app)
     def agents_md(b, market, caps, skills, *, regulated=None):
         text = app(b, market, {**caps, "free_key": False} if engine.here() else caps, skills, regulated=regulated)
+        text = text.rstrip("\n") + "\n" + members_own.RULES
+        from . import system_browser
+        installed = system_browser.browser_of(b["id"])
+        if installed:
+            text = text.rstrip("\n") + "\n" + system_browser.ROBOTS.format(name=installed["name"])
         if not engine.here():
             return text
         out = []

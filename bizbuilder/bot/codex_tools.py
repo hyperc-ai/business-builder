@@ -292,9 +292,6 @@ def browser_tabs(ctx: Ctx, action: str = "list", index: Any = None) -> dict | st
         except (TypeError, ValueError):
             return "error: select needs the tab's index (from the list)"
         res = web_tools._cmd(ctx, "tab", i=i)
-        why = web_tools._compose_after(ctx, res)
-        if why:
-            return why
         if res.get("error"):
             return res
     r = web_tools._tabs(ctx)

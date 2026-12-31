@@ -115,7 +115,7 @@ export function fact(kind, title, words, ...more) {
 }
 
 /** The robots' browser: whether it is there, the download with its progress. It follows the download by itself. */
-export function browserFact() {
+export function browserFact(instead = () => "") {
   const el = h("div", { class: "hcbc-browser", "aria-live": "polite" });
   let timer = 0;
   const later = () => { clearTimeout(timer); timer = setTimeout(async () => { if (el.isConnected) await loadState(); }, 1200); };
@@ -124,10 +124,10 @@ export function browserFact() {
     if (!b) return;
     const go = label => h("button", { class: "btn sm", tip: "Download the browser into this app's own folder. Your own browser is not touched.",
       onclick: press(async () => { setState(await api("community/browser/install", { body: {} })); }) }, label);
-    const sig = JSON.stringify(b);
+    const words = (b.state === "missing" && instead()) || b.words, sig = JSON.stringify([b, words]);
     if (el._sig !== sig) {
       el._sig = sig;
-      put(el, fact({ ready: "good", installing: "wait", missing: "warn", failed: "bad" }[b.state] || "warn", "The robots' browser", b.words,
+      put(el, fact({ ready: "good", installing: "wait", missing: words === b.words ? "warn" : "off", failed: "bad" }[b.state] || "warn", "The robots' browser", words,
         b.state === "installing" ? h("div", { class: "hcbc-progress", role: "progressbar", "aria-label": "Download of the robots' browser",
           "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(b.percent || 0) }, bar(b.percent || 0, true),
           h("span", { class: "tiny muted" }, b.percent ? `${b.percent}%` : "Starting")) : null,

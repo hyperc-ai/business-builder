@@ -21,6 +21,7 @@ from . import registration_records as R
 CODE_WAIT_S = 600
 READY_S = 1800
 TYPING_S = 120
+ASIDE_S = 20
 MISSED_S = 3600
 SENT_MAX = 5
 ASKED_MAX = 3
@@ -202,7 +203,11 @@ WORDS: dict[str, Any] = {
     "robot_ask_link": "The app does not open this link; the member was asked to click it in their mail. If nothing else is "
                       "left to do, end with `hcb done`: you are started again after they did.",
     "robot_link_done": "Nothing left to open: the member clicked the link in their mail. Go on: load the page again, or open "
-                       "{site} again.",
+                       "{site} again. Still signed out there? The click signed the member's own browser in, not this one: "
+                       "`hcb register member --kind other --why \"Open the link the site mails in this browser\"`.",
+    "robot_link_again": "The member clicked such a link already and is not asked for another click. Still not signed in here? They can "
+                        "open the new link in this browser: "
+                        "`hcb register member --kind other --why \"Open the newest mail of {site} here and click its link\"`.",
     "robot_link_none": "The member found no such mail. Press the site's own “resend” once and run this again, or hand the "
                        "page over (`hcb register member --kind other --why …`).",
     "robot_or_ask": "The member can type it: `hcb register code --by {by} SELECTOR`.",
@@ -377,6 +382,8 @@ def of_run(ctx: dict) -> tuple[bool, dict | None]:
     if not r or not R.is_role(r["role"]):
         return False, None
     reg = R.of_role(r["role"])
+    if R.is_access(reg):
+        return False, None
     ok = reg and reg["state"] == "running" and reg["run_id"] == run and reg["business_id"] == ctx.get("business_id")
     return True, reg if ok else None
 
@@ -419,7 +426,7 @@ def signup(ctx: dict, bid: str, row: dict, want: str, page: dict) -> dict | None
 
 
 def _asked_for(reg: dict) -> bool:
-    return bool(reg["asked_code_at"]) or any(x.get("signup") for x in reg["facts"].get("forms") or [])
+    return bool(reg["asked_code_at"]) or any(x.get("signup") or x.get("way") for x in reg["facts"].get("forms") or [])
 
 
 def holds(rid: int, ctx: dict, name: str, site: str) -> bool:
@@ -451,6 +458,8 @@ def nothing(up: dict, want: str, got: dict, w: dict, *, final: bool, now: float)
             return None
         if why in ("other_sender", "unsaid") and not final:
             return "wait", mailbox.words("waiting", site=reg["site"], name=reg["mailbox"])
+        if reg["facts"].get("mail_clicked") == why:
+            return "end", words("robot_link_again", site=reg["site"])
         _ask_link(reg, why, others[0]["site"] if why == "other_sender" else "")
         return ("wait", words("robot_wait_link", site=reg["site"])) if hold else ("end", WORDS["robot_ask_link"])
     if others:
@@ -459,6 +468,8 @@ def nothing(up: dict, want: str, got: dict, w: dict, *, final: bool, now: float)
     if dom:
         return ("end", words("robot_ask_sender", site=reg["site"], dom=dom)) if final and not hold else \
             ("wait", words("robot_wait_sender", site=reg["site"], dom=dom))
+    if err == "not_signup" and not final and now - w.setdefault("aside", now) >= ASIDE_S:
+        return "end", missed(up, want, mailbox.words("not_signup", site=reg["site"]))
     return ("wait", mailbox.words("waiting", site=reg["site"], name=reg["mailbox"])) if err == "not_named" and not final \
         else None
 
@@ -501,6 +512,10 @@ def link_said(up: dict) -> str:
         got.update(had or {})
         return None
     _note(up["id"], "mail_link", take)
+    if got.get("state") == "done":
+        from . import registration
+        registration.code_used(R.get(up["id"]), "link")
+        _note(up["id"], "mail_clicked", lambda had: got.get("why"))
     return words("robot_link_done" if got["state"] == "done" else "robot_link_none", site=up["site"]) if got else ""
 
 
@@ -587,14 +602,14 @@ def code(reg: dict, by: str, sel: str = "") -> dict:
     host = browser.host_of(page)
     if host and not _on_site(reg, host):
         raise R.Refused(words("robot_site", page=host, site=reg["site"]))
-    entry = _app_reads(reg, by)
-    if entry and time.time() - float((reg["facts"].get("mail_missed") or {}).get(by) or 0) > MISSED_S:
-        raise R.Refused(words("robot_app_reads", flag="--textcode" if by == "text" else "--mailcode", name=f'"{entry}"'))
     sel, now, box = str(sel or "").strip()[:300], time.time(), _box(reg)
     mine = box if box and box["by"] == by and box["run"] == reg["run_id"] else None
     if mine and mine["state"] == "typed":
         _set_box(reg, None)
         return {"answer": "typed", "said": WORDS["robot_typed"]}
+    entry = _app_reads(reg, by)
+    if entry and time.time() - float((reg["facts"].get("mail_missed") or {}).get(by) or 0) > MISSED_S:
+        raise R.Refused(words("robot_app_reads", flag="--textcode" if by == "text" else "--mailcode", name=f'"{entry}"'))
     here = browser_session.here(reg["business_id"])["here"]
     new = {"by": by, "run": reg["run_id"], "at": now}
     if not sel:
@@ -718,6 +733,7 @@ def _type(reg: dict, box: dict, value: str) -> str:
     kind = "phone" if box["by"] == "text" else "mailbox"
     try:
         agent_api.browser_worker(ctx, "type", as_cmd="type", selector=box["sel"], text=value, expect_host=host,
+                                 **({"code_sent": True} if _asked_for(R.get(reg["id"])) else {}),
                                  vault_kind=kind, vault_name=(reg[kind] or f"the member's {box['by']}"))
     except HTTPException as e:
         return WORDS["code_driving" if e.status_code == 423 else "code_busy" if e.status_code == 503 else "code_failed"]
@@ -1427,7 +1443,7 @@ def _ended(reg: dict) -> None:
     """A registration that ends takes its open questions about mail with it (R.ON_CHANGE)."""
     if reg["state"] not in R.ENDED:
         return
-    for k in ("mail_link", "mail_code", "mail_missed"):
+    for k in ("mail_link", "mail_code", "mail_missed", "mail_clicked"):
         if k in reg["facts"]:
             R.note(reg["id"], k, None)
     db.x("UPDATE registration_mail SET state='over', updated_at=? WHERE registration_id=? AND state='member'",
@@ -1460,8 +1476,8 @@ def review(now: float, apply: bool) -> list[dict]:
             "UPDATE registration_mail SET state='over', updated_at=? WHERE registration_id=? AND state='member'",
             (now, r["rid"])), n=r["rid"])
     for reg in R.rows("ended_at IS NOT NULL AND (facts LIKE '%\"mail_link\"%' OR facts LIKE '%\"mail_code\"%' OR "
-                      "facts LIKE '%\"mail_missed\"%')"):
-        left = [k for k in ("mail_link", "mail_code", "mail_missed") if k in reg["facts"]]
+                      "facts LIKE '%\"mail_missed\"%' OR facts LIKE '%\"mail_clicked\"%')"):
+        left = [k for k in ("mail_link", "mail_code", "mail_missed", "mail_clicked") if k in reg["facts"]]
         if left:
             add("review_facts", reg["business_id"], ", ".join(left),
                 lambda reg=reg, left=left: [R.note(reg["id"], k, None) for k in left], n=reg["id"])

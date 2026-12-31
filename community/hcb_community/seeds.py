@@ -46,7 +46,7 @@ def _smallest_disk() -> int:
 def defaults() -> dict:
     from . import agents_own
     # (one big step of a robot may take half of the memory, not the app's 75 %: the member works on this computer too)
-    return {**{k: False for k in PRIVACY}, "hyperc_harness": harness(), "ram_op_max_pct": 50.0,
+    return {**{k: False for k in PRIVACY}, "cloud_browser_captchas": False, "hyperc_harness": harness(), "ram_op_max_pct": 50.0,
             **disk_lines(_smallest_disk()), **agents_own.defaults()}
 
 

@@ -2197,11 +2197,26 @@ def _measure(op: Op, table: dict, *, first: bool = False) -> int:
     return len(pids)
 
 
+def _agent_pids(table: dict, root: int, args: tuple[str, ...]) -> set[int]:
+    way, pid = {root}, root
+    argv = (resources._text(f"{PROC}/{root}/cmdline") or "").split("\0")[:-1]
+    while len(args) > 1 and tuple(argv[1:]) != args and tuple(argv[-len(args):]) == args:
+        for kid in sorted(p for p, (ppid, _, _) in table.items() if ppid == pid and p not in way):
+            argv = (resources._text(f"{PROC}/{kid}/cmdline") or "").split("\0")[:-1]
+            if tuple(argv[-len(args):]) == args:
+                pid = kid
+                way.add(kid)
+                break
+        else:
+            break
+    return way
+
+
 def _robot_commands(table: dict, ops: list[Op]) -> list[dict]:
-    """The robots' own commands that run outside `hcb ram run` and use over UNLEASED_STOP: each robot's process group and descendants, minus its agent process and minus the operations' own process groups."""
     from . import codex_runner
     with codex_runner._lock:
-        roots = {rid: p.pid for rid, p in codex_runner._procs.items() if p.poll() is None}
+        agents = {rid: p for rid, p in codex_runner._procs.items() if p.poll() is None}
+    roots = {rid: p.pid for rid, p in agents.items()}
     if not roots:
         return []
     leased: set[int] = set()
@@ -2213,7 +2228,7 @@ def _robot_commands(table: dict, ops: list[Op]) -> list[dict]:
                                                      list(roots))}
     out = []
     for rid, root in roots.items():
-        for pid in _tree(table, root) - leased - {root}:
+        for pid in _tree(table, root) - leased - _agent_pids(table, root, getattr(agents[rid], "agent_args", ())):
             r, s = _usage(pid)
             if r + s >= UNLEASED:
                 out.append({"run_id": rid, "business_id": bids.get(rid), "pid": pid, "using": r + s,

@@ -163,8 +163,8 @@ ENGINE_WORDS = {
     "why_cdp": {"en": "no external browser address is set", "es": "no hay dirección de navegador externo",
                 "ru": "адрес внешнего браузера не задан"},
     "gate_refused": {
-        "en": "Google refused to sign in from my browser (“this browser or app may not be secure”). For Gmail, "
-              "connect it instead — {url} — or give me an SMTP login in Settings.",
+        "en": "Google refused a sign-in in my browser (“this browser or app may not be secure”). I can retry. For "
+              "Gmail, connecting it — {url} — or an SMTP login in Settings is also available.",
         "es": "Google no permitió iniciar sesión desde mi navegador («este navegador o aplicación puede no ser "
               "seguro»). Para Gmail, conéctalo en su lugar — {url} — o dame un acceso SMTP en Ajustes.",
         "ru": "Google не дал войти из моего браузера («этот браузер или приложение могут быть небезопасными»). Для "

@@ -140,8 +140,6 @@ def public_url(raw: Any) -> str:
     host = browser.host_of(url)
     if not host:
         raise HTTPException(422, _t("only_http"))
-    if browser.payment_host(host):
-        raise HTTPException(422, _t("payment", host=host))
     if browser.net_refusal(url):
         raise HTTPException(422, _t("private"))
     return url

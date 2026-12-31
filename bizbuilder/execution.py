@@ -232,6 +232,7 @@ workflow_schema.BUSINESS_TABLES = (*workflow_schema.BUSINESS_TABLES,
                                    *(t for t in TABLES if t not in workflow_schema.BUSINESS_TABLES))
 
 
+_SELLER = "On a site the member allowed: skills/seller-work.md."
 WORDS = {
     "no_business": "this command needs a business (HCB_BUSINESS is not set)",
     "no_instrument": ("no instrument is recorded for this business: the exit system is built from it — `hcb instrument "
@@ -516,9 +517,9 @@ WORDS = {
     "event_on": "Autopilot: exit / execution ON (by {who}) — the exit service may {scope} on the venue",
     "event_off": "Autopilot: exit / execution OFF (by {who}) — price changes go to the member's checklist",
     "rule_on": ("Exit autopilot ON: the exit service sells through your repricer's act() within the gate; never "
-                "change a price on the venue by hand."),
+                "change a price on the venue by hand. " + _SELLER),
     "rule_off": ("Exit autopilot OFF: the member sets the exit service's prices from their checklist; never list, "
-                 "reprice or sell on the venue yourself."),
+                 "reprice or sell on the venue yourself. " + _SELLER),
     "guide_on": ("Autopilot: exit / execution: ON — the app's exit service lists, reprices and sells on the venue "
                  "within the exit gate (the member's switch: you may switch it off, never on)"),
     "guide_off": ("Autopilot: exit / execution: OFF — the exit service computes the prices and the member sets them "

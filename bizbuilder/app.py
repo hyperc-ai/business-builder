@@ -92,6 +92,7 @@ from . import weekplan
 from . import cloud_browser
 from . import browser_session
 from . import ugs, ugs_builder, ugs_ingress
+from . import browser_access, connection_ask, connection_page, connections, own_address
 from . import registration_run
 from . import bizchat_gate
 
@@ -189,6 +190,7 @@ async def lifespan(_app):
         except Exception:
             pass
         limits.close()
+        connections.stop()
         codex_runner.stop_all()
         ugs.stop_all()
         try:
@@ -312,6 +314,8 @@ app.include_router(images.router)
 images.register_agent_commands()
 app.include_router(image_make.router)
 image_make.register_agent_commands()
+from . import live_watch
+live_watch.register_agent_commands()
 from . import listing_content
 app.include_router(listing_content.router)
 listing_content.register_agent_commands()
@@ -336,6 +340,7 @@ app.include_router(vault_business.router)
 from . import identity
 app.include_router(identity.router)
 app.include_router(phonebox.router)
+app.include_router(connection_ask.router)
 from . import registration
 app.include_router(registration.router)
 autopay.register_agent_commands()
@@ -374,6 +379,7 @@ except Exception as _e:
 weekplan.register_agent_commands()
 app.include_router(ugs_builder.router)
 app.include_router(ugs.router)
+app.include_router(connection_page.router)
 ugs.register_agent_commands()
 from . import ugs_trust; ugs_trust.register(app)
 from . import ugs_reask
@@ -451,6 +457,8 @@ async def gate(request: Request, call_next):
         if path == m.group(0):
             return RedirectResponse(path + "/")
         request.scope["root_path"] = path[:m.end()]
+        if gateway:
+            own_address.note(request, m.group(1))
     elif gateway and not _loopback(request):
         return JSONResponse({"detail": "open this app through your workspace link"}, status_code=403)
     if rel.startswith("/api/"):
@@ -570,6 +578,8 @@ def _settings() -> dict:
     out["byok_key_set"] = bool(account.byok_key())
     out["auto_escalate"] = s.get("auto_escalate", True)
     out["attestations"] = [safety.attestation()]
+    if (own := connection_ask.setting()) is not None:
+        out["attestations"].append(own)
     out["improvements"] = improvements.settings_words()
     out["plan_limits"] = tier.settings_words()
     gw = tier.datagw_refusal()
@@ -746,6 +756,7 @@ SETTING_CHOICES["browser_link_offline"] = browser_link.OFFLINE_CHOICES
 @app.post("/api/settings")
 def post_settings(body: dict = Body(...), request: Request = None):
     c = caller.of(request)
+    access_yes = connection_ask.take_setting(body, request)
     p34_store = _validate_p34_settings(body)
     validated = {}
     for k, v in body.items():
@@ -822,6 +833,8 @@ def post_settings(body: dict = Body(...), request: Request = None):
         earnings_report.sharing_changed(telemetry=bool(validated["telemetry"]))
     if safety.REGULATED in validated and validated[safety.REGULATED] != attested:
         safety.regulated_changed(validated[safety.REGULATED], c["label"])
+    if access_yes is not None:
+        connection_ask.save_setting(access_yes, c["label"])
     if "llm_provider" in validated:
         robot_models.forget()
     robot_models.settings_changed(set(validated))
@@ -1816,13 +1829,15 @@ def clone(bid: str, body: dict = Body(default={}), request: Request = None):
     if full:
         raise HTTPException(409, full)
     try:
-        nb = businesses.clone(bid, (body or {}).get("name"))
+        nb = businesses.clone(bid, (body or {}).get("name"), accesses=connections.owner_refusal(request) is None)
     except businesses.NoRoom as e:
         raise HTTPException(409, str(e))
     except appstore.NotEntitled as e:
         raise appstore.refusal(e, request)
     if _starts(body, c):
         orchestrator.start_robot(nb["id"], (body or {}).get("steer"), who=c["label"])
+    elif str((body or {}).get("steer") or "").strip():
+        db.merge_meta(nb["id"], claim_steer={"text": str(body["steer"]).strip(), "at": time.time()})
     return _summary(db.business(nb["id"]))
 
 
@@ -2255,10 +2270,11 @@ TRADE_OPS = {"commit": "commit", "cancel": "discard"}
 
 
 @app.post("/api/trades/{tid}/{op}")
-def trade_op(tid: int, op: str):
+def trade_op(tid: int, op: str, request: Request):
     if op not in TRADE_OPS:
         raise HTTPException(422, "op: commit | cancel")
-    return portfolio.apply_op(tid, TRADE_OPS[op], {}, who="member")
+    c = caller.of(request)
+    return portfolio.apply_op(tid, TRADE_OPS[op], {}, who=c["label"] if c["agent"] else "member")
 
 
 def _with_answer_rule(rows: list[dict]) -> list[dict]:
@@ -2511,6 +2527,8 @@ def task_op(tid: int, op: str, body: dict = Body(default={}), request: Request =
         bizproc_view.member_only(request)
     if op in bizproc_ops.ITEM_OPS and registration.members(t):
         app_access._member_only(request)
+    if op in bizproc_ops.ITEM_OPS and connection_ask.guards(t) and (why := connections.owner_refusal(request)):
+        raise HTTPException(403, why)
     if op == "answer" and (refusal := bizproc_ops.answer_refusal(t)):
         raise HTTPException(422, refusal)
     if op == "answer":
@@ -2732,6 +2750,14 @@ def browser_backend(bid: str):
     return cloud_browser.business_view(bid)
 
 
+def _refuse_closed_page(request: Request | None, bid: str, url: str = "", *, marked: bool = True) -> None:
+    if not connections.offered() or not (at := connections.closed_pages(bid)):
+        return
+    if any(browser_access.closed(u, at) for u in (browser.page_url(bid), url)) and \
+            (why := connections.owner_refusal(request, marked=marked)) is not None:
+        raise HTTPException(403, why)
+
+
 @app.get("/api/businesses/{bid}/browser/frame")
 async def browser_frame(bid: str, request: Request, after: int = 0):
     archive.refuse_if_archived(_biz(bid), archive.BROWSER_REFUSED)
@@ -2744,6 +2770,8 @@ async def browser_frame(bid: str, request: Request, after: int = 0):
         f = await browser.next_frame(bid, after, 8.0)
     except Exception as e:
         raise HTTPException(503, f"browser unavailable: {cloud_browser.redact(e)}")
+    if connections.offered():
+        await asyncio.to_thread(_refuse_closed_page, request, bid, str((f or {}).get("url") or ""), marked=False)
     if registration_run.place_now(bid):
         await asyncio.to_thread(registration_run.refuse_view, request, bid)
     if not f or f.get("jpeg") is None:
@@ -2779,6 +2807,7 @@ def browser_input(bid: str, body: dict = Body(...), request: Request = None):
         body["url"] = _member_url(str(body.get("url") or ""))
     to = str(body.get("url") or "") if cmd in ("open", "tab_new") else ""
     browser_link.refuse_window(request, bid, "open" if to else cmd, to or None)
+    _refuse_closed_page(request, bid, to)
     task = body.pop("task", None)
     if body.pop("rec", None) is False and member:
         browser.recording_set(bid, False)
@@ -2979,6 +3008,7 @@ def browser_tabs(bid: str, request: Request = None):
     archive.refuse_if_archived(_biz(bid), archive.BROWSER_REFUSED)
     browser_link.refuse_window(request, bid)
     registration_run.refuse_view(request, bid)
+    _refuse_closed_page(request, bid, marked=False)
     try:
         out = browser.call("tabs", business_id=bid, timeout=30)
     except Exception as e:
@@ -3095,9 +3125,12 @@ def navigate(body: dict = Body(...)):
 
 @app.get("/api/vault")
 def vault_list(business_id: str = "", add: str = "", kind: str = "", task: int | None = None,
-               for_: str = Query("", alias="for"), url: str = "", replace: str = ""):
-    out: dict[str, Any] = {"entries": vault.list_entries(business_id=business_id or None), "audit": vault.audit(50),
+               for_: str = Query("", alias="for"), url: str = "", replace: str = "", request: Request = None):
+    entries, kept = connection_page.for_vault(request, vault.list_entries(business_id=business_id or None))
+    out: dict[str, Any] = {"entries": entries, "audit": vault.audit(50),
                            "kinds": vault.kind_choices(), "words": vault.PAGE_WORDS, "mailbox": _mailbox_form()}
+    if kept is not None:
+        out["connections"] = kept
     out["phone"] = phonebox.page_view(out["entries"])
     out["usable_by"] = vault_business.page_words(out["entries"])
     try:
@@ -3183,7 +3216,8 @@ def vault_put(body: dict = Body(...), request: Request = None):
         moved = ""
     signin.vault_changed()
     autopay.vault_changed()
-    registration.vault_saved()
+    went = registration.vault_saved() or ()
+    done = [{**d, "resumed": True} if d["business_id"] in went else d for d in done]
     try:
         viewer = app_access.header_viewer(request) if request is not None else None
         owner = app_access._owner.get("value") or app_access._owner.get("good")
@@ -3202,6 +3236,7 @@ def vault_delete(name: str, request: Request = None):
     _refuse_agent_credentials(request)
     if name.startswith("__"):
         raise HTTPException(422, "internal entry")
+    connections.owner_only(name, request)
     row = vault.resolve(name, None)["row"]
     try:
         names = [name, *vault.aliases_of(row)]

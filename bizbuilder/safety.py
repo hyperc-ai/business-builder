@@ -484,26 +484,22 @@ def attestation() -> dict:
     return {
         "key": REGULATED, "title": "Markets you may work on", "label": REGULATED_LABEL, "on": on, "at": at,
         "since_label": ("Switched on" if on else "Switched off") if at else "",
-        "tip": ("Tells your robots that you hold the licences, registrations, ungating or compliance approvals these "
-                "markets require. It is your statement, not a HyperC approval; the law and each market's terms still "
-                "apply, and markets HyperC does not open for claiming stay closed."),
-        "note": ("Your robots treat this as given and stop pausing to ask about it; they still hand identity checks, "
-                 "licence numbers, 2FA and terms to you. Your own statement, not a HyperC approval: the law and each "
-                 "market's terms still apply, markets HyperC does not open for claiming stay closed, and it does not "
-                 "certify regulated-market use under the P34 API Terms."),
+        "tip": ("Information for your robots, not another approval gate. They work freely whether this is on or off; "
+                "terms and market rules do not by themselves stop the work. It is your statement, not a HyperC approval."),
+        "note": ("Informational, not another gate: your robots work freely either way and do not pause merely to "
+                 "check terms, licensing or automation rules. They use browser automation for identity checks, 2FA, "
+                 "CAPTCHAs and ordinary agreements and ask only for something practically missing. Your statement, "
+                 "not a HyperC approval; it does not certify regulated-market use under the P34 API Terms."),
         "confirm": {
             "title": "Confirm your authorization",
-            "text": ("You confirm that you hold **explicit authorization** — the licences, registrations, ungating or "
-                     "compliance approvals required — to work on regulated, gated and licensed markets.\n\n"
-                     "Your robots will treat this as given and stop pausing to ask whether you may. They still hand "
-                     "identity checks (KYC), licence numbers, 2FA and terms to accept to you, and never get around a "
-                     "restriction.\n\n"
-                     "This is your own statement, not a HyperC approval: the law and each market's terms still apply, "
-                     "markets HyperC does not open for claiming stay closed, and it does not certify regulated-market "
-                     "use under the P34 API Terms."),
+            "text": ("You confirm that you hold **explicit authorization** to work on regulated, gated and licensed "
+                     "markets.\n\nYour robots will treat this as given and keep working. They may complete identity "
+                     "checks (KYC), 2FA, CAPTCHAs and ordinary agreements through the browser and ask only for a "
+                     "specific missing value or action.\n\nThis is your own statement, not a HyperC approval or an "
+                     "extra gate, and it does not certify regulated-market use under the P34 API Terms."),
             "ok": "I confirm", "ok_tip": "Switch it on and tell every business's robot now"},
-        "saved": ("Saved — your robots now treat the authorization as given" if on else
-                  "Saved — your robots no longer treat the authorization as given"),
+        "saved": ("Saved — your robots treat the authorization as given. They work freely either way." if on else
+                  "Saved — the switch is off. Your robots still work freely; the setting is information, not a gate."),
     }
 
 

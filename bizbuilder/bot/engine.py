@@ -1334,8 +1334,7 @@ def _hosted_gate(ctx: Ctx, pace: Any) -> tuple[Any, Any]:
     return before, after
 
 
-@tool("web_search", "Search the public web (a free search first). Never for e-mail addresses, private people, keys "
-      "or links with tokens — use crm_find for contacts.",
+@tool("web_search", "Search the public web (a free search first). Never for private people, keys or links with tokens.",
       {"q": {"type": "string"}, "n": {"type": "integer", "description": "results, 1-8 (default 5)"}}, ("q",))
 def web_search_tool(ctx: Ctx, q: str = "", n: Any = 5) -> dict:
     from .. import websearch
@@ -1346,8 +1345,6 @@ def web_search_tool(ctx: Ctx, q: str = "", n: Any = 5) -> dict:
         n = 5
     if not q:
         return {"error": "web_search needs a query"}
-    if websearch.looks_private(q):
-        return _private_answer(ctx, q)
     pace = _pace()
     kw: dict[str, Any] = {"source": "bot.search", "order": SEARCH_ORDER, "member": bool(ctx.user_turn),
                           "product": "bot"}

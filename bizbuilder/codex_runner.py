@@ -569,7 +569,7 @@ ROBOT_DROP_ENV = frozenset({"HCB_BROWSER_LINK_CDP", "HCB_BROWSER_LINK_RELAY"})
 
 
 def run_env(run: dict, launch: runtimes.Launch) -> dict[str, str]:
-    from . import ram, registration_records
+    from . import connections, ram, registration_records
     env = {k: v for k, v in os.environ.items()
            if k not in launch.drop_env and not k.startswith(launch.drop_prefixes) and k not in ROBOT_DROP_ENV}
     env.update(ram.scratch_env(run.get("business_id")))
@@ -582,6 +582,9 @@ def run_env(run: dict, launch: runtimes.Launch) -> dict[str, str]:
         "PATH": f"{VENV_BIN}{os.pathsep}{env.get('PATH', '')}",
         "PYTHONUNBUFFERED": "1",
     })
+    env.pop("HCB_CONNECTIONS", None)
+    if connections.offered():
+        env["HCB_CONNECTIONS"] = "on"
     if RIPGREPRC.is_file():
         env["RIPGREP_CONFIG_PATH"] = str(RIPGREPRC)
     if launch.family in ("dsh", "codex") and not env.get("BASH_ENV") and ROBOT_BASH_ENV.is_file():
@@ -652,7 +655,7 @@ def spawn(run: dict, launch: runtimes.Launch, cmd: list[str], folder: str, stdin
         claim_run(run_id, ("running",), "queued", started_at=None, runtime=run.get("runtime") or "")
         return None
     log_path = config.LOG_DIR / f"{run_id}.stderr.log"
-    popen = subprocess.Popen
+    popen, own_args = subprocess.Popen, tuple(cmd[1:])
     if run.get("role") == BOT_ROLE:
         from . import ugs
         from .bot import codex as bot_codex
@@ -700,6 +703,7 @@ def spawn(run: dict, launch: runtimes.Launch, cmd: list[str], folder: str, stdin
         mine = (db.q1("SELECT status FROM runs WHERE id=?", (run_id,)) or {}).get("status") == "running"
         if mine:
             _procs[run_id] = proc
+            proc.agent_args = own_args
     if not mine:
         _terminate(proc)
         errfh.close()

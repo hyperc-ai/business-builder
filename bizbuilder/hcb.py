@@ -76,7 +76,9 @@ def call(cmd: str, body: dict | None = None) -> dict:
                   "later if it is still needed, never in a loop.", file=sys.stderr)
             sys.exit(EX_TEMPFAIL)
         if isinstance(detail, dict) and detail.get("unavailable"):
-            print("\nhcb: unavailable — nothing to fix in your command (exit 4): use keywords, or run it again once "
+            print("\nhcb: no key for the moment (exit 4): nothing is wrong with your program. Try again in a minute, then "
+                  "skip this round (skills/connections.md)." if detail.get("error") == "connection_unavailable" else
+                  "\nhcb: unavailable — nothing to fix in your command (exit 4): use keywords, or run it again once "
                   "what is said above changes.", file=sys.stderr)
             sys.exit(4)
         if e.code == 423:
@@ -303,6 +305,10 @@ def _mail_flags(s, flag: str, what: str) -> None:
                         "sign-in step the member saved)")
     s.add_argument("--wait", type=float, default=None, metavar="S",
                    help=f"with {flag}: how long the app waits for the mail (default 120 s, at most 600)")
+    if flag == "--mailcode":
+        s.add_argument("--like", metavar="SHAPE", default=None,
+                       help="with --mailcode, when the app found no code: what the page says the code looks like — A a letter, "
+                            "9 a digit, X either (AAAA-9999, 999)")
     s.add_argument("--recipe", metavar="R", default=None,
                    help=f"with {flag}: the sign-in steps (`hcb login show`) whose e-mail step this is — its site, "
                         "sender and recipient")
@@ -391,14 +397,16 @@ def _register_parsers(rg) -> None:
     s = rg.add_parser("finish", help="the account is open: the app tests it and saves the login")
     s.add_argument("--evidence", required=True, metavar="TEXT", help="what shows it")
     s.add_argument("--username", default="", help="the user name when the site gave one")
-    s.add_argument("--left", nargs="+", action="extend", default=[], metavar="TEXT", help="what is still to do there")
+    s.add_argument("--left", nargs="+", action="extend", default=[], metavar="TEXT", help="what the member still has to do there (never listings or ads: the "
+                                                                                                "business's own robot does those)")
     s = rg.add_parser("fail", help="it cannot be done")
     s.add_argument("--why", required=True, metavar="TEXT", help="one sentence the member reads")
     s = rg.add_parser("request", help="any other robot: an account on SITE is needed; the member's Tasks get a card with "
                                       "“Let the agent do this for me”")
     s.add_argument("site")
     s.add_argument("--url", required=True, help="the sign-up page")
-    s.add_argument("--why", required=True, metavar="TEXT", help="one sentence the member reads")
+    s.add_argument("--why", required=True, metavar="TEXT", help="what it is for, and what the member said about it: the shop's name, "
+                                                               "the currency, payouts, what can wait (the sign-up robot reads it)")
     s.add_argument("--vault", default="", metavar="NAME", help="the Vault entry that waits for this account")
     s.add_argument("--title", default="")
 
@@ -418,6 +426,68 @@ def _register_args(sc: str, a) -> dict:
         out["docs"] = a.doc
     if sc == "mail" and hasattr(a, "fact"):
         out["facts"] = a.fact
+    return out
+
+
+def _connections() -> bool:
+    """Whether the app gets and renews websites' keys here: it says so in the environment of what it starts."""
+    return os.environ.get("HCB_CONNECTIONS", "").strip().lower() == "on"
+
+
+def _connect_parsers(cn) -> None:
+    cn.add_parser("show", help="the site, what is known, what is done and the next step: the first command of a run")
+    s = cn.add_parser("describe", help="say how the site gives access")
+    s.add_argument("--file", metavar="F", help="the description, one JSON object")
+    s.add_argument("--adapter", metavar="F", help="a small program for a site whose requests no description fits")
+    s.add_argument("--discover", nargs="?", const="", metavar="URL", help="look whether the site publishes it")
+    s = cn.add_parser("signin", help="sign in with the saved login: the saved steps run, or you hear which field takes what")
+    s.add_argument("--refused", action="store_true", help="the site does not take the login: the member is asked for the right one")
+    s.add_argument("--why", metavar="TEXT", help="with --refused: the site's words")
+    cn.add_parser("form", help="what the page's form asks for, with selectors and the command that fills each field")
+    s = cn.add_parser("accept", help="tick the box, or press the button, that agrees to the site's terms for programs")
+    s.add_argument("selector")
+    s = cn.add_parser("secret", help="save a value the page shows (you never see it)")
+    s.add_argument("selector", nargs="?", default=None)
+    s.add_argument("--as", dest="as_", required=True, metavar="WHAT", help="client_id | client_secret | key | a short name")
+    s.add_argument("--value", type=int, metavar="N", help="the number in `[value N: …]`")
+    s.add_argument("--download", metavar="SELECTOR", help="the button that gives it as a file")
+    s = cn.add_parser("app", help="the site lets a program register its own app: no form is needed")
+    s.add_argument("--self", dest="self_", action="store_true", required=True)
+    s = cn.add_parser("approve", help="open the site's approval page; with SELECTOR press its yes")
+    s.add_argument("selector", nargs="?", default=None)
+    cn.add_parser("test", help="ask the site one small question with the new key")
+    s = cn.add_parser("member", help="a step only the member can do: the page is handed to them")
+    s.add_argument("--kind", required=True, choices=["captcha", "selfie", "contract", "payment", "approve", "other"])
+    s.add_argument("--why", required=True, metavar="TEXT", help="one sentence the member reads")
+    s = cn.add_parser("review", help="the site looks at the app first: the app comes back every day, for N days")
+    s.add_argument("--days", type=int, required=True, metavar="N")
+    s.add_argument("--evidence", required=True, metavar="TEXT", help="the site's words")
+    s = cn.add_parser("finish", help="it works: the app proves it and gives the key to the programs that wait")
+    s.add_argument("--evidence", required=True, metavar="TEXT", help="what shows it")
+    s = cn.add_parser("fail", help="it cannot be done")
+    s.add_argument("--why", required=True, metavar="TEXT", help="one sentence the member reads")
+    s = cn.add_parser("request", help="any other robot: your program needs the access to SITE")
+    s.add_argument("site")
+    s.add_argument("--why", required=True, metavar="TEXT", help="what your program does there, one sentence the member reads")
+    s.add_argument("--vault", default="", metavar="NAME", help="the Vault entry your program reads")
+    s.add_argument("--needs", default="", metavar="TEXT", help="what the key must be able to do")
+    s.add_argument("--url", default="", help="the page where the site's developers get their keys")
+    cn.add_parser("list", help="the accesses your programs may read, and those an agent is getting")
+    s = cn.add_parser("refused", help="the site refuses the key of NAME: the app gets a new one, or repairs the access")
+    s.add_argument("name")
+    s.add_argument("--why", default="", metavar="TEXT", help="the site's answer")
+
+
+def _connect_args(sc: str, a) -> dict:
+    """The body's args of `hcb connect SC`: what was given."""
+    out = {k.rstrip("_"): v for k, v in vars(a).items() if k not in ("cmd", "sub") and v is not None and v is not False}
+    for flag, key in (("file", "card"), ("adapter", "adapter")):
+        if sc == "describe" and out.get(flag):
+            try:
+                out[key] = pathlib.Path(out.pop(flag)).read_text(encoding="utf-8")
+            except (OSError, ValueError) as e:
+                print(f"hcb: --{flag}: {e}", file=sys.stderr)
+                sys.exit(2)
     return out
 
 
@@ -681,23 +751,23 @@ def _text(value: str | None, file: str | None, what: str, *, required: bool = Fa
     return value
 
 
-def _loads(text: str, where: str) -> object:
+def _loads(text: str, where: str, hint: str = "") -> object:
     try:
         return json.loads(text)
     except ValueError as e:
-        print(f"hcb: {where} is not valid JSON: {e}", file=sys.stderr)
+        print(f"hcb: {where} is not valid JSON: {e}{hint and '. ' + hint}", file=sys.stderr)
         sys.exit(2)
 
 
-def _json_arg(s: str | None, file: str | None) -> object:
+def _json_arg(s: str | None, file: str | None, hint: str = "") -> object:
     if file:
-        return _loads(_read(file), file)
+        return _loads(_read(file), file, hint)
     if s:
-        return _loads(s, "--json")
+        return _loads(s, "--json", hint)
     if not sys.stdin.isatty():
         data = sys.stdin.read()
         if data.strip():
-            return _loads(data, "stdin")
+            return _loads(data, "stdin", hint)
     print("give --file PATH or --json '…'", file=sys.stderr)
     sys.exit(2)
 
@@ -1231,6 +1301,14 @@ def _estimate_due(cursor: str | None, fetch_all: bool) -> dict:
     return out
 
 
+def _site_numbers(s: argparse.ArgumentParser) -> None:
+    """What a site takes, as the robot read it there (`hcb image check|prepare`): beside built-in numbers the stricter one counts."""
+    s.add_argument("--side", type=int, metavar="PX", help="the longest side at most, as the site says")
+    s.add_argument("--square", type=int, metavar="PX", help="a white square of this size")
+    s.add_argument("--min", type=int, metavar="PX", help="the longest side at least")
+    s.add_argument("--max-mb", dest="max_mb", type=float, metavar="MB", help="the largest file")
+
+
 def main(argv: list[str] | None = None) -> None:
     raw = list(sys.argv[1:] if argv is None else argv)
     typed = os.environ.pop("HCB_TYPED", "")
@@ -1708,6 +1786,8 @@ def main(argv: list[str] | None = None) -> None:
     va = sub.add_parser("vault").add_subparsers(dest="sub", required=True)
     va.add_parser("list")
     s = va.add_parser("get"); s.add_argument("name"); s.add_argument("--field", help="username | secret (current digits for totp) | url | notes | expires_at | valid_for")
+    if _connections():
+        s.add_argument("--refused", metavar="SHA16", help="the site refused this key (the first 16 characters of its sha256)")
     s = va.add_parser("request"); s.add_argument("name"); s.add_argument("--why", default=""); s.add_argument("--url")
     s.add_argument("--kind", choices=["api_key", "login", "note", "totp", "mailbox", "signin", "phone"], help="what NAME holds (the Vault page's fields)")
     s.add_argument("--replace", action="store_true", help="the stored one is refused or expired: ask for a new value")
@@ -1765,6 +1845,7 @@ def main(argv: list[str] | None = None) -> None:
     s = im.add_parser("show"); s.add_argument("id", type=int)
     s = im.add_parser("check", help="whether pictures may be used, and what a marketplace has against them")
     s.add_argument("id", nargs="+", type=int); s.add_argument("--for", dest="venue", metavar="VENUE")
+    _site_numbers(s)
     s = im.add_parser("reject", help="a picture that is wrong: it and what was made from it is not used")
     s.add_argument("id", nargs="+", type=int); s.add_argument("--why", required=True)
     s = im.add_parser("create", help="make a picture with the image model, from the product's own pictures (--ref) or from "
@@ -1794,13 +1875,15 @@ def main(argv: list[str] | None = None) -> None:
         x.add_argument("--dry-run", dest="dry", action="store_true", help="only say what it would cost and how long it takes")
     s = im.add_parser("prepare", help="a copy as a marketplace takes it (size, background, JPEG); never enlarged")
     s.add_argument("id", nargs="+", type=int)
-    s.add_argument("--for", dest="venue", metavar="VENUE", required=True, help="ebay, etsy, amazon, bricklink, shopify")
+    s.add_argument("--for", dest="venue", metavar="VENUE", required=True, help="ebay, etsy, amazon, bricklink, shopify, or the "
+                                                                                    "address of any other site")
+    _site_numbers(s)
     li = sub.add_parser("listing", help="what a listing says and shows, for each item and marketplace (listing_content.py)"
                         ).add_subparsers(dest="sub", required=True)
     s = li.add_parser("set", help="write a listing's title, text, pictures and details, one or thousands (--file); what is "
                                   "left out stays as it is")
     s.add_argument("key", nargs="?", metavar="KEY", help="the item's key (hcb listing list --missing)")
-    s.add_argument("--venue", help="ebay, etsy, amazon, bricklink, shopify or other")
+    s.add_argument("--venue", help="ebay, etsy, amazon, bricklink, shopify, or the address of any other site")
     s.add_argument("--unit", metavar="REF", help="one single piece: the position's id for a used item, the marketplace's item "
                                                  "id for an item of a line of several")
     s.add_argument("--title"); s.add_argument("--text-file", dest="text_file", metavar="F")
@@ -1822,6 +1905,17 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--venue"); s.add_argument("--q", metavar="TEXT"); s.add_argument("--n", type=int)
     s.add_argument("--before", type=int, metavar="ID"); s.add_argument("--skip", type=int, help="with --missing: leave out "
                                                                                                   "the first ones")
+    s = li.add_parser("online", help="a listing or an ad campaign that is online on a website: its address, and what you saw there now")
+    s.add_argument("--url", required=True, metavar="ADDRESS"); s.add_argument("--id", type=int, metavar="ID", help="the listing's number here")
+    s.add_argument("--state", choices=["live", "paused", "stopped", "gone"],
+                   help="stopped: the site itself paused or refused it; gone: sold, ended or taken down (default: live)")
+    s.add_argument("--tell", metavar="TEXT", help="what the member should hear now, in a sentence: their bell rings")
+    s.add_argument("--title"); s.add_argument("--say", metavar="TEXT", help="what you saw, in a sentence")
+    s.add_argument("--campaign", metavar="NAME", help="an ad campaign, by its name on the site; --url: the page that shows it")
+    s.add_argument("--spent", metavar="TEXT", help="with --campaign: what it cost so far, as the site says it (\"12.40 USD\")")
+    s.add_argument("--ends", metavar="TEXT", help="with --campaign: its last day (\"2027-01-31\")")
+    s = sub.add_parser("watch", help="listings and ads online through websites: when each was looked at, and how often a robot does")
+    s.add_argument("--every", metavar="TIME", help="4h to 72h")
     so = sub.add_parser("source", help="a source's own wording").add_subparsers(dest="sub", required=True)
     s = so.add_parser("text", help="save a page's text to use its wording; only under a permission that covers texts")
     s.add_argument("url")
@@ -1841,6 +1935,7 @@ def main(argv: list[str] | None = None) -> None:
                                          "under a permission for the page's site")
     s.add_argument("selector")
     s = br.add_parser("type"); s.add_argument("selector"); s.add_argument("text", nargs="?", default=None)
+    s.add_argument("--text", dest="words", default=None, help=argparse.SUPPRESS)
     s.add_argument("--vault", help="type a vault entry's value instead of TEXT (never printed)")
     s.add_argument("--field", choices=["secret", "username"], default=None)
     _mail_flags(s, "--mailcode", "type the code the page's site just e-mailed to mailbox NAME (the app reads the "
@@ -1848,6 +1943,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--textcode", metavar="PHONE", help="type the code the page's site just texted to phone PHONE (the "
                                                        "app reads the forwarded text; you never see the code)")
     _detail_flags(s)
+    if _connections():
+        s.add_argument("--value-of", metavar="WHAT", choices=["app_name", "description", "homepage", "return_address", "contact"],
+                       help="the robot that gets a website's access: the app types its own value")
     s = br.add_parser("select", help="pick in a drop-down list (a <select>)"); s.add_argument("selector")
     s.add_argument("--value", nargs="+", action="extend", metavar="TEXT",
                    help="the choice as the list shows it (or its value); several: spellings of the same choice, tried in "
@@ -1905,6 +2003,8 @@ def main(argv: list[str] | None = None) -> None:
                         "the site's warning) — never moved by you")
 
     _register_parsers(sub.add_parser("register").add_subparsers(dest="sub", required=True))
+    if _connections():
+        _connect_parsers(sub.add_parser("connect").add_subparsers(dest="sub", required=True))
 
     lg = sub.add_parser("login").add_subparsers(dest="sub", required=True)
     s = lg.add_parser("show", help="the sign-in steps this business may use for SITE (default: the open page's site), "
@@ -1921,6 +2021,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--update", default=None, metavar="RECIPE",
                    help="change the member's saved steps RECIPE: these steps are added to its own (one of the same "
                         "type and entry replaced in place) — send only the step it misses")
+    s.add_argument("--whole", action="store_true", help="with --update: --steps is the whole new list, in its order (the site "
+                                                        "dropped a step, or signs in another way now)")
     s = lg.add_parser("verify", help="test the sign-in steps NAME in a fresh browser (never this business's own), "
                                      "once per change of their entries — `untested` or `blocked` is not a failure")
     s.add_argument("recipe", metavar="NAME")
@@ -2160,7 +2262,8 @@ def main(argv: list[str] | None = None) -> None:
         out = call("progress", {"pct": a.pct, "message": a.message,
                                 **{k: getattr(a, k) for k in ("step", "done", "of") if getattr(a, k) is not None}})
     elif c == "status":
-        out = call("status_schema") if sc == "schema" else call("status_data", {"doc": _json_arg(a.json, a.file)})
+        out = call("status_schema") if sc == "schema" else call("status_data", {"doc": _json_arg(
+            a.json, a.file, "It takes the status document, not a text: `hcb status schema` shows it")})
     elif c == "projection":
         out = {"inputs": lambda: call("projection_inputs"), "schema": lambda: call("projection_schema"),
                "report": lambda: call("projection_report", {"doc": _json_arg(a.json, a.file)})}[sc]()
@@ -2299,12 +2402,14 @@ def main(argv: list[str] | None = None) -> None:
     elif c == "notes":
         out = call("notes", {"recent": True}) if a.recent else call("notes")
     elif c == "vault":
-        out = {"list": lambda: call("vault_list"), "get": lambda: call("vault_get", {"name": a.name, "field": a.field}),
+        out = {"list": lambda: call("vault_list"), "get": lambda: call("vault_get", {"name": a.name, "field": a.field, **(
+            {"refused": a.refused} if getattr(a, "refused", None) else {})}),
                "request": lambda: call("vault_request", {"name": a.name, "why": a.why, "url": a.url,
                                                          "kind": a.kind, **({"replace": True} if a.replace else {})})
                }[sc]()
         if sc == "get" and a.field:
-            print(out.get("value", ""))
+            v = out.get("value", "")
+            print(json.dumps(v) if a.field == "headers" and isinstance(v, dict) else v)
             _notices(out)
             return
     elif c == "web":
@@ -2328,7 +2433,8 @@ def main(argv: list[str] | None = None) -> None:
             out = browser_wait({"ids": ids}, cmd="image_wait")
         elif sc in ("status", "check", "reject", "prepare"):
             out = call(f"image_{sc}", {"ids": ids, **({"why": a.why} if sc == "reject" else {}),
-                                       **({"venue": a.venue} if sc in ("check", "prepare") else {})})
+                                       **({k: v for k in ("venue", "side", "square", "min", "max_mb") if (v := getattr(a, k)) is not None}
+                                          if sc in ("check", "prepare") else {})})
         elif sc in ("create", "edit", "cutout"):
             body = {k: v for k in ("prompt", "template", "size", "aspect", "model", "brand", "venue", "unit", "alt", "shadow",
                                    "again", "dry") if (v := getattr(a, k, None))}
@@ -2348,6 +2454,9 @@ def main(argv: list[str] | None = None) -> None:
     elif c == "listing":
         if sc == "set":
             out = _listing_set(a)
+        elif sc == "online":
+            out = call("listing_online", {k: v for k in ("url", "id", "state", "title", "say", "tell", "campaign", "spent", "ends")
+                                          if (v := getattr(a, k)) is not None})
         elif sc == "list":
             out = call("listing_list", {k: getattr(a, k) for k in ("missing", "state", "venue", "q", "n", "before", "skip")})
         else:
@@ -2365,6 +2474,8 @@ def main(argv: list[str] | None = None) -> None:
             print("hcb: browser open --maillink NAME opens the link the app read: no URL and no --portfolio with it",
                   file=sys.stderr)
             sys.exit(2)
+        if getattr(a, "words", None) is not None:
+            a.text = a.words
         if getattr(a, "mailcode", None) and (a.text is not None or a.vault):
             print("hcb: --mailcode NAME types the code the app reads from the mailbox: no TEXT and no --vault with it",
                   file=sys.stderr)
@@ -2391,7 +2502,7 @@ def main(argv: list[str] | None = None) -> None:
                 p.error("browser upload: --image ID…, the numbers of pictures, or --file FOLDER/PATH… (a registration's own "
                         "robot: --doc KIND)")
             a.image = [int(x) for x in ids] or None
-        for k in ("textcode", "fact", "answer", "doc", "image", "file", "folder", "path"):
+        for k in ("textcode", "like", "fact", "answer", "doc", "image", "file", "folder", "path", "value_of"):
             if getattr(a, k, None) is not None:
                 args[k] = getattr(a, k)
         if getattr(a, "signin", False):
@@ -2408,6 +2519,8 @@ def main(argv: list[str] | None = None) -> None:
         out = browser_wait({"cmd": sc, "args": args})
     elif c == "register":
         out = browser_wait({"op": sc, "args": _register_args(sc, a)}, cmd="register")
+    elif c == "connect":
+        out = browser_wait({"op": sc, "args": _connect_args(sc, a)}, cmd="connect")
     elif c == "login":
         if sc == "show":
             out = call("login_show", {"site": a.site})
@@ -2423,7 +2536,8 @@ def main(argv: list[str] | None = None) -> None:
             except ValueError as e:
                 print(f"hcb: --steps is a JSON list of steps (`hcb login probe` → suggest): {e}", file=sys.stderr)
                 sys.exit(2)
-            out = call("login_propose", {"site": a.site, "steps": steps, "name": a.name, "update": a.update})
+            out = call("login_propose", {"site": a.site, "steps": steps, "name": a.name, "update": a.update,
+                                          **({"whole": True} if a.whole else {})})
     elif c == "p34" and sc == "refit-held":
         out = call("p34_refit_held", {"model": a.model, "dry_run": a.dry_run})
         print("\n".join(str(x) for x in out.get("lines") or []))
@@ -2513,6 +2627,8 @@ def main(argv: list[str] | None = None) -> None:
             if sc == "storage" else call("data_version", {"note": a.note})
     elif c == "cleanup":
         out = call("cleanup_delete", {"paths": a.paths, "why": a.why})
+    elif c == "watch":
+        out = call("watch", {"every": a.every} if a.every else {})
     elif c == "monitor":
         out = {"add": lambda: call("monitor_add", {"name": a.name, "kind": a.kind, "every": a.every,
                                                    "script": a.script, "prompt": a.prompt}),
@@ -2623,4 +2739,7 @@ def _notices(out: object) -> None:
 
 
 if __name__ == "__main__":
+    if not __package__:
+        sys.path[0] = str(pathlib.Path(__file__).resolve().parents[1])
+        __package__ = "bizbuilder"
     main()

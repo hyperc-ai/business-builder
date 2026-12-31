@@ -1,0 +1,78 @@
+{
+  "about": "Sites whose way in was read from their own pages. Any other site: the robot describes it (connect_oauth.check). Never a key or a secret here.",
+  "read_on": "2026-12-29",
+  "sites": {
+    "etsy.com": {
+      "name": "Etsy",
+      "card": {
+        "way": "code",
+        "authorize": "https://www.etsy.com/oauth/connect",
+        "token": "https://openapi.etsy.com/v3/public/oauth/token",
+        "revoke": "https://openapi.etsy.com/v3/public/oauth/revoke",
+        "scopes": ["shops_r", "listings_r", "listings_w", "transactions_r"],
+        "issuer": "https://openapi.etsy.com",
+        "auth": "none",
+        "pkce": true,
+        "refresh_days": 90,
+        "headers": {"x-api-key": "${client_id}:${client_secret}"},
+        "signs": true,
+        "test": "https://openapi.etsy.com/v3/application/users/me",
+        "account": "user_id",
+        "source": "https://api.etsy.com/.well-known/oauth-authorization-server"
+      },
+      "portal": "https://www.etsy.com/developers/register",
+      "apps": "https://www.etsy.com/developers/your-apps",
+      "app_id": "keystring",
+      "app_secret": "shared secret",
+      "rights": {
+        "listings_r": "see the listings", "listings_w": "write listings", "listings_d": "delete listings",
+        "shops_r": "see the shop's settings", "shops_w": "change the shop's settings",
+        "transactions_r": "see the orders", "transactions_w": "change orders (shipped, tracking)",
+        "address_r": "see addresses", "email_r": "see the account's e-mail address", "billing_r": "see the shop's bills"
+      },
+      "test_rights": ["shops_r"],
+      "review": "Etsy looks at a new app first. After its yes it can take hours or days until the keystring works: “API key not found or not active” means wait.",
+      "robots": "asks"
+    },
+    "ebay.com": {
+      "name": "eBay",
+      "card": {
+        "way": "code",
+        "authorize": "https://auth.ebay.com/oauth2/authorize",
+        "token": "https://api.ebay.com/identity/v1/oauth2/token",
+        "auth": "basic",
+        "pkce": false,
+        "scopes": ["https://api.ebay.com/oauth/api_scope", "https://api.ebay.com/oauth/api_scope/sell.inventory",
+                   "https://api.ebay.com/oauth/api_scope/sell.fulfillment", "https://api.ebay.com/oauth/api_scope/sell.account"],
+        "source": "https://github.com/eBay/ebay-oauth-nodejs-client"
+      },
+      "portal": "https://developer.ebay.com/my/keys",
+      "apps": "https://developer.ebay.com/my/auth",
+      "steps": [
+        {"text": "Sign in at eBay's page for developers. Without a developer account, create one there first: eBay checks it, about a working day.", "page": "portal"},
+        {"text": "Create the keys under “Production”, not under “Sandbox”: Sandbox keys work only with test data."},
+        {"text": "Open “User Tokens” for the Production keys, choose to get a token through your own application, and add a return address. Enter the address below as “Your auth accepted URL” and save.", "page": "apps"},
+        {"text": "eBay then shows its own name for that address, the RuName. Copy it with the App ID and the Cert ID into the fields here."}
+      ],
+      "hints": {
+        "client_id": "On the page with your keys, under Production",
+        "client_secret": "Beside the App ID, under Production",
+        "redirect_name": "eBay's name for the return address. “User Tokens” shows it once the address is saved there"
+      },
+      "app_id": "App ID (Client ID)",
+      "app_secret": "Cert ID (Client Secret)",
+      "redirect_name": "eBay wants its own name for the return address (the RuName) as redirect_name. The return address itself goes into “Your auth accepted URL”.",
+      "rights": {
+        "https://api.ebay.com/oauth/api_scope": "read public data",
+        "https://api.ebay.com/oauth/api_scope/sell.inventory": "write listings and stock",
+        "https://api.ebay.com/oauth/api_scope/sell.fulfillment": "see and ship orders",
+        "https://api.ebay.com/oauth/api_scope/sell.account": "see and change the seller's policies",
+        "https://api.ebay.com/oauth/api_scope/sell.marketing": "advertisements and sales campaigns",
+        "https://api.ebay.com/oauth/api_scope/sell.finances": "see payouts"
+      },
+      "review": "eBay checks a new developer account first, about a working day.",
+      "robots": "asks",
+      "robots_source": "https://www.ebay.com/help/policies/member-behaviour-policies/user-agreement?id=4259"
+    }
+  }
+}
