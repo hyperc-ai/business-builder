@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -230,6 +231,9 @@ WORDS = {
     "question_changed": ("the existing question was not about this failing applicability check — its acceptance "
                          "action was not changed. Ask a new question with a new title explaining the current "
                          "failing check and the choices; never reuse an earlier question to accept a new risk"),
+    "uncovered": (" The member said “Go ahead anyway” to check #{id}, and that does not count for this one: {why}. When the design "
+                  "is to stay as it is, ask them again (`hcb ask \"…\" --applicability`): the app adds “Go ahead anyway” itself. What they "
+                  "sell and what is online already is theirs to change, not a way to pass a check."),
     "never_game": ("Never make it pass by masking known outcomes, inventing uncertainty, dropping deals, cutting "
                    "recorded sales from the tape, giving a sale a sale_source it does not have, padding menus with "
                    "duplicates, expired deals or quantity variants, or moving the declared timing to fit the tape — "
@@ -1499,7 +1503,7 @@ def evaluate(b: dict, check: str, doc: dict, meas: dict | None = None, fresh: bo
     facts: dict[str, Any] = {}
     folder = pathlib.Path(b.get("folder") or ".")
     li_src = b.get("line_item_source") or ""
-    facts["line_item"] = {"source": li_src, "at": b.get("line_item_at")}
+    facts["line_item"] = {"source": li_src, "at": b.get("line_item_at"), "parts": _parts(b)}
     facts["definition"] = (folder / "market_definition.json").is_file()
     try:
         facts["discovery_bytes"] = (folder / "research" / "discovery.md").stat().st_size
@@ -2059,6 +2063,23 @@ def _next(b: dict, check: str, result: str, *, assess: bool = False, carried: di
             + ", then `hcb blocked --reason need_user --explain \"…\"`. " + NEVER_GAME + est)
 
 
+def _parts(b: dict) -> list[str]:
+    """Fingerprints of the decision line item: [without its Price and cost, all of it]; [] when it has no such part."""
+    text = str(b.get("line_item") or "")
+    rest = re.sub(r"(?ms)^\*\*Price and cost:\*\*.*?(?=^\*\*|\Z)", "", text)
+    return [hashlib.sha256(" ".join(t.split()).encode()).hexdigest()[:16] for t in (rest, text)] if rest != text and rest.strip() else []
+
+
+COST_ITEMS = {1, 11}
+
+
+def _only_cost(b: dict, prev: dict, ev: dict) -> bool:
+    was = ((prev.get("facts") or {}).get("line_item") or {}).get("parts") if isinstance(prev.get("facts"), dict) else None
+    now = _parts(b)
+    return bool(prev.get("check") == "design" and was and now and was[0] == now[0] and was[1] != now[1] and
+                not COST_ITEMS & set(ev["failing"]))
+
+
 def _carry(b: dict, prev: dict | None, ev: dict) -> dict | None:
     if ev["result"] != "fail" or not prev or not prev.get("accepted_at") or prev.get("result") == "pass":
         return None
@@ -2068,8 +2089,9 @@ def _carry(b: dict, prev: dict | None, ev: dict) -> dict | None:
         return None
     if {"exit_timing_moved", "reference_unreviewed"} & codes(ev["problems"]):
         return None
-    st = stale_reason(db.business(b["id"]) or b, prev)
-    return None if st and st["kind"] != "timing" else prev
+    b = db.business(b["id"]) or b
+    st = stale_reason(b, prev)
+    return prev if not st or st["kind"] == "timing" or st["kind"] == "line_item" and _only_cost(b, prev, ev) else None
 
 
 def record(b: dict, check: Any, doc: Any, *, run_id: str | None = None, now: float | None = None,
@@ -2171,6 +2193,8 @@ def record(b: dict, check: Any, doc: Any, *, run_id: str | None = None, now: flo
         head += " — the app's counts: " + "; ".join(probs)
     nxt = _next(db.business(b["id"]) or b, chk, ev["result"], assess=_is_assess_run(run_id), carried=carried,
                 failing=ev.get("failing"))
+    if uncovered and not carried and ev["result"] == "fail":
+        nxt += WORDS["uncovered"].format(id=prev["id"], why=(stale_reason(b, prev) or {}).get("text") or "this one fails something it did not")
     return {"ok": True, "stored": True, "id": cid, "check": chk, "result": ev["result"], "failing": ev["failing"],
             "accepted": bool(carried), "problems": probs,
             "warnings": [f"item {w['item']}: {w['text']}" for w in ev["warnings"]],

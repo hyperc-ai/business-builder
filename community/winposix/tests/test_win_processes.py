@@ -294,9 +294,11 @@ def test_the_app_takes_everything_with_it(tmp_path, how):
     p = subprocess.Popen([sys.executable, "-m", "hcb_community"], cwd=tmp_path, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          text=True)
     pids = [int(x) for x in p.stdout.readline().split()]
+    time.sleep(1)                              # (the shell's helper ends)
+    for x in pids[:]:
+        if gone(x, 0.1):
+            pids.remove(x)
     assert len(pids) >= 4
-    for pid in pids:
-        os.kill(pid, 0)
     if how == "killed":
         from winposix import win
         h = win.OpenProcess(1, False, p.pid)

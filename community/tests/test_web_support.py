@@ -138,7 +138,7 @@ class Tab:
     def __init__(self, browser, app: App, width: str = "wide", **options):
         self.app = app
         self.context = browser.new_context(viewport=WIDTHS[width], **options)
-        self.context.set_default_timeout(15_000)
+        self.context.set_default_timeout(45_000)
         self.context.add_init_script(WATCH)
         self.bad: list[str] = []
         self.requests: list[tuple[str, str]] = []

@@ -1,0 +1,19 @@
+
+.cn-slot > .card, .cn-slot + .card { margin-top: 14px; }
+.cn-rows { list-style: none; margin: .6rem 0 0; padding: 0; }
+.cn-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .3rem .7rem; padding: .7rem 0; border-top: 1px solid var(--line); }
+.cn-row:last-child { padding-bottom: 0; }
+.cn-row > .rg-dot { margin-top: .36rem; }
+.cn-what { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
+.cn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .6rem; }
+.cn-head > * { min-width: 0; }
+.cn-line { margin: .1rem 0 .25rem; }
+.cn-fact { margin: .1rem 0; }
+.cn-acts { gap: .3rem; }
+.cn-acts > .btn { white-space: normal; max-width: 100%; }
+.cn-row.cn-found { border-radius: 8px; box-shadow: 0 0 0 1px var(--gold); padding: .7rem; margin: .5rem 0; border-top-color: transparent; }
+
+@media (max-width: 760px) {
+  .cn-what { flex-basis: calc(100% - 1.8rem); }
+  .cn-acts { padding-left: 1.4rem; }
+}

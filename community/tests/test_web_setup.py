@@ -462,6 +462,22 @@ def test_a_chatgpt_plan_without_a_model_gets_one_and_an_ended_sign_in_is_asked_f
     tab.clean()
 
 
+def test_a_model_taken_away_meanwhile_is_not_checked(tab, app):
+    ready(app)
+    p = tab.open("#/setup").page
+    way(tab, "chatgpt").click()
+    sign_in(tab)
+    step(tab, "Ready")
+    gone = roles(app)["robot"]
+    tab.answers_with("/api/community/state", lambda s: s["chatgpt"].update(model=gone))
+    app.http.delete("/api/community/models/providers/chatgpt/models", params={"model": "gpt-6.2-sol", "force": 1}).raise_for_status()
+    p.get_by_role("link", name="Choose again").click()
+    way(tab, "chatgpt").click()
+    step(tab, "Ready")
+    assert roles(app)["robot"] == gone
+    tab.clean()
+
+
 def test_a_second_model_that_failed_is_not_shown_as_working(tab, app, deepseek):
     ready(app)
     claude_here(app)

@@ -547,7 +547,8 @@ def page(bid: str = "") -> dict:
                 items += for_business(b, now)
     order = {"running": 0, "stale": 1, "planned": 2}
     items.sort(key=lambda x: (order[x["section"]], x["at"], 0 if x["kind"] == "member" else 1, x["key"]))
-    out = {"items": items, "words": WORDS_UI, "now": now}
+    from . import connection_ask
+    out = {"items": items, "words": connection_ask.plan_words(WORDS_UI), "now": now}
     if not bid and not db.q1("SELECT id FROM businesses LIMIT 1"):
         out["first_market"] = FIRST_MARKET
     return out

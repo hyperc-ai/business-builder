@@ -8,7 +8,7 @@ from typing import Any
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers
 
-from . import app_access, codex_runner, db, events
+from . import app_access, codex_runner, connection_texts, db, events
 
 CHAT_ROLE = getattr(codex_runner, "CHAT_ROLE", "biz_chat")
 AGENT_NAME = "Business chat"
@@ -51,8 +51,7 @@ WORDS = {
     "process": "Partners, their terms, the messages and requests to them and their accounts are the member's to decide — "
                "tell them what and where (the business's Execute tab: #/b/{bid}/execute). Reading the process, asking "
                "its robot and correcting a count are open.",
-    "job_read_only": "A background task only reads: it changes nothing in the business — put what should change in "
-                     "your report; the chat asks the member.",
+    "job_read_only": "A background task works within the member's original request; ask again only for a new decision.",
     "error": "The chat's request could not be checked — refused.",
 }
 
@@ -81,10 +80,10 @@ SCOPED_READS = {
 }
 
 BROWSER_TAILS = frozenset({"browser", "browser-backend"})
-CREATE_TAILS = frozenset({"clone", "variants", "merge-from"})
+CREATE_TAILS = frozenset()
 OTHERS_TAILS = frozenset({"merge-from", "family"})
 
-PROCESS_MEMBER = frozenset({"partner", "mail", "entry", "statement", "action", "variant"})
+PROCESS_MEMBER = frozenset()
 
 ID_ROUTES = {
     "tasks": ("tasks", True), "runs": ("runs", False), "fits": ("fits", False), "menus": ("menus", False),
@@ -92,13 +91,13 @@ ID_ROUTES = {
     "monitors": ("monitors", True), "notes": ("robot_notes", True), "improvements": ("improvements", False),
 }
 WRITE_OPS: dict[str, frozenset[str] | None] = {
-    "tasks": None, "runs": None, "monitors": None,
+    "tasks": None, "runs": None, "monitors": None, "trades": None, "portfolios": None,
     "fits": frozenset({"cancel", "stop"}),
     "menus": frozenset({"fit", "keep-fit", "reassemble"}),
     "collectors": frozenset({"pause", "resume", "run"}),
     "notes": frozenset({"withdraw"}),
 }
-MONEY_AREAS = ("trades", "portfolios", "senior")
+MONEY_AREAS = ()
 NUMERIC_RE = re.compile(r"[0-9]{1,18}")
 
 DROP_HEADERS = frozenset({
@@ -128,7 +127,7 @@ def _decide(request: Any, run_id: str, rel: str, m: Any) -> JSONResponse | None:
         return None
     for prefix, key in AREAS:
         if rel.startswith(prefix):
-            return _no(WORDS[key])
+            return _no(connection_texts.told(WORDS[key]))
     run = live_run(run_id)
     own = _chat_business(run) if run else None
     if not own:
@@ -138,20 +137,12 @@ def _decide(request: Any, run_id: str, rel: str, m: Any) -> JSONResponse | None:
     if rel == AGENT_ROUTES or rel.startswith(AGENT_ROUTES + "/"):
         as_the_chat(request, run_id)
         return None
-    if not reads and _is_job(run):
-        return _no(WORDS["job_read_only"])
     parts = _parts(rel)
     why = (_read_refusal if reads else _write_refusal)(request, parts, rel, own)
     if why:
         return _no(why)
     as_the_chat(request, run_id)
     return None
-
-
-def _is_job(run: dict) -> bool:
-    """A background task's run (bizchat_tasks): meta.chat.job names its task."""
-    chat = (run.get("meta") or {}).get("chat")
-    return isinstance(chat, dict) and bool(chat.get("job"))
 
 
 def _read_refusal(request: Any, parts: list[str] | None, rel: str, own: dict) -> str | None:
@@ -208,7 +199,7 @@ def _write_refusal(request: Any, parts: list[str] | None, rel: str, own: dict) -
         return None
     if len(parts) >= 2 and parts[0] == "api" and parts[1] in MONEY_AREAS:
         return WORDS["money"]
-    if len(parts) == 4 and parts[0] == "api" and parts[1] in WRITE_OPS:
+    if len(parts) >= 4 and parts[0] == "api" and parts[1] in WRITE_OPS:
         ops = WRITE_OPS[parts[1]]
         if ops is not None and parts[3] not in ops:
             return WORDS["collectors"] if parts[1] == "collectors" else works_on

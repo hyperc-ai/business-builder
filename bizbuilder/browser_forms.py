@@ -49,6 +49,15 @@ WORDS = {
     "loading": "the page is still loading and could not be read — run the command again",
     "use_submit": "refused: a value the app typed is on this page, so nothing is pressed here by hand — use hcb "
                   "register submit",
+    "cookie_only": "refused: a value the app typed is on this page, so of this notice about cookies only the choice of what is "
+                   "necessary is pressed (reject, only necessary, or its close button){other}. If it offers none, open the page "
+                   "again and choose before anything is typed",
+    "cookie_other": " — here: “{label}”",
+    "notice_close": "refused: a value the app typed is on this page, so of a box in front of it only what closes it is pressed "
+                    "(close, no thanks, not now): try that button, or `hcb browser key Escape`. If only another one takes it "
+                    "away, and it is part of the sign-up: hcb register submit. Else the member does it: hcb register member",
+    "not_the_form": "refused: this button belongs to a notice in front of the page, not to the form, so nothing would be sent. "
+                    "Press it with `hcb browser click SELECTOR`, then send the form with its own button",
     "sends_form": "refused: this may send a form, so it is not pressed by hand — use hcb register submit",
     "use_accept": "refused: a box or switch that agrees to something is never clicked — use hcb register accept",
     "use_upload": "refused: a click here opens a file window, which a robot cannot use — use hcb browser upload",
@@ -78,14 +87,14 @@ WORDS = {
     "read_long": "refused: that is {n} characters of text — name the element that holds only the value",
     "read_empty": "nothing is written there",
     "processor": "refused: this is a payment company's page ({host}) — a payment is the member's",
-    "consent": "refused: a provider's consent screen is the member's — `hcb browser handoff --reason \"allow {site}\"`",
     "not_button": "refused: this is {what}, not a button that sends the form",
     "not_box": "refused: this is no box, switch or button that agrees to something",
     "not_ticked": "the box did not change when it was pressed — look at the page (`hcb browser text`)",
     "label_changed": "refused: the words beside it changed meanwhile — read them again",
     "legal": "refused: the page speaks of “{what}” — only the member signs that",
     "disabled": "the button is greyed out: the form still misses something",
-    "covered": "something on the page covers the button: {what}",
+    "covered": "something on the page covers the button: {what}. Close it first: `hcb browser click` on the button that closes "
+               "it (of a notice about cookies: only necessary, or reject), or `hcb browser key Escape`",
     "cannot_press": "the button could not be pressed: {why}",
     "not_clicked": "the button was not pressed: {why}",
     "shot_value": "refused: the page shows a protected value; use hcb browser text",
@@ -205,6 +214,7 @@ def _parts(s: str) -> tuple[list[str], str]:
 
 class Hide:
     """The strings a command must never show (its `mask`), in any answer, address, error or picture."""
+    shut = False
 
     def __init__(self, strings: Any = None):
         src: list[str] = []
@@ -255,6 +265,14 @@ class Hide:
             return {k: x if k in _UNMASKED else self.deep(x) for k, x in v.items()}
         return v
 
+    def selector(self, s: str) -> str:
+        """A selector as the caller gets it (browser_access.Marks: a handle for one that holds a value)."""
+        return self.deep(s)
+
+    def look(self, pg: Any) -> bool:
+        """The page is about to be drawn: whether what it must not show is known (browser_access.Marks reads it first)."""
+        return True
+
     def error(self, e: BaseException) -> BaseException:
         """The error in the same words without the strings — the same class with what it carries, else a plain one."""
         msg = str(e)
@@ -268,6 +286,11 @@ class Hide:
             return out if str(out) == text else RuntimeError(text)
         except Exception:
             return RuntimeError(text)
+
+
+def hide_of(a: dict) -> Hide:
+    """What a command hides: the marks of an access job (`_marks`, set by the worker alone), else the strings of its `mask`."""
+    return a.get("_marks") or Hide(a.get("mask"))
 
 
 
@@ -569,6 +592,34 @@ _SENDS_JS = r"""
   const drawn = e => { try { return getComputedStyle(e).cursor === 'pointer'; } catch (_) { return false; } };   // (a plain box that acts as one)
   const withSends = (e, k) => (k.kind === 'button' || k.kind === 'other' && drawn(e)) && mayGo(e) ? {...k, sends: true} : k;
 """
+NOTICE_JS = "e => {" + _LIB + r"""
+  const b = e.closest('button,[role=button],input,a') || e, name = x => read(x, 200) || clean(x.getAttribute('value') ||
+    x.getAttribute('aria-label') || x.getAttribute('title') || '', 200);
+  if (b.form || b.closest('form')) return null;
+  const field = c => !boxy(c) && !/^(hidden|submit|button|image|reset)$/.test(typ(c));
+  const inside = (x, c) => { for (let p = c; p; p = up(p)) if (p === x) return true; return false; };
+  const every = all('input,textarea,select,[contenteditable=true]').filter(field), fields = x => every.some(c => inside(x, c));
+  let near_ = null, front = null, whole = null;
+  for (let p = b, i = 0; p && p !== document.body && p !== document.documentElement; p = up(p), i++) {
+    if (p !== b && !fields(p) && i < 7 && !near_ && /cookie/i.test(words(p, 3000))) near_ = p;
+    try { if (p.matches('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]') ||
+      /^(fixed|sticky)$/.test(getComputedStyle(p).position)) { if (fields(p)) whole = whole || p; else front = p; } } catch (_) {} }
+  const framed = window !== window.parent && !every.length; if (framed) front = front || document.body;
+  const box = front || near_ || whole; if (!box) return null;
+  const plain = (n, no = 'button,[role=button],input,select,textarea,script,style,noscript,template') => { let s = '';
+    for (const c of [...(n.shadowRoot ? n.shadowRoot.childNodes : []), ...n.childNodes]) { if (c.nodeType === 3) s += c.data;
+    else if (c.nodeType === 1 && !c.matches(no) && getComputedStyle(c).display !== 'none') s += ' ' + plain(c, no) + ' '; } return s; };
+  const link = x => x.tagName === 'A' && /^https?:/.test(x.href || '') && x.getAttribute('role') !== 'button' &&
+    !/^#/.test(x.getAttribute('href') || '');
+  const rest = all('button,[role=button],input[type=button],a').filter(x => x !== b && inside(box, x) && shown(x) &&
+    !x.contains(b) && !b.contains(x)), said = l => l.map(name).filter(Boolean).slice(0, 20);
+  const bar = box === front && !framed && !box.matches('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]') &&
+    (box.matches('nav,header,[role=navigation],[role=banner],[role=tablist],[role=toolbar]') ||
+     !clean(plain(box, 'a,button,[role=button],[role=tab],input,select,textarea,script,style,noscript,template'), 200));
+  return {text: words(box, 3000), said: clean(plain(box), 6000), bar, label: name(b) || (/close|dismiss/i.test(cls(b)) ? 'close' : ''),
+    others: said(rest.filter(x => !link(x))), links: said(rest.filter(link)), fields: fields(box), inline: box === near_, framed,
+    over: framed || every.some(c => !inside(box, c) && typ(c) !== 'search' && c.tagName !== 'SELECT' && shown(c) &&
+      !!(c.isContentEditable ? c.textContent : c.value))}; }"""
 KIND_JS = "e => {" + _LIB + _SENDS_JS + r"""
   const out = [withSends(e, kindOf(e))]; const r = e.getBoundingClientRect();
   let x = r.left + r.width / 2, y = r.top + r.height / 2, h = document.elementFromPoint(x, y);
@@ -793,6 +844,121 @@ def takes(accept: str, name: str, mime: str) -> bool:
     return False
 
 
+_COOKIES = re.compile(r"cookie|\btrack(?:ing|ers?)\b|\btraceurs?\b|\brastre\w+|\btracciament\w*|privatsph[äa]re-?einstellung|"
+                      r"файл\w*\s+(?:кукі|куки)|\bкук[іи]\b", re.I)
+_NEEDED = re.compile(
+    r"\bnecessary\b|\bessentials?\b|\bneeded\b|\brequired\b|\breject|\brefus|\bdeclin|\bden(?:y|ied)\b|notwendig|erforderlich|"
+    r"essenziell|ablehn|n[ée]cessaire|essentiel|necesari|esencial|rechaz|necessari|essenzial|rifiut|noodzakelijk|weiger|"
+    r"necess[áa]ri|essenciai|rejeit|recus|niezb[ęe]dn|konieczn|odrzu|n[öo]dv[äa]ndig|avvisa|необх[іо]д|відхил|отклон", re.I)
+_NOT = re.compile(
+    r"\bwithout\b|\bdo(?:n.?t|\s+not)\b|\bonly\b|\bnur\b|\bohne\b|\bnicht\b|\bsans\b|\bpas\b|\bseulement|uniquement|\bsin\b|\bno\b|"
+    r"\bs[oó]lo\b|\bsenza\b|\bnon\b|\balleen\b|\bzonder\b|\bniet\b|\bsem\b|\bn[ãa]o\b|\bapenas\b|\bsomente\b|\btylko\b|\bbez\b|\bnie\b|"
+    r"\bendast\b|\butan\b|\binte\b|\bлише\b|\bне\b|\bтолько\b|\bбез\b", re.I)
+_ACCEPTS = re.compile(
+    r"\baccept|\bagree|\ballow|\benabl|\bconsent|akzept|zustimm|einwillig|einverstanden|erlaub|zulassen|d.accord|autoris|acept|permit|"
+    r"accett|accons|aceit|concord|toestaan|toestemm|akkoord|accepteer|akcept|zgadzam|zg[óo]d|godk[äa]nn|samtyck|till[åa]t|прийн|принят|"
+    r"прин[яи]м|дозвол|разреш|согла|згод", re.I)
+_ALL = re.compile(rf"{_ACCEPTS.pattern}|\ball\b|\balle[sn]?\b|\btou(?:t|s|tes)\b|\btod[oa]s?\b|\btutt|wszystk|\balla\b|\bусі\b|\bвсі\b|\bвсе\b", re.I)
+_SHUTS = re.compile(
+    r"^\W*(?:[x×✕✖✗]|close|dismiss|hide|schlie(?:ß|ss)en|fermer|cerrar|chiudi|fechar|sluiten|zamknij|st[äa]ng|закрити|закрыть)"
+    r"(?:\s+(?:this|the|dialog|window|banner|notice|popup|box))*\W*$", re.I)
+_NOT_NOW = re.compile(
+    r"^\W*(?:no,?\s+thanks?(?:\s+you)?|not\s+now|(?:maybe\s+)?later|nicht\s+jetzt|(?:vielleicht\s+)?sp[äa]ter|nein,?\s+danke|"
+    r"plus\s+tard|non,?\s+merci|pas\s+maintenant|ahora\s+no|no,?\s+gracias|m[áa]s\s+tarde|no,?\s+grazie|non\s+ora|pi[ùu]\s+tardi|"
+    r"agora\s+n[ãa]o|n[ãa]o,?\s+obrigad[oa]|mais\s+tarde|niet\s+nu|nee,?\s+bedankt|nie\s+teraz|nie,?\s+dzi[ęe]kuj[ęe]|"
+    r"p[óo][źz]niej|inte\s+nu|nej,?\s+tack|не\s+зараз|не\s+сейчас)\W*$", re.I)
+_SEEN = re.compile(r"^\W*(?:ok(?:ay)?|got\s+it|understood|i\s+understand|verstanden|alles\s+klar|compris|entendido|ho\s+capito|entendi|"
+                   r"begrepen|rozumiem|jag\s+f[öo]rst[åa]r|зрозуміло|понятно)\W*$", re.I)
+_MORE = re.compile(r"\b(?:creat|regist|sign|submit|send|pay|buy|order|publish|confirm|start|launch|join|subscrib)\w*|erstell|absenden|senden|"
+                   r"bestell|kaufen|bezahl|registr|envoy|cr[ée]er|enviar|crear|invia|crea\b|criar|wy[śs]lij|utw[óo]rz|verstuur|skicka|"
+                   r"надісл|створ|отправ|созда|\bterms\b|\bconditions\b|\bagreement\b|\bAGB\b|bedingungen", re.I)
+_ON = re.compile(r"\b(?:continu|next|finish|proceed|done|weiter|suivant|siguiente|avanti|avan[çc]ar|dalej|volgende)\w*", re.I)
+_EXTRA = re.compile(r"\boptional|marketing|analy|statisti|personali[sz]", re.I)
+
+
+_AGREED = re.compile(
+    r"\bagree|\baccept|\bconsent|\backnowledg|\bbound\b|\bapprov|akzept|zustimm|stimm\w*\b.*\bzu\b|einwillig|einverstanden|anerkenn|d.accord|consent|"
+    r"acept|accett|aceit|concord|toestemm|akkoord|accepteer|akcept|zgadza|zg[óo]d|godk[äa]nn|samtyck|прийма|принима|соглас|погодж|згод", re.I)
+_LEAVING = re.compile(
+    r"\bclos(?:e|es|ing)\b|\bdismiss|\bcontinu|\bproceed|\bgo(?:ing)?\s+on\b|\bbrows(?:e|ing)\b|\bstay|\bremain|\busing\b|\byou\s+use\b|\bkeep|"
+    r"\bthis\s+(?:button|message|window|notice|box)|schlie(?:ß|ss)|weiter|fortfahr|fortsetz|\bnutzen\b|\bferm|poursui|navigu(?:er|ant)|naveg|navigando|\bcerr|\bcierr|\bsegui|\bsigue|chiud|prosegu|"
+    r"\bfech|\bsluit|doorga|verder|zamkn|zamyk|kontynu|korzystaj|\bst[äa]ng|forts[äa]tt|закр|продовж|продолж", re.I)
+_CONTRACT = re.compile(r"\bterms\b|\bagreements?\b|\bconditions\b|\bcontracts?\b|\bAGB\b|bedingung|vertrag|\bconditions\b|contrat|condicion|t[ée]rminos|"
+                       r"condizion|termini|condi[çc][õo]es|termos|voorwaarden|regulamin|umow|warunk|villkor|avtal|умов|услови|догов[оі]р", re.I)
+
+
+def _agrees_by_leaving(text: str, label: str, others: list[str], cookie: bool) -> bool:
+    """Whether closing this notice says yes to something (`text`: its words without its buttons')."""
+    if cookie and not _CONTRACT.search(text):
+        return False
+    own = re.compile(rf"(?<!\w)(?:{re.escape(label)}{'|[x×✕✖✗]' if _SHUTS.search(label) else ''})(?!\w)", re.I) if label else None
+    for s in re.split(r"(?<=[.!?;])\s+|\n", text):
+        rest = s
+        for o in sorted((o for o in others if len(o) > 1 and o.lower() != label.lower()), key=len, reverse=True):
+            rest = re.sub(rf"([“”\"'‘«]?)(?<!\w){re.escape(o)}(?!\w)", lambda m: " " if m[1] or not m[0][:1].islower() else m[0], rest, flags=re.I)
+        if _AGREED.search(own.sub(" ", rest) if own else rest) and (_LEAVING.search(rest) or own and own.search(rest) or rest == s and (
+                _CONTRACT.search(s) or _SHUTS.search(label) and re.search(r"\byou\s+(?:\w+\s+)?(?:agree|accept|consent)", s, re.I))):
+            return True
+    return False
+
+
+def closes(notice: dict | None) -> tuple[str, bool, str]:
+    if not notice:
+        return "", False, ""
+    label, others = str(notice.get("label") or ""), [str(x) for x in notice.get("others") or []]
+    text = str(notice.get("text") or "")
+    whole = str(notice.get("said") or "") if "said" in notice else text
+    for ln in sorted((str(x) for x in notice.get("links") or [] if len(str(x).split()) > 1), key=len, reverse=True):
+        text = text.replace(ln, " ", 1)
+    cookie = any(_COOKIES.search(x) for x in (text, label, *others))
+    lies = bool(notice.get("over")) and not notice.get("fields") and len(re.findall(r"\w", text)) >= 3
+
+    def fits(x: str, rest: list[str]) -> bool:
+        if not x or not lies or _agrees_by_leaving(whole, x, rest, cookie):
+            return False
+        about, takes_all = bool(_COOKIES.search(x)), any(_ALL.search(o) and not _NEEDED.search(o) for o in rest)
+        if notice.get("inline") and not (cookie and takes_all):
+            return False
+        if _SHUTS.search(x):
+            return True
+        if _NOT_NOW.search(x):
+            return not any(_MORE.search(o) or _ON.search(o) for o in rest)
+        if not cookie or _MORE.search(x):
+            return False
+        if _NEEDED.search(x) and (about or _ACCEPTS.search(x) or not _ON.search(x)) or \
+                _NOT.search(x) and (about or _ACCEPTS.search(x)):
+            return not _EXTRA.search(x) or bool(re.search(r"reject|refus|declin|without|ablehn|ohne", x, re.I))
+        return not rest and bool(_SEEN.search(x)) and not _CONTRACT.search(whole)
+    good = [o for i, o in enumerate(others) if fits(o, [label, *others[:i], *others[i + 1:]])]
+    other = next((o for o in good if _NEEDED.search(o)), good[0] if good else "")
+    away = fits(label, others)
+    return "cookie" if cookie else "" if notice.get("bar") and not away else "box", away, other
+
+
+ON_TOP_JS = r"""e => { e.scrollIntoView({block: 'center', inline: 'center'}); const r = e.getBoundingClientRect();
+  const at = (x, y) => { let h = document.elementFromPoint(x, y); while (h && h.shadowRoot && h.shadowRoot.elementFromPoint(x, y) &&
+    h.shadowRoot.elementFromPoint(x, y) !== h) h = h.shadowRoot.elementFromPoint(x, y); return h; };
+  const h = at(r.left + r.width / 2, r.top + r.height / 2); if (!h) return null;
+  for (let p = h; p; p = p.parentNode || p.host) if (p === e) return null;
+  return e.contains(h) || h.contains(e) ? null : h; }"""
+
+
+def clear_way(pg: Any, el: Any, most: int = 3) -> bool:
+    for _ in range(most):
+        over = el.evaluate_handle(ON_TOP_JS).as_element()
+        if over is None:
+            return True
+        where = over.content_frame() or el.owner_frame() or pg
+        for b in where.query_selector_all("button,[role=button],input[type=button],a:not([href]),a[href^='#']")[:80]:
+            if b.is_visible() and closes(b.evaluate(NOTICE_JS))[1]:
+                b.click(timeout=3000)
+                pg.wait_for_timeout(300)
+                break
+        else:
+            return False
+    return el.evaluate_handle(ON_TOP_JS).as_element() is None
+
+
 def legal(text: str, rules: Any = LEGAL) -> str:
     """What on the page only the member signs under ('' for nothing)."""
     for what, rx in rules:
@@ -878,8 +1044,6 @@ class Forms:
         host = browser.host_of(fr.url)
         if browser.payment_host(host):
             raise refuse("processor", host=host)
-        if browser.consent_page(fr.url, lambda: browser.consent_probe(fr), act=True):
-            raise refuse("consent", site=browser.site(browser.host_of(pg.url)) or "the site")
 
     def _find(self, pg: Any, sel: str, fn: Any, state: str = "visible") -> Any:
         """`fn(element)` on the element `sel` names — found again when the page drew it anew meanwhile, with a little more time each time (a page still drawing itself)."""
@@ -1022,16 +1186,34 @@ class Forms:
         if any(k["kind"] == "tick" for k in kinds):
             raise refuse("use_accept")
         bad = [k["kind"] for k in kinds if k["kind"] not in self.FREE]
-        if bad and self.holds_value(pg):
-            raise refuse("use_upload" if bad[0] == "file" else "use_submit")
-        if any(k.get("sends") for k in kinds):
-            raise refuse("use_submit", "sends_form")
+        sends = any(k.get("sends") for k in kinds)
+        front, away, other = self._front(pg, el) if set(bad) & {"button", "other"} and "file" not in bad else ("", False, "")
+        if not away:
+            if bad and self.holds_value(pg):
+                if front == "cookie":
+                    raise refuse("cookie_only", other=words("cookie_other", label=other[:60]) if other else "")
+                raise refuse("use_upload" if bad[0] == "file" else "notice_close" if front else "use_submit")
+            if sends:
+                raise refuse("use_submit", "sends_form")
         if "button" in bad and (what := self._legal(pg)):
             raise refuse("legal", what=what)
         if a.get("judge") and el is not None and kinds[0]["kind"] not in ("text", "select", "file"):
-            why = a["judge"](el.evaluate_handle("(e, max) => [e, max]", ACCEPT_MAX).evaluate(ACCEPT_JS))
-            if why:
-                raise FormError(why, "judge")
+            self._judged(a, el, away)
+
+    @staticmethod
+    def _judged(a: dict, el: Any, away: bool = False) -> None:
+        """The caller's own look at the very element that is pressed."""
+        if why := a["judge"]({**el.evaluate_handle("(e, max) => [e, max]", ACCEPT_MAX).evaluate(ACCEPT_JS), "away": away}):
+            raise FormError(why, "judge")
+
+    def _front(self, pg: Any, el: Any) -> tuple[str, bool, str]:
+        """`closes` of the notice the element is a button of."""
+        got = el.evaluate(NOTICE_JS) if el is not None else None
+        if got and got["framed"] and (rec := self._rec("typed", pg)):
+            fr = el.owner_frame()
+            if fr is None or (born := self._born(fr)) is None or born in {doc for _top, doc in rec["docs"]}:
+                got["over"] = False
+        return closes(got)
 
     @staticmethod
     def _legal(pg: Any) -> str:
@@ -1048,14 +1230,17 @@ class Forms:
         return ""
 
     def rule_click(self, pg: Any, a: dict, el: Any) -> None:
-        if a.get("rules") != "signup":
+        if a.get("rules") != "signup" and not a.get("judge"):
             return
         try:
             el.scroll_into_view_if_needed(timeout=CLICK_MS)
         except Exception as e:
             if moved(e):
                 raise
-        self._rule(pg, el.evaluate(KIND_JS), a, el)
+        if a.get("rules") == "signup":
+            self._rule(pg, el.evaluate(KIND_JS), a, el)
+        else:
+            self._judged(a, el)
 
     def rule_point(self, pg: Any, a: dict, x: float, y: float) -> None:
         if a.get("rules") != "signup":
@@ -1089,7 +1274,7 @@ class Forms:
                 k["kind"] in ("choice", "radio") and k["tag"] not in ("INPUT", "SELECT"))
         else:
             free = k["kind"] in self.FREE or k["tag"] in ("BODY", "HTML")
-        if not free and self.holds_value(pg):
+        if not free and self.holds_value(pg) and not self._front(pg, el if k["kind"] in ("button", "other") else None)[1]:
             raise refuse("use_submit")
         if el is None or enter and k["tag"] in ("TEXTAREA", "EDITABLE"):
             return
@@ -1115,7 +1300,7 @@ class Forms:
         docs = [f for f in list(pg.frames) if browser.same_site(browser.host_of(f.url), want)]
         if not docs:
             raise refuse("other_site", host=browser.host_of(pg.url) or "a page without a site", want=want)
-        hide = Hide(a.get("mask"))
+        hide = hide_of(a)
         out: dict[str, Any] = {"url": pg.url, "title": self.w.title_of(pg, bid), "heads": [], "fields": [], "buttons": [],
                                "files": [], "errors": [], "embedded": [], "captcha": False, "captcha_done": False}
         read, unread, frames = 0, 0, []
@@ -1162,7 +1347,7 @@ class Forms:
             return [self._cut(x, hide, key) for x in v]
         if isinstance(v, str) and key not in ("selector", "opener", "form", "url"):
             return hide.cut(v, LABEL_MAX, RAW_MAX)
-        return hide.deep(v)
+        return hide.selector(v) if isinstance(v, str) and key != "url" else hide.deep(v)
 
     def accept_probe(self, bid: str, pg: Any, a: dict) -> dict:
         """The words beside a box, switch or button that agrees to something, whole (`cut` when longer than ACCEPT_MAX), and the links in them — for the caller to decide on."""
@@ -1583,6 +1768,8 @@ class Forms:
             raise refuse("covered" if "intercepts" in why else "cannot_press", what=why.split(" intercepts")[0],
                          why=why) from None
         self._act(bid, pg, "submit", el)
+        if self._front(pg, el)[1]:
+            raise refuse("not_the_form")
         got = el.evaluate_handle("(e, max) => [e, max]", ACCEPT_MAX).evaluate(ACCEPT_JS)
         self._where(pg, a, got["href"], "other_site")
         self._same_words(a, got)
@@ -1673,13 +1860,13 @@ class Forms:
         errors = [{"field": e.get("field") or "", "message": e.get("message") or ""} for e in last.get("errors") or []]
         now = self.w.pages.get(bid) or pg
         shut = now.is_closed()
-        hide = Hide(a.get("mask"))
+        hide = hide_of(a)
         return {"outcome": outcome, "exists": exists(errors), "errors": self._cut(errors[:8], hide),
                 "captcha": bool(last.get("captcha")), "url": "" if shut else now.url,
                 "title": "" if shut else self.w.title_of(now, bid)}
 
-    def shoot(self, pg: Any, hide: Hide, shots: list[dict]) -> None:
-        """The pictures of `shots` (Playwright's screenshot arguments) with every protected string and every field that took a sensitive value covered."""
+    def shoot(self, pg: Any, hide: Hide, shots: list[dict]) -> list[bytes]:
+        """The pictures of `shots` (Playwright's screenshot arguments; one without a `path` is only answered) with every protected string and every field that took a sensitive value covered."""
         names = sorted((self._rec("typed", pg) or {}).get("dots") or ())
         try:
             for n in range(COVER_TRIES):
@@ -1687,10 +1874,9 @@ class Forms:
                 try:
                     masks, sure = self._cover(pg, hide, tok, True, names)
                     if sure:
-                        for s in shots:
-                            pg.screenshot(**s, mask=masks, mask_color="#111111")
+                        out = [pg.screenshot(**s, mask=masks, mask_color="#111111") for s in shots]
                         if self._cover(pg, hide, tok, False, names)[1]:
-                            return
+                            return out
                 except Exception as e:
                     if n == COVER_TRIES - 1 or not moved(e):
                         raise
@@ -1699,7 +1885,7 @@ class Forms:
         except Exception:
             for s in shots:
                 try:
-                    os.unlink(s["path"])
+                    os.unlink(s.get("path") or "")
                 except OSError:
                     pass
             raise
@@ -1713,7 +1899,7 @@ class Forms:
     @staticmethod
     def _cover(pg: Any, hide: Hide, tok: str, tag: bool, names: Any = ()) -> tuple[list, bool]:
         """(the locators to cover, whether everything was read and can be covered)."""
-        masks, sure = [], True
+        masks, sure = [], hide.look(pg)
         for fr in list(pg.frames):
             try:
                 got = fr.evaluate(COVER_JS, [hide.sources, tok, tag, list(names)])
@@ -1746,11 +1932,14 @@ def _closed(pg: Any, hide: Hide, tok: str) -> tuple[int, bool]:
                     hosts.append((x["backendNodeId"], r))
             todo += [*(x.get("children") or []), *(x.get("shadowRoots") or []), *([x["contentDocument"]] if x.get("contentDocument") else [])]
         for host, root in hosts:
-            if hide.text(said := _inside(cdp, root)) == said:
+            said = _inside(cdp, root)
+            if hide.text(said) == said and not (hide.shut and said.strip()):
                 continue
             obj = cdp.send("DOM.resolveNode", {"backendNodeId": host})["object"]["objectId"]
-            drawn = cdp.send("Runtime.callFunctionOn", {"objectId": obj, "returnByValue": True, "arguments": [{"value": tok}],
-                                                        "functionDeclaration": CLOSED_JS})["result"].get("value")
+            drawn = cdp.send("Runtime.callFunctionOn", {"objectId": obj, "returnByValue": True, "functionDeclaration": CLOSED_JS,
+                                                        "arguments": [{"value": "" if hide.shut else tok}]})["result"].get("value")
+            if drawn and hide.shut:
+                return n, False
             n += 1 if drawn else 0
     except Exception:
         return n, False

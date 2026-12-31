@@ -253,6 +253,10 @@ WORDS: dict[str, Any] = {
              "Browser commands of other robots wait until it is done. Do other work and check later"),
     "lock_member": ("the member has a sign-up page of {site} in this business's browser now. Browser commands of robots wait "
                     "until they give it back"),
+    "browser_free": "The browser you waited for is free again: the registration robot has ended. Go on with your work.",
+    "browser_free_over": "(the browser it waited for is free again: the robot goes on)",
+    "given_back": "the member gave that page back on {day}{at}. Look at the page before you ask for the same step again",
+    "given_back_at": " (it was {at})",
     "handed_note": "End now with `hcb done --summary \"...\"`. The app starts you again after the member's step",
     "closed_note": ("The member is not at the screen, so the browser was closed. End now with `hcb done --summary \"...\"`. When "
                     "they are ready the app starts you again: fill in the form once more and hand it over at once"),
@@ -271,8 +275,8 @@ OPS = ("show", "form", "needs", "ask", "password", "accept", "submit", "exists",
 ALWAYS = frozenset({"done", "blocked", "progress", "whoami", "context", "answers", "notes"})
 BROWSER: dict[str, frozenset[str]] = {k: frozenset(v.split()) for k, v in {
     "open": "url maillink wait", "shot": "full", "text": "max", "elements": "", "click": "selector",
-    "click-xy": "x y double right", "type": "selector text fact answer mailcode textcode wait",
-    "keys": "text fact answer mailcode textcode wait", "press": "key", "key": "key", "select": "selector value fact answer",
+    "click-xy": "x y double right", "type": "selector text fact answer mailcode textcode like wait",
+    "keys": "text fact answer mailcode textcode like wait", "press": "key", "key": "key", "select": "selector value fact answer",
     "upload": "selector doc", "scroll": "dy dx", "back": "", "forward": "", "reload": "", "wait": "selector text timeout",
     "tabs": "", "tab": "i", "close": "", "control": ""}.items()}
 SOURCES = {"open": ("url", "maillink"), "type": ("text", "fact", "answer", "mailcode", "textcode"),
@@ -378,10 +382,12 @@ class Work:
     outside: str = ""
     codes: set[str] = field(default_factory=set)
     waits: dict[str, float] = field(default_factory=dict)
+    opener: tuple[str, str] = ("", "")
     unclear: str = ""
     more: list[str] = field(default_factory=list)
     numbers: set[str] = field(default_factory=set)
     links: set[str] = field(default_factory=set)
+    access: dict[str, Any] = field(default_factory=dict)
     masks: list[str] | None = None
     hide: browser_forms.Hide | None = None
 
@@ -454,10 +460,13 @@ def work_folder(rid: Any) -> pathlib.Path:
 
 def space(run: dict) -> Any:
     """What the service builder's helpers need to close this run off (ugs_builder.Space)."""
-    from . import ugs_builder
+    from . import connections, ugs_builder
     rid = int(str(run.get("role") or "").partition(":")[2])
-    return ugs_builder.Space(f"{FAMILY}:{rid}", work_folder(rid), f"{ROOT}/{rid}/agent", STATE_DIR,
-                             {"HCB_REGISTRATION": str(rid)}, {k: WORDS[k] for k in ("refused", "open")})
+    env = {"HCB_REGISTRATION": str(rid)}
+    if connections.offered() and R.is_access(R.get(rid)):
+        env["HCB_CONNECTIONS"] = "on"
+    return ugs_builder.Space(f"{FAMILY}:{rid}", work_folder(rid), f"{ROOT}/{rid}/agent", STATE_DIR, env,
+                             {k: WORDS[k] for k in ("refused", "open")})
 
 
 ENV_KEEP = {"PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "SHELL", "USER", "LOGNAME", "PYTHONUNBUFFERED", "BASH_ENV",
@@ -488,7 +497,11 @@ def run_folder(run: dict) -> str | None:
     p.mkdir(parents=True, exist_ok=True)
     for d in (config.HOME / ROOT, _root(reg["id"]), p):
         d.chmod(0o700)
-    (p / "AGENTS.md").write_text(manual(), encoding="utf-8")
+    text = manual()
+    if R.is_access(reg):
+        from . import connection_run
+        text = connection_run.manual()
+    (p / "AGENTS.md").write_text(text, encoding="utf-8")
     (p / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
     return str(p)
 
@@ -509,6 +522,9 @@ def _names(reg: dict) -> tuple[list[str], list[str]]:
 
 def prompt(reg: dict) -> str:
     """The robot's task: the site, the address, the state and the names of what it may use."""
+    if R.is_access(reg):
+        from . import connection_run
+        return connection_run.prompt(reg)
     try:
         keys, docs = _names(reg)
     except Exception as e:
@@ -541,9 +557,12 @@ def start(reg: dict, *, clicked: bool = False) -> dict:
         return {"run": run["id"]}
     b = db.business(reg["business_id"])
     key, why = _why_not(reg, b, clicked)
+    title = words("title", site=reg["site"])
+    if R.is_access(reg):
+        from . import connection_run
+        title, why = connection_run.title(reg), connection_run.waits(key, why)
     if key:
         return {"wait": key, "words": why, **_wait_link(b, reg, key)}
-    title = words("title", site=reg["site"])
 
     def queue() -> str | None:
         return orchestrator.queue_subtask(b, role(reg), title, prompt(reg), member=True, meta={"registration": reg["id"]})
@@ -576,7 +595,7 @@ def _model_question(bid: str) -> dict | None:
 
 
 def _why_not(reg: dict, b: dict | None, clicked: bool) -> tuple[str, str]:
-    """(key, words): over, paused, robots_off, budget, model, jail, other, computer (the member's own is not there), place, agent, browser."""
+    """(key, words): over, paused, robots_off, budget, model, jail, limit (of the jobs for a site's access), other, computer (the member's own is not there), place, agent, browser."""
     from . import autopay, safety, ugs
     if reg["ended_at"]:
         return "over", WORDS["wait_over"]
@@ -590,9 +609,13 @@ def _why_not(reg: dict, b: dict | None, clicked: bool) -> tuple[str, str]:
         return "model", WORDS["wait_model"]
     if ugs.sandbox()["mode"] == "refused":
         return "jail", WORDS["wait_jail"]
+    if R.is_access(reg):
+        from . import connection_run
+        if limit := connection_run.why_not(reg):
+            return limit
     held = holder(b["id"])
     if held and held["reg"]["id"] != reg["id"] and held["kind"] != "stale":
-        return "other", words("wait_other", site=held["reg"]["site"])
+        return "other", _of(held["reg"], "wait_other")
     if why := place_why(reg):
         return "computer" if place(reg) == "member" else "place", words("wait_place", why=why)
     if clicked:
@@ -636,9 +659,13 @@ def run_over(run_id: str) -> None:
         w = _works.get(reg["id"])
         if w and w.run_id == run_id:
             _works.pop(reg["id"])
+    if R.is_access(reg):
+        from . import connection_run
+        connection_run.over(reg)
     ask = _handoff_task(reg)
     if not (ask and ask["status"] == "open" and not reg["ended_at"]) and not _other_at_work(reg, run_id):
-        _close(reg)
+        if _close(reg):
+            _browser_free(reg["business_id"])
     if reg["ended_at"]:
         forget(reg)
 
@@ -793,6 +820,40 @@ def _handoff_task(reg: dict) -> dict | None:
                  "r.role=? AND t.category='browser_handoff' ORDER BY t.id DESC LIMIT 1", (role(reg),))
 
 
+def given_back(reg: dict, step: dict) -> str:
+    t = _handoff_task(reg)
+    if not t or t["status"] != "answered":
+        return ""
+    at = _key(str(step.get("url") or ""))
+    return words("given_back", day=time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t["updated_at"] or 0)),
+                 at=words("given_back_at", at=at) if at else "")
+
+
+def browser_waited(last: dict | None) -> bool:
+    from . import orchestrator, watch
+    if not last or last.get("signal") != "blocked" or orchestrator.waits_for_browser(last) or \
+            str(last.get("signal_reason") or "").split(":", 1)[0].strip() != "need_user":
+        return False
+    said = watch.first_sentence(last.get("summary")).lower()
+    if "browser" not in said or not re.search(r"\bwait", said) or re.search(r"[$€£]", said):
+        return False
+    if re.search(r"\bregistration\b|\bsign(?:ing)?[- ]?up\b", said):
+        return True
+    return bool(re.search(r"\brobot that (?:gets|is getting) (?:the )?access to\b|\bhas a page of \S+ in this business's browser\b", said)) and any(
+        R.is_access(r) and float(r["ended_at"] or time.time()) >= float(last.get("started_at") or 0)
+        for r in R.rows("business_id=?", (last.get("business_id"),)))
+
+
+def _browser_free(bid: str) -> None:
+    """A registration's page was closed: a business that stands still only for that goes on."""
+    from . import member_tasks
+    try:
+        if not holder(bid):
+            member_tasks.go_on(bid, browser_waited, WORDS["browser_free"], WORDS["browser_free_over"])
+    except Exception as e:
+        events.emit("error", f"a business that waited for the browser did not go on: {type(e).__name__}", business_id=bid)
+
+
 def holder(bid: str | None) -> dict | None:
     """The registration that has the business's browser: {reg, kind, run, taken}, or None."""
     if not bid:
@@ -806,7 +867,8 @@ def holder(bid: str | None) -> dict | None:
             continue
         ask = _handoff_task(reg)
         if ask and (ask["status"] == "open" and now - ask["created_at"] < HANDOFF_MAX_S or
-                    ask["status"] == "answered" and now - (ask["updated_at"] or 0) < browser.HANDOFF_PIN_S):
+                    ask["status"] == "answered" and now - (ask["updated_at"] or 0) < browser.HANDOFF_PIN_S and
+                    not reg["ended_at"] and float(note.get("at") or 0) <= float(ask["updated_at"] or 0)):
             return {"reg": reg, "kind": "handoff", "run": note.get("run"), "taken": True}
         last = db.q1("SELECT ended_at FROM runs WHERE id=?", (note.get("run"),)) or {}
         since = max(float(last.get("ended_at") or 0), float(note.get("at") or 0))
@@ -816,6 +878,14 @@ def holder(bid: str | None) -> dict | None:
 
 
 def browser_lock(bid: str | None, run_id: str | None) -> str | None:
+    from . import watch
+    said = locked(bid, run_id)
+    watch.browser_heard(run_id, bool(said))
+    return said
+
+
+def locked(bid: str | None, run_id: str | None) -> str | None:
+    """`browser_lock`'s answer, for one who only looks."""
     held = holder(bid)
     if not held:
         return None
@@ -828,7 +898,15 @@ def browser_lock(bid: str | None, run_id: str | None) -> str | None:
     if held["kind"] == "stale" and (_close_soon(reg) or time.time() - held["since"] > STUCK_S):
         R.note(reg["id"], "browser", None)
         return None
-    return words("lock_member" if held["kind"] == "handoff" else "lock", site=reg["site"])
+    return _of(reg, "lock_member" if held["kind"] == "handoff" else "lock")
+
+
+def _of(reg: dict | None, key: str) -> str:
+    site = (reg or {}).get("site") or "a website"
+    if not R.is_access(reg):
+        return words(key, site=site)
+    from . import connection_run
+    return connection_run.words(key, site=site)
 
 
 def hidden_from(bid: str, request: Any) -> str | None:
@@ -837,7 +915,7 @@ def hidden_from(bid: str, request: Any) -> str | None:
     held = holder(bid)
     if not held or not held["taken"]:
         return None
-    return words("guest", site=held["reg"]["site"]) if _stranger(request) else None
+    return _of(held["reg"], "guest") if _stranger(request, held["reg"]) else None
 
 
 def refuse_view(request: Any, bid: str) -> None:
@@ -849,23 +927,23 @@ def refuse_view(request: Any, bid: str) -> None:
 def shot_hidden(run_id: str | None, request: Any) -> str | None:
     """The same for one stored picture, by the run that took it: of a registration's page only the member sees one."""
     run = db.q1("SELECT role FROM runs WHERE id=?", (run_id,)) if run_id else None
-    if request is None or not run or not R.is_role(run["role"]) or not _stranger(request):
+    if request is None or not run or not R.is_role(run["role"]):
         return None
-    return words("guest", site=(R.of_role(run["role"]) or {}).get("site") or "a website")
+    reg = R.of_role(run["role"])
+    return _of(reg, "guest") if _stranger(request, reg) else None
 
 
 def shots_for(request: Any, rows: list[dict]) -> list[dict]:
     """The stored pictures (rows with their `run_id`) this caller may see: shot_hidden's rule for a list."""
     ours = {r["id"] for r in db.q("SELECT id FROM runs WHERE role LIKE 'register:%'")} if rows and request is not None else ()
-    if not any(s["run_id"] in ours for s in rows) or not _stranger(request):
-        return rows
-    return [s for s in rows if s["run_id"] not in ours]
+    hid = _hid(request, {s["run_id"] for s in rows} & set(ours))
+    return [s for s in rows if s["run_id"] not in hid] if hid else rows
 
 
 def run_line(role: Any) -> str:
     if not R.is_role(role):
         return ""
-    return words("run_line", site=(R.of_role(role) or {}).get("site") or "a website")
+    return _of(R.of_role(role), "run_line")
 
 
 def _lines(run_ids: Iterable[Any]) -> dict[str, str]:
@@ -878,13 +956,14 @@ def _lines(run_ids: Iterable[Any]) -> dict[str, str]:
 def events_for(request: Any, rows: list[dict]) -> list[dict]:
     """The console's lines this caller may read: a registration's robot reads the member's address, the site's mails and pages, so its lines are the member's own (shots_for's rule)."""
     lines = _lines(e["run_id"] for e in rows) if request is not None else {}
-    return [e for e in rows if e["run_id"] not in lines] if lines and _stranger(request) else rows
+    hid = _hid(request, lines)
+    return [e for e in rows if e["run_id"] not in hid] if hid else rows
 
 
 def transcript_for(request: Any, run_id: str, after: int) -> list[dict] | None:
     """The transcript of a registration's run for anybody but the member: one line."""
     line = _lines([run_id]).get(run_id) if request is not None else None
-    if not line or not _stranger(request):
+    if not line or not _hid(request, [run_id]):
         return None
     first = db.q1("SELECT id, run_id, business_id, ts FROM events WHERE run_id=? ORDER BY id LIMIT 1", (run_id,))
     return [{**first, "kind": "system", "text": line, "data": None}] if first and first["id"] > after else []
@@ -893,17 +972,35 @@ def transcript_for(request: Any, run_id: str, after: int) -> list[dict] | None:
 def runs_for(request: Any, rows: list[dict]) -> list[dict]:
     """The list of runs: the last words of a registration's robot are the member's own too."""
     lines = _lines(r["id"] for r in rows) if request is not None else {}
-    if lines and _stranger(request):
-        for r in rows:
-            if r["id"] in lines:
-                r["summary"] = lines[r["id"]]
+    hid = _hid(request, lines)
+    for r in rows:
+        if r["id"] in hid:
+            r["summary"] = lines[r["id"]]
     return rows
 
 
-def _stranger(request: Any) -> bool:
+def _hid(request: Any, runs: Iterable[str]) -> set[str]:
+    """Of these runs of registrations' robots: those this caller does not see."""
+    ids = set(runs)
+    if not ids or _stranger(request):
+        return ids
+    every, ids = sorted(ids), set()
+    for i in range(0, len(every), 500):
+        ids |= {r["id"] for r in db.q(
+            "SELECT runs.id FROM runs CROSS JOIN registrations g ON g.id=CAST(substr(runs.role, 10) AS INTEGER) WHERE g.goal='access' AND "
+            f"runs.role LIKE 'register:%' AND runs.id IN ({','.join('?' * len(every[i:i + 500]))})", every[i:i + 500])}
+    return ids if ids and _not_owner(request) else set()
+
+
+def _stranger(request: Any, reg: dict | None = None) -> bool:
     from . import browser_link
     who = browser_link.asking(request)
-    return bool(who["agent"] or who["guest"])
+    return bool(who["agent"] or who["guest"]) or R.is_access(reg) and _not_owner(request)
+
+
+def _not_owner(request: Any) -> bool:
+    from . import connections
+    return connections.owner_refusal(request, marked=False) is not None
 
 
 def _others_at_it(reg: dict, run_id: str | None) -> bool:
@@ -1068,6 +1165,9 @@ def same_form(agreed: str, now: str) -> str | None:
 
 
 def _where(reg: dict, url: str) -> tuple[str, str]:
+    if R.is_access(reg):
+        from . import connection_run
+        return connection_run.where(reg, url)
     from . import signin_record
     host = browser.host_of(url)
     if not host:
@@ -1092,6 +1192,8 @@ def _where(reg: dict, url: str) -> tuple[str, str]:
 
 
 def _led(reg: dict, host: str, url: str = "") -> str:
+    if R.is_access(reg):
+        return "new"
     facts = (R.get(reg["id"]) or reg)["facts"]
     seen = list(facts.get("hosts_read") or [])
     if host not in seen:
@@ -1117,6 +1219,9 @@ def _key(url: str) -> str:
 
 
 def _left(reg: dict, st: str, host: str) -> str:
+    if R.is_access(reg):
+        from . import connection_run
+        return connection_run.left(reg, st, host)
     return words("at_payment", host=host) if st == "payment" else words("other_form", url=_agreed_url(reg)) \
         if st == "form" else words("left_site", host=host, url=reg["url"])
 
@@ -1124,7 +1229,7 @@ def _left(reg: dict, st: str, host: str) -> str:
 def _read_host(reg: dict, bid: str) -> str:
     """The host a read of the open page is limited to; refused with no page, and on one that is not the sign-up's."""
     st, host = _where(reg, _url(bid))
-    if not st:
+    if not st and not R.is_access(reg):
         raise R.Refused(words("no_page", url=reg["url"]))
     if st not in ("site", "yes", "read"):
         raise R.Refused(_left(reg, st, host))
@@ -1172,10 +1277,15 @@ def last_page(reg: dict) -> dict | None:
         return w.page if w else None
 
 
+def _rules(reg: dict) -> dict[str, Any]:
+    """The worker's rules for this robot: a sign-up's sends no form by hand."""
+    return {"rules": "access", "marks": True, "access_site": reg["site"]} if R.is_access(reg) else {"rules": "signup"}
+
+
 def _worker(ctx: dict, reg: dict, w: Work, cmd: str, name: str, **args: Any) -> dict:
-    """A command of the browser worker for this run: masked, under the sign-up's rules."""
+    """A command of the browser worker for this run: masked, under the rules of its robot."""
     from . import agent_api
-    res = agent_api.browser_worker(ctx, cmd, as_cmd=name, mask=_masks(reg, w), rules="signup", **args)
+    res = agent_api.browser_worker(ctx, cmd, as_cmd=name, mask=_masks(reg, w), **_rules(reg), **args)
     be = browser.backend_of(reg["business_id"])
     note = (R.get(reg["id"]) or reg)["facts"].get("browser") or {}
     if be and note.get("place") and be.get("kind") != note["place"]:
@@ -1188,6 +1298,8 @@ def _probe(ctx: dict, reg: dict, w: Work, name: str = "register form") -> dict:
     from . import registration
     got = _worker(ctx, reg, w, "form_probe", name, expect_host=_read_host(reg, reg["business_id"]))
     w.page = got
+    if R.is_access(reg):
+        return got
     said = [{"message": m} for m in got.get("errors") or []] + [{"field": f.get("label"), "message": f.get("message")} for f in
                                                               got.get("fields") or [] if f.get("message")]
     if browser_forms.exists(said) and _where(reg, str(got.get("url") or ""))[0] in ("site", "yes"):
@@ -1335,6 +1447,7 @@ def _put(ctx: dict, reg: dict, w: Work, cmd: str, args: dict) -> dict:
     if cmd == "select" and f.get("type") in ("radio", "checkbox", "switch"):
         res = _choose(ctx, reg, w, f, sel, args, target)
         if res:
+            _answered(reg, args)
             return res
     else:
         if not doc and (what := _speaks(_named(f), SIGN_FIELD)):
@@ -1352,12 +1465,20 @@ def _put(ctx: dict, reg: dict, w: Work, cmd: str, args: dict) -> dict:
         for x in _probe(ctx, reg, w).get("fields") or []:
             if before.get(x.get("selector")) != _state(x):
                 w.filled[(at, x["selector"])] = item
+    _answered(reg, args)
     if (fact and fact != "password") or doc:
         consent.used(reg, item, "uploaded" if doc else "typed", target["expect_host"], ctx["run_id"])
     said = words("uploaded" if doc else "chosen" if cmd == "select" else "typed",
                  what=identity.label(item) if fact or doc else item)
     agent_api._emit(ctx, "tool", said)
     return {"ok": True, "said": said}
+
+
+def _answered(reg: dict, args: dict) -> None:
+    """The member's answer went into the form: `finish` and the next robot ask for the ones that never did."""
+    n, used = _int(args.get("answer")), list(((R.get(reg["id"]) or reg)["facts"].get("answers_used")) or [])
+    if n is not None and n not in used:
+        R.note(reg["id"], "answers_used", [*used, n])
 
 
 def _choose(ctx: dict, reg: dict, w: Work, f: dict, sel: str, args: dict, target: dict) -> dict | None:
@@ -1462,11 +1583,19 @@ def _int(v: Any) -> int | None:
 
 
 def browser_cmd(ctx: dict, body: dict) -> dict:
-    from . import registration
+    """`hcb browser …` of the registration's robot (`_browser`), with what it is refused for kept."""
+    return _noted(ctx, f"browser {str(body.get('cmd') or '')}", lambda: _browser(ctx, body))
+
+
+def _browser(ctx: dict, body: dict) -> dict:
+    from . import agent_api, registration, registration_mail
     reg, w = _mine(ctx)
     cmd = str(body.get("cmd") or "")
     args = {k: v for k, v in dict(body.get("args") or {}).items() if v is not None}
     bid = reg["business_id"]
+    if R.is_access(reg):
+        from . import connection_run
+        return connection_run.browser_cmd(ctx, body, reg, w, cmd, args, _pass)
     if cmd == "control":
         return _pass(ctx, reg, w, cmd, args)
     if reg["facts"].get("knows") and cmd not in LOOKS:
@@ -1505,10 +1634,18 @@ def browser_cmd(ctx: dict, body: dict) -> dict:
                 w.plain.add((_key(_url(bid)), f["selector"]))
                 return {"ok": True, "said": words("chosen", what=str(f.get("label") or "one of the group")[:120])}
         at = _key(_url(bid))
-        res = _pass(ctx, reg, w, cmd, args, more)
+        try:
+            res = _pass(ctx, reg, w, cmd, args, more)
+        except HTTPException as e:
+            if code and _no_code_field(e):
+                by = "text" if args.get("textcode") else "mail"
+                raise agent_api.Bad(registration_mail.missed({"id": reg["id"]}, by, _error(e))) from None
+            raise
         w.typed = True
         if code:
             w.codes.add(at)
+            if f.get("selector"):
+                w.filled[(at, f["selector"])] = "code"
             registration.code_used(reg, "text" if args.get("textcode") else "mail")
         elif f.get("selector"):
             w.plain.add((at, f["selector"]))
@@ -1528,7 +1665,26 @@ def browser_cmd(ctx: dict, body: dict) -> dict:
             res = _pass(ctx, reg, w, cmd, args, more)
             registration.code_asked(reg, now)
             return res
-    return _pass(ctx, reg, w, cmd, args, more)
+        was = _key(_url(bid))
+        res = _pass(ctx, reg, w, cmd, args, more)
+        if cmd == "click" and (f is None or not f.get("pick")):
+            w.opener = (was, str(args.get("selector") or ""))
+        return res
+    res = _pass(ctx, reg, w, cmd, args, more)
+    if cmd == "open" and args.get("maillink"):
+        registration.code_used(reg, "link")
+    return res
+
+
+def _error(e: HTTPException) -> str:
+    errs = e.detail.get("errors") if isinstance(e.detail, dict) else None
+    return str((errs or [e.detail])[0])
+
+
+def _no_code_field(e: HTTPException) -> bool:
+    """The worker's guard: this is no field a code goes into (mailbox and phonebox `not_code_field`)."""
+    from . import mailbox, phonebox
+    return any(m.WORDS["not_code_field"].split(" (")[0].split("{")[0] in _error(e) for m in (mailbox, phonebox))
 
 
 def _button(reg: dict, w: Work, sel: str) -> str:
@@ -1549,7 +1705,7 @@ def _by_hand(got: dict) -> str:
     if what := _speaks(label, SIGNS, DECLARES) or _speaks(around, SIGNS[:len(browser_forms.LEGAL)], DECLARES) or \
             _AGREES_NOW.search(both) and _speaks(around, SIGNS):
         return words("signs", what=what)
-    if re.search(r"\bcookies?\b", both, re.I) and not re.search(r"\b(?:terms|agreement)\b", both, re.I):
+    if got.get("away") or re.search(r"\bcookies?\b", both, re.I) and not re.search(r"\b(?:terms|agreement)\b", both, re.I):
         return ""
     if (m := _AGREES_NOW.search(both)) or (m := _GO_ON.search(label) and TERMS.search(around)):
         return words("press_agrees", what=m[0])
@@ -1584,13 +1740,13 @@ def _pass(ctx: dict, reg: dict, w: Work, cmd: str, args: dict, more: dict | None
     bid = reg["business_id"]
     shot = _root(reg["id"]) / "shot.jpg" if cmd == "shot" else None
     inner = {**ctx, "_registration": True, "_shot_file": str(shot) if shot else "",
-             "_browser_args": {"rules": "signup", "mask": _masks(reg, w), **(more or {})}}
+             "_browser_args": {**_rules(reg), "mask": _masks(reg, w), **(more or {})}}
     if shot:
         shot.parent.mkdir(parents=True, exist_ok=True)
     try:
         res = agent_api.HANDLERS["browser"](inner, {"cmd": cmd, "args": args})
         if shot and shot.is_file():
-            res = {**res, "file": _keep_shot(reg, shot)}
+            res = {**{k: v for k, v in res.items() if k != "path"}, "file": _keep_shot(reg, shot)}
     finally:
         if shot:
             shot.unlink(missing_ok=True)
@@ -1606,7 +1762,7 @@ def _pass(ctx: dict, reg: dict, w: Work, cmd: str, args: dict, more: dict | None
 
 def _walled(reg: dict, args: dict, res: dict, out: dict) -> dict:
     """The site turned the browser away, and the ladder has no other one that may be tried now (browser.after_wall)."""
-    if res.get("wall_again"):
+    if res.get("wall_again") or R.is_access(reg):
         return out
     from . import registration_consent as consent
     where = place(reg)
@@ -1632,6 +1788,9 @@ def _keep_shot(reg: dict, shot: pathlib.Path) -> str:
 
 
 def _after(reg: dict, w: Work, cmd: str, args: dict, res: Any) -> Any:
+    if R.is_access(reg):
+        from . import connection_run
+        return connection_run.after(reg, w, cmd, args, res)
     bid, was = reg["business_id"], w.where
     url = _url(bid)
     st, host = _where(reg, url)
@@ -1765,8 +1924,12 @@ def own_words(ctx: dict, cmd: str, body: dict) -> None:
     if not reg or reg["ended_at"] or cmd in ("done", "blocked"):
         return
     w = _peek(reg["id"], ctx.get("run_id"))
-    if cmd in PUBLIC and str(text := body.get("url") or body.get("q")).strip() not in (w.links if w else ()) and \
-            (_personal(text) or _ADDRESS.search(_flat(text))):
+    private = cmd in PUBLIC and str(text := body.get("url") or body.get("q")).strip() not in (w.links if w else ()) and \
+        (_personal(text) or _ADDRESS.search(_flat(text)))
+    if R.is_access(reg):
+        from . import connection_run
+        return connection_run.own_words(cmd, bool(private))
+    if private:
         _strike(reg)
         raise R.Refused(words("web_private", n=STRIKES_MAX))
     args = body.get("args") if isinstance(body.get("args"), dict) else {}
@@ -1813,8 +1976,14 @@ def command_refusal(cmd: str, body: dict, ctx: dict) -> str | None:
         args = body.get("args") if cmd == "browser" and isinstance(body.get("args"), dict) else {}
         if any(args.get(k) is not None for k in OURS):
             return WORDS["not_yours_flags"]
+        if cmd == "connect" or args.get("value_of") is not None:
+            from . import connection_run
+            return connection_run.refusal(cmd, body, ctx)
         return words("not_yours", op=op or "…") if cmd == "register" and op != "request" else None
     from . import agent_api
+    if R.is_access(R.get(ctx.get("registration"))):
+        from . import connection_run
+        return connection_run.refusal(cmd, body, ctx)
     if cmd not in agent_api.REGISTER_COMMANDS or cmd == "register" and op == "request":
         return words("command", cmd=f"{cmd} {op}".strip().replace("_", " "),
                      allowed=", ".join(sorted(agent_api.REGISTER_COMMANDS)).replace("_", " "))
@@ -1860,8 +2029,12 @@ def ctx_for(reg: dict) -> dict:
 def whoami(ctx: dict) -> dict:
     from . import agent_api
     reg = R.get(ctx["registration"]) or {}
-    return {"scope": ctx["scope"], "registration": ctx["registration"], "site": reg.get("site"), "state": reg.get("state"),
-            "run_id": ctx.get("run_id"), "commands": sorted(agent_api.REGISTER_COMMANDS), "note": WORDS["whoami"]}
+    out = {"scope": ctx["scope"], "registration": ctx["registration"], "site": reg.get("site"), "state": reg.get("state"),
+           "run_id": ctx.get("run_id"), "commands": sorted(agent_api.REGISTER_COMMANDS), "note": WORDS["whoami"]}
+    if R.is_access(reg):
+        from . import connection_run
+        out.update(commands=connection_run.commands_help(), note=connection_run.WORDS["whoami"])
+    return out
 
 
 def answers(ctx: dict) -> dict:
@@ -1884,7 +2057,28 @@ def _list(v: Any) -> list[str]:
     return [str(x) for x in (v if isinstance(v, (list, tuple)) else [v]) if str(x if x is not None else "").strip()]
 
 
+def _noted(ctx: dict, name: str, run: Callable[[], dict]) -> dict:
+    rid = ctx.get("registration")
+    try:
+        res = run()
+    except (R.Refused, HTTPException) as e:
+        if rid and (not isinstance(e, HTTPException) or e.status_code in (400, 422)):
+            text = _error(e) if isinstance(e, HTTPException) else str(e)
+            R.note(rid, "refused", {"run": ctx.get("run_id"), "cmd": name, "text": _plain(text)[:SAID_MAX]})
+        raise
+    if rid and name.split(" ")[-1] in _GOES and ((R.get(rid) or {}).get("facts") or {}).get("refused"):
+        R.note(rid, "refused", None)
+    return res
+
+
+_GOES = frozenset({"click", "click-xy", "type", "keys", "select", "submit", "accept", "code", "upload"})
+
+
 def command(ctx: dict, body: dict) -> dict:
+    return _noted(ctx, f"register {str(body.get('op') or '')}", lambda: _command(ctx, body))
+
+
+def _command(ctx: dict, body: dict) -> dict:
     op, a = str(body.get("op") or ""), body.get("args") if isinstance(body.get("args"), dict) else {}
     if op == "request":
         return _request(ctx, a)
@@ -1904,7 +2098,7 @@ def _request(ctx: dict, a: dict) -> dict:
         raise R.Refused(refused)
     ctx = {**ctx, "b": b}
     return registration.request(ctx, str(a.get("site") or "").strip(), str(a.get("url") or "").strip(),
-                                _said(a.get("why"), "why it is needed (--why)"), str(a.get("vault") or "").strip(),
+                                _said(a.get("why"), "why it is needed (--why)", most=1000), str(a.get("vault") or "").strip(),
                                 _said(a.get("title"), "", need=False, most=120))
 
 
@@ -1925,6 +2119,9 @@ def _show(ctx: dict) -> dict:
         w.ready = True
     _masks(reg, w)
     where = place(reg)
+    if R.is_access(reg):
+        from . import connection_run
+        return {**connection_run.show(reg), "place": where}
     return {**registration.show(reg), "place": where, "captchas": where == "cloud" and bool(reg["captchas"])}
 
 
@@ -1999,7 +2196,7 @@ def _password(ctx: dict, reg: dict, w: Work, a: dict) -> dict:
     return out
 
 
-def _judge(got: dict) -> None:
+def _judge(got: dict, terms: re.Pattern = TERMS) -> None:
     """Whether the app may agree to what stands beside a box or button: refused with the words for the robot when not."""
     label, around = _plain(got.get("label")), _plain(got.get("around"))
     button = got.get("checked") is None
@@ -2009,11 +2206,11 @@ def _judge(got: dict) -> None:
         raise R.Refused(WORDS["accept_blank"])
     own = f"{label} {around}" if button else label
     news = NEWS.search(own)
-    if (what := _speaks(f"{label} {around}", SIGNS, DECLARES)) and (not news or TERMS.search(own)):
+    if (what := _speaks(f"{label} {around}", SIGNS, DECLARES)) and (not news or terms.search(own)):
         raise R.Refused(words("signs", what=what))
     if m := news:
         raise R.Refused(words("accept_news", what=m.group(0)))
-    if not TERMS.search(own):
+    if not terms.search(own):
         raise R.Refused(WORDS["accept_other"])
 
 
@@ -2187,7 +2384,16 @@ def _went_out(reg: dict, page: dict) -> dict | None:
     return None
 
 
-def _note_form(reg: dict, run_id: str, page: dict, out: str, button: str = "") -> None:
+def _address_alone(reg: dict, w: Work, page: dict, button: str) -> str:
+    at = _key(str(page.get("url") or ""))
+    fields = [f for f in page.get("fields") or [] if f.get("type") not in ("search", "hidden")]
+    if at != _key(reg["url"]) or len(fields) != 1 or page.get("files") or SIGNIN.search(_page_words(page, button)):
+        return ""
+    sel = str(fields[0].get("selector") or "")
+    return sel if w.filled.get((at, sel)) == "email" else ""
+
+
+def _note_form(reg: dict, run_id: str, page: dict, out: str, button: str = "", way: dict | None = None) -> None:
     rows = list((R.get(reg["id"]) or reg)["facts"].get("forms") or [])
     old = _went_out({"facts": {"forms": rows}}, page)
     if old:
@@ -2201,7 +2407,8 @@ def _note_form(reg: dict, run_id: str, page: dict, out: str, button: str = "") -
         n, out = n + 1, "unclear"
     rows.append({"key": _key(str(page.get("url") or "")), "names": names, "out": out, "n": n, "run": run_id,
                  "pw": bool(_passwords(page)) or bool((old or {}).get("pw")),
-                 "signup": _signs_up(page, button) or bool((old or {}).get("signup"))})
+                 "signup": _signs_up(page, button) or bool((old or {}).get("signup")),
+                 **({"way": w_} if (w_ := way or (old or {}).get("way")) else {})})
     R.note(reg["id"], "forms", rows[-FORMS_MAX:])
 
 
@@ -2241,12 +2448,15 @@ def _press(ctx: dict, reg: dict, w: Work, sel: str, target: dict, got: dict, a: 
     button = str(got.get("label") or "")
     _not_a_reset(reg, page, button)
     form = bool(_names_of(page)) and not (_asks_code(button) or _sign_in(page, button) or all(
-        f.get("type") != "password" and _code_field(f) for f in page.get("fields") or []))
+        f.get("type") != "password" and (_code_field(f) or w.filled.get((at, f.get("selector"))) == "code")
+        for f in page.get("fields") or []))
     if form:
         _once(ctx, reg, w, page, sel, button, _said(a.get("looked"), "", w, need=False))
     if why := _unfit(w, page, button):
         raise R.Refused(why)
     password = bool(_passwords(page))
+    alone = _address_alone(reg, w, page, button)
+    way = {"identifier": alone, "submit": sel, **({"start": w.opener[1]} if w.opener[0] == at and w.opener[1] else {})} if alone else None
     pressed: list[float] = []
 
     def before() -> None:
@@ -2254,7 +2464,7 @@ def _press(ctx: dict, reg: dict, w: Work, sel: str, target: dict, got: dict, a: 
             now, _w = _mine(ctx)
             registration.sending(now, password=password)
             if form:
-                _note_form(now, ctx["run_id"], page, "going", button)
+                _note_form(now, ctx["run_id"], page, "going", button, way)
         except R.Refused as e:
             raise agent_api.Bad(str(e)) from None
         pressed.append(time.time())
@@ -2277,7 +2487,7 @@ def _press(ctx: dict, reg: dict, w: Work, sel: str, target: dict, got: dict, a: 
     w.unclear = at if res.get("outcome") == "unclear" else ""
     out = registration.sent(R.get(reg["id"]), res)
     if form:
-        _note_form(reg, ctx["run_id"], page, str(res.get("outcome") or "unclear"), button)
+        _note_form(reg, ctx["run_id"], page, str(res.get("outcome") or "unclear"), button, way)
     w.follows, w.outside = True, ""
     if pressed and res.get("outcome") != "rejected" and _asks_code(str(got.get("label") or "")):
         registration.code_asked(reg, pressed[0])
@@ -2311,7 +2521,8 @@ def _code(ctx: dict, reg: dict, w: Work, a: dict) -> dict:
         _field(ctx, reg, w, sel)
     out = registration_mail.code(reg, by, sel)
     if out.get("answer") == "typed":
-        w.codes.add(_key(_url(reg["business_id"])))
+        w.codes.add(at := _key(_url(reg["business_id"])))
+        w.filled[(at, sel)] = "code"
         w.typed = True
     return out
 

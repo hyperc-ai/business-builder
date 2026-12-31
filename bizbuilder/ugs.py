@@ -88,10 +88,11 @@ ENV_REFUSED = re.compile(r"^(?:P34_|HCB_|LD_|HYPERC_)|^PYTHONPATH$", re.I)
 REQUEST_ID_RE = re.compile(r"^ugr_[0-9a-f]{24}$")
 GRP_RE = re.compile(r"^grp_[A-Za-z0-9]{1,40}$")
 RESERVED = {"builder", "catalog", "spend", "setup", "charges", "templates", "inbox", "mine"}
-VAULT_CODES = ("vault_code", "vault_mailbox", "vault_signin", "vault_phone", "vault_sso", "vault_shared",
+VAULT_CODES = ("vault_code", "vault_mailbox", "vault_signin", "vault_phone", "vault_connection", "vault_sso", "vault_shared",
                "vault_unapproved", "vault_missing")
-_NEVER_GIVEN = ("vault_code", "vault_mailbox", "vault_signin", "vault_phone", "vault_sso", "vault_shared")
-_NEVER_KINDS = {"code": "vault_code", "mailbox": "vault_mailbox", "signin": "vault_signin", "phone": "vault_phone"}
+_NEVER_GIVEN = ("vault_code", "vault_mailbox", "vault_signin", "vault_phone", "vault_connection", "vault_sso", "vault_shared")
+_NEVER_KINDS = {"code": "vault_code", "mailbox": "vault_mailbox", "signin": "vault_signin", "phone": "vault_phone",
+                "connection": "vault_connection"}
 SETTING_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SETTING_TYPES = ("integer", "number", "boolean", "text", "choice")
 SETTINGS_MAX = 30
@@ -259,6 +260,7 @@ WORDS = {
     "vault_signin": "“{name}” is sign-in steps: they hold no value (each step uses another entry) — never given to a "
                     "service.",
     "vault_phone": "“{name}” is a phone number: the app reads the codes texted to it — it is never given to a service.",
+    "vault_connection": "“{name}” is an access the app keeps: its key changes by itself — it is never given to a service.",
     "vault_sso": "“{name}” is a Google, Apple, GitHub or Microsoft sign-in: the robot types it only on that provider's "
                  "sign-in page — never given to a service.",
     "vault_shared": "“{name}” was shared with you by a group member: only your robots use it (`hcb vault get`), "
@@ -280,6 +282,7 @@ WORDS = {
                    "vault_mailbox": "a mailbox — never given",
                    "vault_signin": "sign-in steps — never given",
                    "vault_phone": "a phone number — never given",
+                   "vault_connection": "its key changes by itself — never given",
                    "vault_sso": "a provider sign-in — never given",
                    "vault_shared": "shared with you — never given"},
     "vault_todo": {"vault_unapproved": "approve the Passwords & Keys ({pairs}) under the service",
@@ -292,6 +295,8 @@ WORDS = {
                                    "another entry",
                    "vault_phone": "{names}: a phone number is never given to a service — ask the builder to bind "
                                   "another entry",
+                   "vault_connection": "{names}: an access whose key changes by itself is never given to a service — ask the "
+                                       "builder to bind another entry",
                    "vault_sso": "{names}: a Google, Apple, GitHub or Microsoft sign-in is never given to a service — "
                                 "ask the builder to bind another entry",
                    "vault_shared": "{names}: an entry a group member shared with you is never given to a service — "
@@ -1625,6 +1630,8 @@ def service_env(local: str, r: dict, doc: dict, *, secret: str, gen: int) -> dic
             raise Refused(409, "vault_signin", WORDS["vault_signin"].format(name=name))
         if held.get("kind") == "phone":
             raise Refused(409, "vault_phone", WORDS["vault_phone"].format(name=name))
+        if held.get("kind") in vault.APP_KINDS:
+            raise Refused(409, "vault_connection", WORDS["vault_connection"].format(name=name))
         if _never_code(held) == "vault_sso":
             raise Refused(409, "vault_sso", WORDS["vault_sso"].format(name=name))
         if vault.is_shared(held) or held.get("readonly"):
@@ -3950,6 +3957,16 @@ def trust_view(r: dict, doc: dict) -> dict:
             "text_differs": differs}
 
 
+def _page_words() -> dict:
+    """The page's words: those about an access the app keeps only where there is one (connections.offered)."""
+    from . import connections
+    out = {k: v for k, v in WORDS.items() if isinstance(v, (str, dict))}
+    if connections.offered():
+        return out
+    return {k: {a: b for a, b in v.items() if a != "vault_connection"} if isinstance(v, dict) else v
+            for k, v in out.items() if k != "vault_connection"}
+
+
 def view(request: Request | None = None) -> dict:
     """GET /api/ugs: every local service with the hub's view, the templates, the sandbox and the hub's state."""
     mine = hub_mine()
@@ -3962,7 +3979,7 @@ def view(request: Request | None = None) -> dict:
     except Exception:
         groups = []
     paused = review_paused_until()
-    return {"words": {k: v for k, v in WORDS.items() if isinstance(v, (str, dict))},
+    return {"words": _page_words(),
             "hub": _hub_line(), "sandbox": sandbox(), "root": str(config.UGS_ROOT), "groups": groups,
             "services": [view_one(r["local_name"], mine=mine) for r in rows()],
             "templates": [{k: t[k] for k in ("name", "title", "summary", "local_name_default", "needs_vault",

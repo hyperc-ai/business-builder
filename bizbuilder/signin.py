@@ -6,7 +6,7 @@ import shlex
 import threading
 import time
 import urllib.parse
-from typing import Any
+from typing import Any, Iterable
 
 from . import browser, db, signin_record, vault, workflow_schema
 
@@ -76,6 +76,8 @@ WALLET_QR_RE = re.compile(r"(?i)\bqr\b|walletconnect|wallet connect")
 SEGMENT_RE = signin_record.SEGMENT_RE
 
 WORDS = {
+    "probe_or_with": "`suggest` is the site's own sign-in. `or_with`: “Continue with {provider}” in its place, when the member asked for "
+                     "that: `hcb login propose SITE --steps '<the or_with JSON>'`. Steps are saved already: with `--update NAME --whole`.",
     "step_labels": {
         "credentials": "Username and password",
         "sso": "Sign in with Google / Apple / GitHub / Microsoft",
@@ -85,6 +87,7 @@ WORDS = {
         "totp": "Authenticator code",
         "member_step": "You do this step (SMS, phone approval, CAPTCHA, phone-wallet QR)",
     },
+    "sso_with": "Sign in with {provider}",
     "step_tips": {
         "credentials": "A saved login of this site — the robot types its username and password on the site's own page",
         "sso": "Use a Google (or other) account kept for sign-ins, not the one with your mail — the robot's browser "
@@ -267,6 +270,14 @@ WORDS = {
     "probe_next_identifier": "submit the identifier first (`hcb browser type {sel} --vault {entry} --field username`, "
                              "then `{submit}`), then `hcb login probe` again — a password or a code step often appears "
                              "only then (identifier first, then the password, alone is NOT multi-step)",
+    "probe_ways": ("Other buttons of this sign-in, in the page's own words (→ its selector). One may be the code or link by e-mail: "
+                   "press it, then probe again. The app has no step for a way it does not know: `hcb browser handoff --reason "
+                   "\"sign in with …\"`, or propose a member step: --steps '[{\"type\": \"member_step\", \"why\": \"…\"}]'"),
+    "open_saved_steps": "this is a sign-in page, and the sign-in steps of its site are saved: `hcb login run {name}` signs in with "
+                        "all of them (login, codes and links from the mailbox)",
+    "probe_provider": "This is {provider}'s own sign-in page. When another site's \"Continue with …\" button led here, that site's "
+                      "steps need no step for it: one step {{\"type\": \"sso\", \"provider\": \"{key}\", \"entry\": NAME}} covers "
+                      "the button and this page, and the app types the login here.",
     "probe_next_none": "no sign-in on this page — open the site's sign-in page (`hcb login probe URL`), or click its "
                        "sign-in button (`hcb browser click SEL`) and `hcb login probe` again",
     "probe_next_button": "click the sign-in button (`hcb browser click {sel}`), then `hcb login probe` again",
@@ -279,6 +290,7 @@ WORDS = {
     "member_wallet_qr": "scan the QR with your phone wallet",
     "member_and": " and ",
     "propose_who": "only a business's main robot proposes sign-in steps",
+    "propose_whole": "--whole goes with --update RECIPE: it replaces that recipe's list of steps",
     "propose_bad_steps": "--steps is a JSON list of steps (`hcb login probe` → suggest)",
     "propose_bad_site": "SITE: the site's host name or its sign-in page's address (https://…)",
     "propose_bad_name": "--name: 1-80 letters, digits, spaces and . _ : - (never starting with __)",
@@ -415,6 +427,40 @@ def sso_provider_site(url: str | None) -> str:
         if s and any(browser.site(h) == s for h in hosts):
             return p
     return ""
+
+
+SAME_ACCOUNT = {
+    "google": frozenset(("youtube.com", "www.youtube.com", "m.youtube.com", "studio.youtube.com", "music.youtube.com",
+                         "accounts.youtube.com", "tv.youtube.com", "googleapis.com", "www.googleapis.com", "withgoogle.com")),
+    "microsoft": frozenset((
+        "microsoft.com", "www.microsoft.com", "login.microsoft.com", "account.microsoft.com", "myaccount.microsoft.com",
+        "mysignins.microsoft.com", "myapps.microsoft.com", "admin.microsoft.com", "entra.microsoft.com", "azure.microsoft.com",
+        "partner.microsoft.com", "developer.microsoft.com", "learn.microsoft.com", "teams.microsoft.com", "ads.microsoft.com",
+        "ui.ads.microsoft.com", "bingads.microsoft.com", "intune.microsoft.com", "security.microsoft.com", "purview.microsoft.com",
+        "appsource.microsoft.com",
+        "azure.com", "www.azure.com", "portal.azure.com", "dev.azure.com", "ai.azure.com", "ml.azure.com",
+        "office.com", "www.office.com", "portal.office.com", "outlook.office.com")),
+}
+
+
+def sso_provider_company(url: str | None) -> str:
+    host = browser.host_of(url)
+    return sso_provider_site(url) or next((p for p, hosts in SAME_ACCOUNT.items() if host in hosts), "")
+
+
+def typed_at(prov: str, url: str | None) -> dict[str, str]:
+    hosts = dict(vault.SSO_HOSTS.get(prov) or {})
+    if prov == "microsoft" and browser.site(browser.host_of(url)) == "microsoft.com":
+        hosts["login.microsoft.com"] = r"^/"
+    return hosts
+
+
+def same_account(url: str | None, site: str) -> bool:
+    from . import connect_oauth
+    host = browser.host_of(url)
+    if prov := sso_provider_company(f"https://{site}/"):
+        return sso_provider_company(url) == prov
+    return browser.same_site(host, site) and not connect_oauth.shared(host, site)
 
 
 def segment_ok(seg: str) -> bool:
@@ -898,6 +944,10 @@ def _code_step(s: dict) -> bool:
     return t in CODE_STEP_TYPES or (t == "member_step" and bool(_CODE_WHY_RE.search(str(s.get("why") or ""))))
 
 
+def _key(text: Any) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
 def _merged_step(old: dict, new: dict, *, whole_fields: bool = False) -> dict:
     t = new.get("type")
     same_type = old.get("type") == t
@@ -962,6 +1012,14 @@ def merge_update(saved: list[dict], new: list[dict], *, fill: bool = False) -> l
     merged = [_merged_step(old[i], s) if i is not None else s for s, i in zip(rec, match)]
     first = rec[0].get("type")
     if match[0] in (None, 0) and (first in ("credentials", "sso") or (old and first == old[0].get("type"))):
+        same_way = match[0] == 0 and all(str(rec[0].get(k) or "") in ("", str(old[0].get(k) or "")) for k in ("entry", "provider"))
+        nothing_new = all(i is not None and old[i].get("type") == s.get("type") and (
+            s.get("type") != "member_step" or _key(old[i].get("why")) == _key(s.get("why"))) for s, i in zip(rec, match))
+        for j, o in enumerate(old) if same_way and nothing_new else ():
+            if j not in used and _code_step(o):
+                at = max(n for n, i in enumerate(match) if i is not None and i < j)
+                merged.insert(at + 1, o)
+                match.insert(at + 1, j)
         return merged
     pos: list[float] = []
     for n, i in enumerate(match):
@@ -1047,9 +1105,14 @@ def draft_title(site: str, update: bool = False) -> str:
     return words("draft_update_title" if update else "draft_title", site=site)
 
 
+def step_label(s: dict) -> str:
+    pv = PROVIDER_NAMES.get(s.get("provider") or "") if s.get("type") == "sso" else ""
+    return words("sso_with", provider=pv) if pv else str(WORDS["step_labels"].get(s.get("type"), s.get("type")))
+
+
 def draft_body(d: dict, key: str = "draft_body") -> str:
     own = [x for x in {d.get("site") or "", recipe_site(d.get("url"))} if x]
-    names = " → ".join(f"{WORDS['step_labels'].get(s.get('type'), s.get('type'))}"
+    names = " → ".join(f"{step_label(s)}"
                        + (f" (“{s['entry']}”)" if s.get("entry") else "")
                        + (words("draft_from", sender=s["from"]) if s.get("from") and
                           not (own and all(browser.same_site(str(s["from"]), x) for x in own)) else "")
@@ -1171,14 +1234,18 @@ def draft_item(bid: str, d: dict, name: str, *, run_id: str | None = None, title
 
 
 
-def prefer_login(m: dict, login_name: str, bid: str, rows: list[dict]) -> dict:
-    if not login_name:
+def prefer_login(m: dict, login_name: str, bid: str, rows: list[dict], steps: Iterable[dict] = ()) -> dict:
+    want = {str(s["entry"]) for s in steps if isinstance(s, dict) and s.get("entry")}
+    if login_name:
+        want.add(login_name)
+        try:
+            want.add(vault.resolve(login_name, bid, rows)["name"])
+        except Exception:
+            pass
+        saved = next((vault.spec_of(r).get("steps") for r in rows if r["name"] == login_name and r.get("kind") == "signin"), None)
+        want |= {str(s["entry"]) for s in saved or [] if isinstance(s, dict) and s.get("entry")}
+    if not want:
         return m
-    want = {login_name}
-    try:
-        want.add(vault.resolve(login_name, bid, rows)["name"])
-    except Exception:
-        pass
 
     def first(names: list[str]) -> list[str]:
         return [x for x in names if x in want] + [x for x in names if x not in want]
@@ -1198,10 +1265,11 @@ def _recording_name(bid: str, site: str, rows: list[dict], login_name: str = "")
     name = f"{browser_logins.label_of(site) or site}-signin"
     if not NAME_RE.match(name):
         name = f"{re.sub(r'[^a-z0-9]+', '-', site.lower()).strip('-') or 'site'}-signin"
-    ex = next((r for r in rows if r["name"] == name), None)
-    if ex and ex.get("kind") == "signin" and name in usable and not _bot_only(ex) and \
-            recipe_site(ex.get("url")) == site:
-        return name, name
+    for known in (name, f"{name.removesuffix('-signin')}_signin"):
+        ex = next((r for r in rows if r["name"] == known), None)
+        if ex and ex.get("kind") == "signin" and known in usable and not _bot_only(ex) and \
+                recipe_site(ex.get("url")) == site:
+            return known, known
     others = {r["name"] for r in db.q("SELECT name FROM signin_drafts WHERE status='open' AND name!='' AND "
                                       "(business_id!=? OR site!=?)", (bid, site))}
     taken = {r["name"] for r in rows}
@@ -1213,17 +1281,26 @@ def _recording_name(bid: str, site: str, rows: list[dict], login_name: str = "")
     return name, ""
 
 
+def _step_core(s: dict) -> tuple:
+    """What a sign-in step is, without the selectors and checks that only help to follow it."""
+    return tuple(str(s.get(k) or "").lower() for k in ("type", "provider", "entry", "site"))
+
+
 def recording_draft(bid: str, site: str, steps: list[dict], url: str, rows: list[dict] | None = None,
-                    login_name: str = "") -> dict | None:
+                    login_name: str = "", typed: bool = True) -> dict | None:
     """A recording's inferred steps as a draft (source 'recording': signin.propose_draft — added to the site's open proposal if there is one) and ONE checklist item (draft_item)."""
     rows = _rows() if rows is None else rows
     host = browser.host_of(url) or site
-    m = prefer_login(probe_matches(bid, site, host, rows), login_name, bid, rows)
+    mine = open_draft(bid, site)
+    m = probe_matches(bid, site, host, rows)
+    if login_name or not mine:
+        m = prefer_login(m, login_name or _recording_name(bid, site, rows)[1], bid, rows)
+    else:
+        m = prefer_login(prefer_login(m, mine["replaces"] or "", bid, rows), "", bid, rows, mine["steps"])
     rsteps = signin_record.recipe_steps(steps, credentials=m["credentials"], sso=m["sso"],
                                         taken={r["name"] for r in rows})
     if not rsteps:
         return None
-    mine = open_draft(bid, site)
     if mine and not update_gone(mine, rows):
         name, replaces = str(mine.get("name") or mine.get("replaces") or ""), ""
     else:
@@ -1237,6 +1314,8 @@ def recording_draft(bid: str, site: str, steps: list[dict], url: str, rows: list
     if mine:
         base = _merge(base, mine["steps"]) if base else list(mine["steps"])
     whole_steps = merge_update(base, rsteps, fill=True) if base else rsteps
+    if base and not mine and not typed and [_step_core(x) for x in whole_steps] == [_step_core(x) for x in base]:
+        return None
     got = propose_draft(bid, site, whole_steps, name=name, url=url, source="recording", replaces=replaces, whole=True,
                         lead=login_name, lead_guess=False)
     d = got["draft"]
@@ -1303,7 +1382,8 @@ def recording_write(bid: str, rec: dict, stop: str = "release") -> dict | None:
     origin = str(rec.get("origin") or "") or f"https://{site}"
     url = _recording_url(origin, *signin_record.first_login_path(evs, site))
     try:
-        got = recording_draft(bid, site, inf["steps"], url, rows, str(rec.get("login_name") or ""))
+        got = recording_draft(bid, site, inf["steps"], url, rows, str(rec.get("login_name") or ""),
+                              typed=any(e.get("kind") == "field" for e in evs))
     except ValueError as e:
         print(f"[signin] recording #{rid}: no draft ({vault.redact(str(e))[:200]})", flush=True)
         got = None
@@ -1414,6 +1494,7 @@ def review(b: dict, now: float, apply: bool) -> list[dict]:
 
 
 
+PROBE_WAY_MAX = 380
 LOGIN_COMMANDS = ("login_probe", "login_show", "login_propose", "login_verify", "login_run")
 DISPLAY_KEYS = ("n", "state", "uses", "do", "state_words")
 NAME_RE = re.compile(r"^(?!__)[A-Za-z0-9][\w .:\-]{0,79}$")
@@ -1471,7 +1552,8 @@ def do_line(s: dict, raw: dict, recipe: str, *, pw: bool = True, nxt: str = "") 
     W = WORDS
     typ = s.get("type")
     if typ == "credentials":
-        parts = [W["do_credentials_user"].format(sel=sel("identifier"), entry=e)]
+        parts = [*([W["do_submit"].format(sel=sel("start"))] if f.get("start") else []),
+                 W["do_credentials_user"].format(sel=sel("identifier"), entry=e)]
         if pw and f.get("password") and f.get("identifier"):
             parts.append(W["do_credentials_pw_next"].format(sel=sel("password"), entry=e))
         elif pw and (f.get("password") or not f):
@@ -1742,6 +1824,10 @@ def _suggest(found: dict, sels: dict, sso_sel: dict, m: dict, local: bool, p: di
             out["next"] = words("probe_next_identifier", sel=_q(sels["identifier"]) if sels.get("identifier") else "SEL",
                                 entry=_q(cred) if cred else "ENTRY",
                                 submit=f"hcb browser click {_q(sub)}" if sub else "hcb browser press Enter")
+    pv = next((x for x in providers if m["sso"].get(x)), "")
+    if pv and steps and steps[0]["type"] != "sso":
+        out["or_with"] = [{"type": "sso", "provider": pv, "entry": m["sso"][pv][0], **fields(start=sso_sel.get(pv))}]
+        out["or_with_note"] = words("probe_or_with", provider=PROVIDER_NAMES.get(pv, pv))
     why = [WORDS[k] for k, on in (("member_captcha", found["captcha"]), ("member_sms", found["sms"] and not texted),
                                   ("member_wallet_qr", found["wallet_qr"])) if on]
     if why:
@@ -1799,6 +1885,12 @@ def probe_view(bid: str, res: dict, followed: bool = False) -> dict:
             s["state"] = g["state"]
     out = {"site": site, "page": _page(url), "found": found,
            "selectors": {**sels, **({"sso": sso_sel} if sso_sel else {})}, "matches": m, "suggest": steps, **sug}
+    if p.get("ways"):
+        out["other_ways"] = [str(x)[:PROBE_WAY_MAX] for x in p["ways"]]
+        out["other_ways_note"] = WORDS["probe_ways"]
+    pv = next((k for k in PROVIDERS if steps and host in (vault.SSO_HOSTS.get(k) or {})), "")
+    if pv:
+        out["note"] = WORDS["probe_provider"].format(provider=PROVIDER_NAMES.get(pv, pv), key=pv)
     if p.get("frame"):
         out["in_frame"] = True
     if followed:
@@ -1854,6 +1946,8 @@ def _cmd_propose(ctx: dict, body: dict) -> dict:
         steps = steps.get("suggest") if isinstance(steps.get("suggest"), list) else steps.get("steps")
     if not isinstance(steps, list) or not steps:
         raise _bad(WORDS["propose_bad_steps"])
+    if body.get("whole") and not body.get("update"):
+        raise _bad(WORDS["propose_whole"])
     steps = [{k: v for k, v in s.items() if k not in DISPLAY_KEYS} if isinstance(s, dict) else s for s in steps]
     rows = _rows()
     update = str(body.get("update") or "").strip()
@@ -1917,8 +2011,13 @@ def _cmd_propose(ctx: dict, body: dict) -> dict:
             raise _bad(words("propose_name_open", name=name, other=own_open[name]))
     if unpinned:
         db.update("signin_drafts", "id", unpinned["id"], {"replaces": "", "name": "", "updated_at": db.now()})
+    whole = bool(rep and body.get("whole"))
+    if whole:
+        kept = [s for s in vault.spec_of(rep).get("steps") or [] if isinstance(s, dict)]
+        steps = [_merge([o for o in kept if (o.get("type"), str(o.get("entry") or "")) == (s.get("type"), str(s.get("entry") or ""))][:1],
+                        [s], keep=True)[0] if isinstance(s, dict) else s for s in steps]
     try:
-        got = propose_draft(bid, site, steps, name=name, url=url, source="robot", replaces=rep["name"] if rep else "")
+        got = propose_draft(bid, site, steps, name=name, url=url, source="robot", replaces=rep["name"] if rep else "", whole=whole)
     except ValueError as e:
         if unpinned:
             db.update("signin_drafts", "id", unpinned["id"], {"replaces": unpinned["replaces"],

@@ -209,7 +209,7 @@ function vaultBlock(s, W, member, redraw) {
   const v = s.vault || [];
   const approved = Object.keys(s.vault_approved || {});
   if (!v.length && !approved.length) return null;
-  const never = b => b.problem === "vault_code" || b.problem === "vault_mailbox" || b.problem === "vault_signin" || b.problem === "vault_phone" || b.problem === "vault_sso" || b.problem === "vault_shared";
+  const never = b => b.problem === "vault_code" || b.problem === "vault_mailbox" || b.problem === "vault_signin" || b.problem === "vault_phone" || b.problem === "vault_connection" || b.problem === "vault_sso" || b.problem === "vault_shared";
   const open = v.some(b => !b.approved && !never(b));
   const pairs = want => Object.fromEntries(v.filter(b => !!b.waiting === want && !never(b)).map(b => [b.env, b.name]));
   const post = (bindings, waiting, add) => busy(async () => { after(await api(`ugs/${s.local}/vault-bindings`, { body: { bindings, waiting, add } })); redraw(); });

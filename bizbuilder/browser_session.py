@@ -17,6 +17,7 @@ TOUCH_S = 180
 WATCH_TOUCH_S = 600
 READY_S = 1200
 IDLE_MAX_S = 86400
+REASON_MAX, REASON_FULL_MAX = 300, 4000
 KEEP_S = 6 * 3600
 
 WORDS = {
@@ -29,6 +30,8 @@ WORDS = {
     "body_closed": ("The page was ready for you, and it closed because nobody used it for a while. Nothing is lost: when you have a "
                     "few minutes, press “Start the browser session”. The agent then gets the page ready again and hands it to you "
                     "in the Browser tab. Do the step there, then press “Give back to the robot”."),
+    "in_full": "What to do, in the robot's words: {text}",
+    "robot_in_full": "Your reason is long: the member reads all of it in the text of Question #{id}, and its start in the title.",
     "start": "Start the browser session",
     "start_tip": ("You are at the screen now: the robot gets the page ready again and hands it to you in the Browser "
                   "tab (it takes a minute)"),
@@ -93,16 +96,16 @@ WORDS = {
     "robot_handed_already": "The page is already handed to the member (Question #{id}, still open) — no second hand-off.",
     "robot_live": ("Now end this run: `hcb blocked --reason need_user --explain \"waiting for the member in the "
                    "browser: <what>\"`. Do not wait in a shell loop. You are resumed with the member's answer."),
+    "robot_page": "The page they have now: {page}.",
     "robot_live_ready": ("The member agreed to this browser session and waits in the Browser tab — the page is theirs "
                          "now. End this run: `hcb blocked --reason need_user --explain \"waiting for the member in the "
                          "browser: <what>\"`; you are resumed when they give the browser back."),
-    "member_context": ("It is open in Chrome on {device}: do this step there yourself (logins, 2FA, CAPTCHAs and "
-                       "payments are yours), submit any form you filled, then press “Give back to the robot” in "
-                       "Browser Link's bar (or in the Browser tab here) — that answers this question and the robot "
-                       "continues."),
-    "member_signin_context": ("It opens in Chrome on {device} without the robot (some sign-ins refuse a remotely "
-                              "controlled browser): sign in there yourself, then press “Give back to the robot” in "
-                              "Browser Link's bar — the robot connects again and continues."),
+    "member_context": ("It is open in Chrome on {device}. Finish what is on the page, submit any form you filled, "
+                       "then press “Give back to the robot” in Browser Link's bar (or in the Browser tab here) — that "
+                       "answers this question and the robot continues."),
+    "member_signin_context": ("It opens in Chrome on {device} without the robot. Sign in there if you want to, then "
+                              "press “Give back to the robot” in Browser Link's bar — the robot connects again and "
+                              "continues."),
     "robot_member": ("The page is handed to the member in Chrome on their computer ({device}): they do the step there "
                      "and give it back — your browser commands are refused (exit 4) until then. Now end this run: "
                      "`hcb blocked --reason need_user --explain \"waiting for the member in the browser: <what>\"`. "
@@ -299,6 +302,32 @@ def reason_of(title: str | None) -> str:
     return t
 
 
+def short(text: str) -> str:
+    return text if len(text) <= REASON_MAX else text[:REASON_MAX].rsplit(" ", 1)[0].rstrip(" ,;:") + " …"
+
+
+def full_of(body: str | None) -> str:
+    """The first part of a question's text when it holds the robot's whole reason, else ''."""
+    head, _, _ = str(body or "").partition("\n\n")
+    return head if head.startswith(WORDS["in_full"].split("{", 1)[0]) else ""
+
+
+def in_full(tid: int, text: str) -> bool:
+    """The robot's whole reason at the top of question `tid`'s text, in place of an earlier one; none when the title says it all."""
+    row = db.q1("SELECT business_id, title, body FROM tasks WHERE id=? AND status='open'", (int(tid),))
+    said = reason_of(row["title"]) if row else ""
+    if not row or short(text).strip() not in (said, said.partition(" Then: ")[2].strip()):
+        return False
+    from . import vault
+    long, had = len(text) > REASON_MAX, full_of(row["body"])
+    if long or had:
+        rest = str(row["body"] or "")[len(had):].lstrip("\n")
+        db.x("UPDATE tasks SET body=? WHERE id=? AND status='open'",
+             ("\n\n".join(x for x in (WORDS["in_full"].format(text=vault.redact(text)) if long else "", rest) if x), int(tid)))
+        events.state(row["business_id"], "tasks")
+    return long
+
+
 def href(bid: str, tid: int) -> str:
     """The session request's button: the Browser tab, which starts the session (`start`) when it opens."""
     return f"#/b/{bid}/browser?session={int(tid)}"
@@ -473,6 +502,11 @@ def put_off(t: dict, b: dict, by: str, ask: Callable[..., int], body: str = "") 
     browser.handoff_pin(bid, on=False)
     ctx = {"run_id": t.get("run_id"), "business_id": bid}
     qid, _new = request(ctx, b, reason_of(t["title"]), ask, body)
+    from . import signin_runner
+    signin_runner.disown(bid, qid)
+    signin_runner.disown(bid, t["id"], to=qid)
+    if whole := full_of(t.get("body")):
+        in_full(qid, whole[len(WORDS["in_full"].split("{", 1)[0]):])
     back_off(bid, t.get("run_id"))
     events.state(bid, "browser")
     events.state(bid, "tasks")

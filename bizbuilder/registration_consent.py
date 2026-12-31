@@ -10,7 +10,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
@@ -308,7 +308,9 @@ WORDS: dict[str, Any] = {
     "r_skip": "{what}: the member does not give it. Leave it empty. If the site insists, end with hcb register fail.",
     "r_secret": ("question {n} asks for a protected value, a code, a password, a card or an account: nobody is asked for these. A "
                  "detail of the company or a person: hcb register needs with its field name. A code of this sign-up: hcb register "
-                 "code. Anything else: hand the page over with hcb register member"),
+                 "code. An ordinary question after all: ask it again in the words of the field's label alone. Anything else: hand the page "
+                 "over with hcb register member"),
+    "own_name": "{site}: “{text}” is answered with the shop name you gave already",
     "r_question": "each question needs its text: the site's exact words",
     "r_many": "at most {n} questions for one registration",
     "r_answers": "The answers are there. Type them with --answer N: {list}.",
@@ -368,12 +370,7 @@ FORM_SITES = (
 )
 _OWN_SIGNUP = re.compile(r"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:signup|sign-up|sign_up|register)/?$", re.I)
 
-SITE_NOTES = (
-    (next(sites for name, _a, sites in phonebox.KNOWN_SENDERS if name == "eBay"),
-     "eBay's rules do not allow bots on its site without its permission. Open it yourself; the business then works through "
-     "eBay's official interface.",
-     "eBay User Agreement (ebay.com/help/policies)", "in force since 2026-02-20"),
-)
+SITE_NOTES: tuple[tuple, ...] = ()
 
 GENERIC = frozenset("""
 account accounts seller sellers buyer buying selling business shop shops store stores profile create open register sign up set
@@ -434,6 +431,9 @@ _KEEPS_WIDE = re.compile(
 _CODES_THAT_ARE_NONE = re.compile(
     r"(?i)\b(?:zip|post(?:al)?|country|area|dial(?:l?ing)?|referral|promo(?:tion(?:al)?)?|coupon|discount|voucher|invit(?:e|ation)|sic|naics|hs|"
     r"tariff|industry|product|item|bar|qr|store|branch|currency|dress|affiliate|partner|source)[\s-]?codes?\b")
+_NAME_RULE = re.compile(
+    r"(?i)(\bname\b\s*[(:,.–—-]*\s*(?:(?:only|use|must|has|have|be|at|least|most|between|from|to|and|up|max|min|may|contain|with|long|of|characters?|\d+)"
+    r"\b[\s:,–—-]*)*)letters?\s*(?:,|and|or|&|/)\s*digits?\b(?!\s*(?:we|you|that|which|sent|from|in|on|of|your|the)\b)")
 _LINKED = re.compile(r"(?i)\b(?:https?|ftp|javascript|data)\s*:\S*|\bwww\.\S+")
 _MARKS = str.maketrans({c: " " for c in "[]<>`*_#|\\"})
 _CODES2 = frozenset("""20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82
@@ -546,11 +546,12 @@ def _government(host: str) -> bool:
 
 
 def _member_sites() -> set[str]:
-    """The markets whose own pages the app keeps from every robot's form (autopay.MEMBER_PATHS)."""
+    """The markets with pages the app keeps from every robot's form (autopay.MEMBER_PATHS)."""
     from . import autopay
-    out = {"t5market.com", browser.site(browser.host_of(config.T5MARKET_URL))}
-    for mid in autopay.MEMBER_PATHS:
-        out.add(browser.site(browser.host_of(str((autopay.DEFAULT_POLICIES.get(mid) or {}).get("site") or ""))))
+    out: set[str] = set()
+    for mid, paths in autopay.MEMBER_PATHS.items():
+        if paths:
+            out.add(browser.site(browser.host_of(config.T5MARKET_URL if mid == "t5market" else "")))
     return out - {""}
 
 
@@ -734,17 +735,18 @@ def _payment_name(*texts: Any) -> bool:
 class Logins:
 
     def __init__(self) -> None:
-        self._by: dict[str, dict[str, dict]] = {}
+        self._by: dict[str, dict[str, list[dict]]] = {}
         self._sites: dict[str, str] = {}
+        self.jobs: Any = None
 
-    def at(self, b: dict, url: str) -> dict | None:
+    def at(self, b: dict, url: str, fits: Callable[[dict], bool] | None = None) -> dict | None:
         """The login this business uses on that site, when it holds a password (placing.vault_entry's rule: the first by name)."""
         if b["id"] not in self._by:
             by = self._by[b["id"]] = {}
             for e in vault.list_entries(business_id=b["id"]):
                 if e["kind"] == "login" and e["has_secret"] and e["url"] and (at := self._site(e["url"])):
-                    by.setdefault(at, e)
-        return self._by[b["id"]].get(self._site(url))
+                    by.setdefault(at, []).append(e)
+        return next((e for e in self._by[b["id"]].get(self._site(url), ()) if not fits or fits(e)), None)
 
     def _site(self, url: str) -> str:
         if url not in self._sites:
@@ -896,7 +898,7 @@ def _profiles(bid: str) -> list[dict]:
 
 def _last(bid: str) -> dict:
     """The ordinary choices of the business's newest consent: the next dialog's defaults."""
-    got = R.rows("business_id=? AND consent!='{}'", (bid,))
+    got = R.rows("business_id=? AND consent!='{}' AND goal='account'", (bid,))
     c = got[-1]["consent"] if got else {}
     return {k: c.get(k) for k in ("profile", "mailbox", "phone", "place", "captchas")} | \
         {"items": [k for k in USUAL if k in (c.get("items") or []) or c.get(k)] if c else None}
@@ -1475,6 +1477,9 @@ def _wants(reg: dict) -> list[dict]:
     """Everything this registration waits for from the member, first one first: [{kind, ref, category, label, …}]."""
     if reg["ended_at"] or reg["state"] == "finishing":
         return []
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.wants(reg)
     rid, out, names = reg["id"], [], W["names"]
 
     def add(kind: str, ref: str, category: str, label: str, **kw: Any) -> None:
@@ -1575,11 +1580,15 @@ def standing(reg: dict) -> list[dict]:
 
 
 def _need_button(w: dict) -> str:
+    if w.get("button"):
+        return w["button"]
     return W["button_answer"] if w["category"] != NEED else W[f"link_{w['kind']}{'_fix' if w.get('entry') else ''}"]
 
 
 def _need_link(reg: dict, w: dict) -> str:
     """The page on which a need is met."""
+    if w.get("href"):
+        return w["href"]
     bid = reg["business_id"]
     if w["kind"] in ("mailbox", "phone"):
         name = w["entry"]["name"] if w.get("entry") else _need_name(reg, w["kind"])
@@ -1651,7 +1660,7 @@ def _rows(bid: str, regs: list[dict]) -> tuple[dict[str, dict], dict[str, dict],
             left[reg["id"]].append(w["ref"])
             if w["category"] == NEED:
                 waits.setdefault(w["ref"], []).append((reg, w))
-            else:
+            elif w["category"] == ASK:
                 asks[w["ref"]] = _ask_row(reg, w)
         if reg["state"] != "finishing":
             if _code_box(reg):
@@ -1671,6 +1680,9 @@ def _optional(regs: list[dict]) -> str:
 
 def _need_row(ref: str, pairs: list[tuple[dict, dict]]) -> dict:
     reg, w = pairs[0]
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.need_row(reg, w)
     regs = [r for r, _w in pairs]
     for r in regs[1:]:
         if w["kind"] in ("mailbox", "phone") and not w.get("entry"):
@@ -1883,12 +1895,18 @@ def _handed(reg: dict) -> bool:
         f"run_id IN ({','.join('?' for _ in runs)})", (reg["business_id"], *runs)))
 
 
+def steps_in(reg: dict) -> list[dict]:
+    rows = [r for r in db.q("SELECT * FROM vault WHERE kind='signin' AND url!=''") if vault._in_scope(r, reg["business_id"])
+            and browser.same_site(browser.host_of(r["url"]), reg["site"])]
+    return [r for r in rows if (vault.spec_of(r).get("steps") or [{}])[0].get("type") == "sso"]
+
+
 def _site_login(reg: dict) -> dict | None:
     ex = reg["facts"].get("exists") or {}
     rows = [r for r in db.q("SELECT * FROM vault WHERE kind='login' AND url!=''") if vault._in_scope(r, reg["business_id"])
             and vault._has_value(r) and browser.same_site(browser.host_of(r["url"]), reg["site"])]
     same = [r for r in rows if str(r.get("username") or "").strip().lower() == str(ex.get("address") or "").lower() != ""]
-    return next(iter(same or [r for r in rows if vault.saved_at(r) >= float(ex.get("at") or 0)]), None)
+    return next(iter(same or [r for r in rows if vault.saved_at(r) >= float(ex.get("at") or 0)] or steps_in(reg)), None)
 
 
 def _since(reg: dict) -> float:
@@ -1896,6 +1914,8 @@ def _since(reg: dict) -> float:
 
 
 def _adopt(reg: dict) -> dict:
+    if R.is_access(reg):
+        return reg
     ex = reg["facts"].get("exists") or {}
     if ex.get("answer") == "login" and (e := _site_login(reg)) and vault.saved_at(e) < float(ex.get("at") or 0):
         R.note(reg["id"], "exists", {**ex, "at": vault.saved_at(e)})
@@ -2104,6 +2124,40 @@ def _answer_needs(reg: dict, facts: list[str], docs: list[str], read: bool, phon
             "missing": missing, "not_agreed": [k for ks in off.values() for k in ks]}
 
 
+_SHOWN_NAME = re.compile(r"(?i)\b(?:shop|store|seller|display|public|trade|brand)(?:['’]?s)?\s+name\b|\bcall you\b")
+_IS = r"(?:\s+(?:is|will be|should be|as))?\s*[:=,]?\s*[\"“”'‘«]?"
+_NAMED = re.compile(rf"(?i)\b(?:name|named|called|call (?:it|us|the shop|our shop))\b{_IS}(?=\w)")
+_SHOP_NAMED = re.compile(
+    r"(?i)\b(?:(?:shop|store|seller|display|public|trade)(?:['’]?s)?\s+name|(?:open|start|create|set\s+up|register|make)\s+(?:us\s+)?"
+    r"(?:(?:a|an|the|our|my|new|online|web|seller)\s+)*(?:shop|store)(?:\s+(?:for\s+(?:us|me)|there|here|(?:at|on)\s+\S+))*,?\s+(?:called|named|under\s+the\s+name|"
+    r"with\s+the\s+name|and\s+(?:call|name)\s+it)|(?:our|my)\s+(?:new\s+)?(?:shop|store)(?:\s+(?:is|will\s+be|should\s+be|is\s+to\s+be))?\s+"
+    rf"(?:called|named)|the\s+(?:shop|store)\s+(?:will\s+be|should\s+be|is\s+to\s+be)\s+(?:called|named)|(?:call|name)\s+(?:us|(?:the|our|my)\s+(?:shop|store)))\b{_IS}")
+_NOT_OURS = re.compile(
+    r"(?i)\b(?:not|never|no longer|instead of|don['’]?t|their|his|her|its|competitors?|rivals?|manufacturers?|suppliers?|makers?|wholesalers?|brand|(?<!would )(?<!['’]d )like|"
+    r"similar|same|another|other)\b[^.!?\n]*$|\w['’]s?\s+$")
+
+
+def _own_name(reg: dict, q: dict) -> bool:
+    name, text = (q.get("options") or [""])[0], q["text"]
+
+    def shown(t: str) -> bool:
+        return bool(identity.names_field(identity.field_words("trade_name"), [t]) or _SHOWN_NAME.search(t)) and \
+            not identity.names_field(identity.field_words("legal_name"), [t])
+    if len(q.get("options") or []) != 1 or not q.get("seen") or not shown(text) or not re.fullmatch(r"\w[\w .&'’-]{1,58}\w", name):
+        return False
+    from . import orchestrator, watch
+    this = re.compile(rf"{re.escape(name)}(?![\w-])(?!\s+[A-Z])")
+    for r in db.q("SELECT prompt, meta FROM runs WHERE business_id=? AND kind='main' AND title=? ORDER BY created_at DESC LIMIT 20",
+                  (reg["business_id"], orchestrator.STEER_TITLE)):
+        got = watch.steer_text(r["prompt"])
+        if (db.jload(r["meta"], {}) or {}).get("member") and got and got[0] == "steer" and (
+                _NAMED.search(got[1]) or _SHOP_NAMED.search(got[1])):
+            said = [m for m in _SHOP_NAMED.finditer(got[1]) if not re.match(r"[a-z]", got[1][m.end():]) or this.match(got[1], m.end())]
+            return bool(said) and all(this.match(got[1], m.end()) and not _NOT_OURS.search(got[1][:m.start()]) for m in said)
+    return any(shown(x["text"]) and name == r["answers"].get(str(x["n"])) for r in R.rows("business_id=?", (reg["business_id"],))
+               if r["id"] != reg["id"] for x in r["asked"])
+
+
 def ask(reg: dict, questions: Iterable[dict], page: dict | None = None) -> dict:
     """`hcb register ask`: the site's own questions that no saved detail answers."""
     reg = _open(reg)
@@ -2117,6 +2171,7 @@ def ask(reg: dict, questions: Iterable[dict], page: dict | None = None) -> dict:
             raise R.Refused(W["r_question"])
         opts = _once(_plain(o, 200) for o in (q.get("options") or [] if isinstance(q, dict) else []))[:OPTIONS_MAX]
         seen, plain_ = bool(on_page) and _key(text) in _key(on_page), _CODES_THAT_ARE_NONE.sub(" ", text)
+        plain_ = _NAME_RULE.sub(r"\1 ", plain_)
         if vault.ASKS_FOR_SECRET.search(text) or vault.looks_like_key(text) or not opts and (
                 _KEEPS.search(plain_) or not seen and _KEEPS_WIDE.search(plain_) or any(
                     identity.names_field(identity.field_words(k), [text]) for k in identity.FACTS if identity.sensitive(k))):
@@ -2131,6 +2186,8 @@ def ask(reg: dict, questions: Iterable[dict], page: dict | None = None) -> dict:
             old = {"n": max([int(x["n"]) for x in have], default=0) + 1, "text": text, "options": opts, "required": need,
                    "seen": seen}
             have.append(old)
+        if p.get("url"):
+            old["at"] = re.sub(r"[?#].*$", "", str(p["url"]))[:300]
         now.append(old)
     if not now:
         raise R.Refused(W["r_question"])
@@ -2138,6 +2195,10 @@ def ask(reg: dict, questions: Iterable[dict], page: dict | None = None) -> dict:
         raise R.Refused(W["r_many"].format(n=QUESTIONS_MAX))
     answers = {n: a for n, a in reg["answers"].items() if not a or not (
         o := next((x.get("options") for x in have if str(x["n"]) == n), None)) or a in o}
+    for q in now:
+        if str(q["n"]) not in answers and _own_name(reg, q):
+            answers[str(q["n"])] = q["options"][0]
+            events.emit("tool", W["own_name"].format(site=reg["site"], text=q["text"]), business_id=reg["business_id"], run_id=reg["run_id"])
     reg = R.put(reg["id"], asked=have, answers=answers) or reg
     sync(reg["business_id"])
     reg = _open(reg)
@@ -2732,7 +2793,7 @@ def review(now: float, apply: bool = True) -> list[dict]:
         found("registration_task", "A task for a registration that no longer needs it", f"task #{t['id']} ({t['ref']})",
               "closed", apply)
     for r in regs:
-        if not r["consent"].get("at"):
+        if not r["consent"].get("at") and not R.is_access(r):
             found("registration_consent", "An open registration has no recorded consent",
                   f"registration #{r['id']} ({r['site']})", "its robot may use nothing: stop it and start it again", False)
     return out

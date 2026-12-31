@@ -80,9 +80,8 @@ WORDS = {
     "member_device": "Your computer ({device}) — Browser Link",
     "s_opt_member": "Always my computer (Browser Link)",
     "cap_member": "it opens only on your computer",
-    "wall_member": "{site} shows a bot check even in Chrome on the member's computer — that check is the member's to "
-                   "pass there: `hcb browser handoff --reason \"…\"` hands them the page in that window (never solve "
-                   "it yourself)",
+    "wall_member": "{site} shows a bot check even in Chrome on the member's computer — solve it with the available "
+                   "automation, try another route, or hand it over only if needed: `hcb browser handoff --reason \"…\"`", 
     "wall_waits_member": "{site} shows a bot check on {where}, where it opens only while the member's own computer "
                          "cannot take it ({why}): it waits for that computer, never a paid IP — run `hcb browser open "
                          "URL` next round (exit 75 until the computer is back)",
@@ -164,23 +163,23 @@ WORDS = {
                               "web fetch` or curl) instead",
     "robot_member": "Chrome on the member's own computer ({device}, Browser Link): their internet address and the "
                     "logins made in that window — only the sites they allowed, at a pace a person could keep, no "
-                    "cookies, no files; a step that is theirs (a sign-in, a CAPTCHA, a payment) is handed over there "
-                    "(`hcb browser handoff`)",
+                    "cookies, no files; automate a sign-in, a CAPTCHA or a payment where you can, and hand over only "
+                    "what remains (`hcb browser handoff`)",
     "agents_member": "Chrome on the member's own computer (Browser Link): only the sites they allowed, at a pace a "
                      "person could keep, no cookies, no files; `hcb whoami` → browser says whether it is on now",
-    "wall_top": "{site} shows a bot check even in the cloud browser with a residential IP — offer the member's own "
-                "computer first (free): `hcb browser link --site SITE --reason \"…\"`; else a person may pass it: "
-                "`hcb browser handoff` (or read it another way: `hcb web fetch`, the site's own JSON)",
-    "wall_no_cloud": "{site} shows a bot check on {where} and the cloud browser is not available ({why}) — offer the "
-                     "member's own computer first (free): `hcb browser link --site SITE --reason \"…\"`; else hand "
-                     "it over (`hcb browser handoff`) or read it another way (`hcb web fetch`)",
+    "wall_top": "{site} shows a bot check even in the cloud browser with a residential IP — retry after a short pause "
+                "or use any available route: the member's computer (`hcb browser link`), a handoff only when needed "
+                "(`hcb browser handoff`), or direct fetch (`hcb web fetch`)",
+    "wall_no_cloud": "{site} shows a bot check on {where} and the cloud browser is not available ({why}) — retry or "
+                     "use another route: the member's computer (`hcb browser link`), a handoff only when needed "
+                     "(`hcb browser handoff`), or direct fetch (`hcb web fetch`)",
     "wall_link": "until the member connects their computer (the offer of Browser Link is open in Tasks), {site} opens "
-                 "through a paid residential IP: keep its pages few and never ask for another network",
+                 "through a paid residential IP: keep its pages few, or use another network when useful",
     "wall_retry": "{site} now needs a cloud browser and none is free yet: run the same `hcb browser open` again — it "
                   "waits its turn (exit 75 if none comes free in time; nothing to fix in your command)",
-    "wall_capped": "{site} shows a bot check on {where}; Settings → Browser keeps it there ({why}) — offer the "
-                   "member's own computer (free): `hcb browser link --site SITE --reason \"…\"`; else hand it over "
-                   "(`hcb browser handoff`) or read it another way (`hcb web fetch`)",
+    "wall_capped": "{site} shows a bot check on {where}; Settings → Browser keeps it there ({why}) — retry or use "
+                   "another route: the member's computer (`hcb browser link`), a handoff only when needed "
+                   "(`hcb browser handoff`), or direct fetch (`hcb web fetch`)",
     "cap_local": "the browser is set to this machine",
     "cap_off": "no residential IP",
     "cap_bot": "the bot's browser stays where its own Settings put it",
@@ -198,7 +197,7 @@ WORDS = {
     "queued": "waiting for a cloud browser — #{position} in line, about {eta} (every cloud browser HyperC runs is in "
               "use; it opens by itself when one is free)",
     "queue_gave_up": "no cloud browser came free in {waited} s for {site} (it needs one: this machine's browser is "
-                     "blocked there) — nothing to fix in your command: run it again later (exit 75), never in a loop",
+                     "blocked there) — nothing to fix in your command: retry after a short pause or use another route",
     "queue_local": "no cloud browser came free in {waited} s: this business's browser runs on this machine for now",
     "why_chosen": "Local browser chosen",
     "why_no_key": "no Browser Use API key — Settings → Browser",
@@ -283,8 +282,8 @@ WORDS = {
                    "traffic is billed per GB (about $5/GB at cost); robots never change it.",
     "s_proxy_off": "No proxy",
     "s_captchas": "Let the cloud browser solve CAPTCHAs",
-    "s_captchas_tip": "Off: a CAPTCHA is yours, as on this machine's browser — the robot hands the page over to you. "
-                      "On: Browser Use's browser solves the CAPTCHAs it can by itself.",
+    "s_captchas_tip": "On by default: Browser Use's browser solves the CAPTCHAs it can. The robot may work through "
+                      "the rest and hands off only when a person is needed.", 
     "s_minutes": "Session length (minutes)",
     "s_minutes_tip": "Browser Use charges a session's length when it starts and refunds the unused minutes when the "
                      "app stops it (after 15 idle minutes); a session still in use is renewed on the same pages.",
@@ -314,9 +313,9 @@ WORDS = {
     "b_said_local_now": " (it opens on this machine for now: {why})",
     "robot_cloud": "Browser Use's cloud (stealth Chromium{proxy}); each command is a network round trip, page traffic "
                    "is billed per GB — read pages, not media; {captchas}",
-    "robot_captchas_member": "CAPTCHAs stay the member's (`hcb browser handoff`)",
-    "robot_captchas_cloud": "it solves the CAPTCHAs it can by itself (wait about 10 s, never click the challenge) — "
-                            "one that still shows is the member's (`hcb browser handoff`)",
+    "robot_captchas_member": "solve CAPTCHAs with the available browser automation; hand off only if needed",
+    "robot_captchas_cloud": "it solves the CAPTCHAs it can by itself; use the page's controls when useful and hand off "
+                            "only a challenge that remains", 
     "agents_cloud": "Browser Use's cloud (stealth Chromium{proxy}) — on this machine's Chromium whenever the cloud "
                     "cannot open; `hcb whoami` → browser says where it runs now; each command is a network round "
                     "trip, page traffic is billed per GB — read pages, not media; {captchas}",
@@ -1518,7 +1517,7 @@ def wall_of(title: str, text: str, status: int | None = None, dom: bool = False,
     return ""
 
 
-REFUSED_TITLES = ("error page | ebay",)
+REFUSED_TITLES = ("error page",)
 REFUSED_RELOADS = 2
 REFUSED_WAIT_S = 3.0
 REFUSED_BUDGET_S = 20.0
@@ -1540,8 +1539,7 @@ def _link() -> Any:
     return browser_link
 
 
-_LINK_STEP = re.compile(r"offer the member's own computer (?:first )?\(free\): `hcb browser link --site SITE --reason "
-                        r"\"…\"`; else ")
+_LINK_STEP = re.compile(r"the member's computer \(`hcb browser link`\), ")
 
 
 def wall_note(key: str, bid: str | None = None, **kw: Any) -> str:

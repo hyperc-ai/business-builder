@@ -14,8 +14,9 @@ from . import VERSION
 # A member's shell must not redirect the robots or give them another account's credentials.
 DROP_PREFIXES = ("ANTHROPIC_", "OPENAI_", "CODEX_", "DEEPSEEK_")
 DROP = ("CLAUDECODE", "HCB_UGS_URL", "P34_WS_UGS_URL")
-# (HCB_BROWSER_LINK: a program that lets a hosted app open sites on the member's own computer, where this one runs)
-OFF = ("HCB_HUB_COMMANDS", "HCB_LLM_JOURNAL", "HCB_ENGAGEMENT", "HCB_ACHIEVEMENTS", "HCB_BROWSER_LINK")
+# (HCB_BROWSER_LINK: a program that lets a hosted app open sites on the member's own computer, where this one runs.
+# HCB_CONNECTIONS: websites' keys that the app gets and renews by itself: they need an address on the web for the site's answer)
+OFF = ("HCB_HUB_COMMANDS", "HCB_LLM_JOURNAL", "HCB_ENGAGEMENT", "HCB_ACHIEVEMENTS", "HCB_BROWSER_LINK", "HCB_CONNECTIONS")
 LOCAL = ("127.0.0.1", "localhost")
 CA_LISTS = ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem")      # Fedora and its kin, openSUSE
 # runtime.json's names and the variables the app (or the Windows layer) reads

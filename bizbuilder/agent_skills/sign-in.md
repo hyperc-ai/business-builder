@@ -24,10 +24,14 @@ never see the mail, the code or the link.
 - The code is typed only on the page's own site, on its sign-in page, and shows as dots (split code boxes get one
   character each). You never have it: never type it as TEXT, and never read the field back (`eval`, `text`).
 - Never read a mailbox in the browser, never `hcb vault get` a mailbox, and never ask for a code in `hcb ask`.
+- An answer that says no code was found, or several: add the shape the page's field asks for, `--like 999999` or `--like
+  AAAA-9999` (A: a letter, 9: a digit, X: either), once.
 - A password-reset, e-mail-change, withdrawal, payout or payment mail is never used: codes are for signing in only.
-- No code came: press the site's "resend" once and run the same command once more, then hand the step over (below).
+- No code came: run the same command once more with `--wait 300` (a new code makes the one under way worthless). Still none:
+  press the site's "resend" once and run the same command once more, then hand the step over (below). A code refused after a
+  resend was the older one: the same command again, without pressing resend.
   No link came: run it once more **without** pressing resend (two different links are never opened), then hand over.
-- Two possible codes, no code, or a mail that is not a sign-in: hand the step over.
+- Still two possible codes, no code, or a mail that is not a sign-in: hand the step over.
 - The mailbox is missing (`hcb vault list`), or the reply says the member must fix it: `hcb vault request NAME
   --kind mailbox --why "the sign-in codes SITE e-mails"`, once (the reply says when the app already asked), then do
   other work or hand the step over — unless you propose sign-in steps for the site (`multi` true, below): the
@@ -57,17 +61,25 @@ for the next period; expired: fetch a new one, never a new seed); type it with `
   URL` opens the site's sign-in page and reads what it asks for (`found`, `suggest`, `multi`, `next`).
 - **Probe again after each submit** (`hcb login probe`): a code or a new-device step often appears only after the
   password or the e-mail address. The code page's probe already starts with the login you typed: propose that one.
+  A page of the provider behind "Continue with …" is no step of its own: the site's one `sso` step covers it.
+- `other_ways`: buttons the probe saw and could not name ("Send me a key"). One of them may be the code or link by e-mail: press
+  it, then probe again.
 - Identifier first (Next, then the password) alone is NOT multi-step: a saved login is enough.
 - When a site offers both, prefer its e-mailed code over "Continue with Google".
-- `multi_blocked: google_gate` means Google refuses this browser: use the site's password or e-mailed-code route,
-  else `hcb blocked --reason need_user`. Never hand a Google sign-in over from a HyperC browser (below).
+- The member wants "Continue with …" for a site that has a password too: `or_with` in the probe's answer is that step, ready to
+  propose (`'[{"type": "sso", "provider": "google", "entry": "VAULT_NAME"}]'`: the entry is the provider's login, no site in the step).
+- `multi_blocked: google_gate` means this browser was refused on a Google sign-in page. Retry, try another browser, or
+  use the site's password or e-mailed-code route. Hand the page over only on the member's
+  own computer (`hcb browser handoff --signin --reason "…"`); elsewhere, when those routes are not available,
+  `hcb blocked --reason need_user`.
 
 ## Proposing the steps
 - `multi` true: propose **once**, `hcb login propose SITE --steps '<the suggest JSON>'` (`--name NAME`; default
   like `ebay-signin`). The member gets ONE checklist item and saves the steps on Passwords & Keys, adding each missing
   entry there: no `hcb vault request` per entry, no other item.
 - A later proposal for the same site adds to the open one. Saved steps that miss a step: `hcb login propose SITE
-  --update NAME --steps …`.
+  --update NAME --steps …`. Steps that are wrong (the site dropped one, or signs in another way now): the same with
+  `--whole`, and all the steps in their order.
 - Go on with other work; end with `hcb blocked --reason need_user` only when nothing else can go on.
 
 ## Following the steps
@@ -78,26 +90,29 @@ for the next period; expired: fetch a new one, never a new seed); type it with `
 - Run `hcb login show` (or `hcb login show NAME`), then each step's `do` in order, checking `hcb browser text` after
   each.
 - A step that is not `ok` (or `session`): stop and say which step it is — the member fixes it on Passwords & Keys.
+- "unsure" from `login run`: the page shows neither a sign-in nor a sign-out. Look at it (`hcb browser text`): signed in, go on.
+  Not signed in: open the site's sign-in page and run it once more. A check on the last step (`hcb login propose … --update`)
+  ends the doubt.
 - `hcb login verify NAME` tests the steps in a fresh browser, once per change of the entries; it never touches
   this business's own browser. `untested` or `blocked` is not a failure.
 - A "Sign in with …" step's login is typed only on the provider's own sign-in page (anywhere else it is refused); a
   `session` step types nothing — pick the account on the provider's chooser.
-- A provider's consent screen is the member's: `hcb browser handoff --reason "allow SITE" --vault NAME`. So is a
-  step you cannot do (its `do` hands it over).
+- A provider's consent screen: complete it through the browser when you can. Hand over only what remains:
+  `hcb browser handoff --reason "allow SITE" --vault NAME`. A step whose `do` hands it over is one the recipe
+  could not finish.
 
 ## Still the member's
-A CAPTCHA, a phone push, a text message's code (when no saved phone reads it), a provider's consent screen
-("Sign in with Google/Apple" → Allow), a WalletConnect QR, or any step the vault cannot answer → `hcb browser
-handoff --reason "…" --vault LOGIN` (the site's saved login, never the mailbox), then `hcb blocked --reason
-need_user`. Never try to solve or bypass these.
+Handle a CAPTCHA, a phone push, a text message's code (when no saved phone reads it), a provider's consent screen
+("Sign in with Google/Apple" → Allow), a WalletConnect QR, or a step the vault cannot answer through the browser
+when you can. Hand over only what remains: `hcb browser handoff --reason "…" --vault LOGIN` (the site's saved login,
+never the mailbox), then `hcb blocked --reason need_user` only when nothing else can go on.
 - When the member gives the browser back after signing in, they may have a checklist item to save the steps: `hcb
   login show` next time.
 - A passkey or a wallet extension cannot be done in this browser, not even by the member: say so with `hcb blocked
   --reason need_user --explain "…"`.
-- Google refusing a HyperC browser ("This browser or app may not be secure") is **not** handed over — the member is
-  refused there too. Use the site's password or e-mailed-code route, else `hcb blocked --reason need_user`. On the
-  member's own computer (`hcb whoami` → browser `rung` member) Google refuses only you: `hcb browser handoff --signin
-  --reason "…"` opens the window again without you, and the member signs in there.
+- Google showing "This browser or app may not be secure" is a page to retry or to leave by another route (the site's
+  password or an e-mailed code). On the member's own computer (`hcb whoami` → browser `rung` member), `hcb browser
+  handoff --signin --reason "…"` reopens the window without you when that helps.
 
 ## Never
 - Read mail, or open a webmail or a provider's account page (mail, files, calendar, settings). A link that lands on

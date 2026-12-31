@@ -92,6 +92,20 @@ def _registration_tick() -> None:
     t.start()
 
 
+_connections: dict[str, threading.Thread | None] = {"thread": None}
+
+
+def _connections_tick() -> None:
+    """In a thread of its own, never the registrations' one: a renewal must not wait until a page is closed."""
+    from . import connections
+    t = _connections["thread"]
+    if t is not None and t.is_alive() or not connections.due():
+        return
+    t = _connections["thread"] = threading.Thread(target=_guard, args=("connections", connections.tick), daemon=True,
+                                                  name="connections-pass")
+    t.start()
+
+
 def tick() -> None:
     """Called by orchestrator.tick() every few seconds; cheap, never raises."""
     _guard("hooks", ensure_hooks)
@@ -124,6 +138,7 @@ def tick() -> None:
     _guard("process", _process_tick)
     _guard("member_asks", _member_asks_tick)
     _guard("registration", _registration_tick)
+    _guard("connections", _connections_tick)
     _guard("partner_mail", _partner_mail_tick)
     _guard("groups_inbox", _groups_inbox_tick)
     _guard("ugs_reask", _ugs_reask_tick)

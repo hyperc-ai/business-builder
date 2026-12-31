@@ -33,7 +33,8 @@ execution** ("Autopilot: exit / execution"), the schedule, the gate below, the s
   `act(decision)` for each decision the app accepted, and records its result.
 - **OFF** (or the gate allows the checklist only): each decision becomes the member's checklist item — one per
   position, rewritten when the target moves, its price table in the body; Done records the price as set.
-- Never list, reprice, sell or accept a bid on the venue by hand: the service does it, through your `act()`.
+- Never list, reprice, sell or accept a bid on the venue by hand: the service does it, through your `act()`. Listings in
+  your browser, on a site where the member said yes to that: `skills/seller-work.md`.
 
 ## The contract (`exit/repricer.py`)
 ```python

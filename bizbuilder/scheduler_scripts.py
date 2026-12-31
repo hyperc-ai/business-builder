@@ -55,12 +55,15 @@ def scheduler_run(business_id: str) -> str:
 
 
 def _env(b: dict) -> dict:
-    from . import ram
+    from . import connections, ram
     env = dict(os.environ)
     env.update(ram.scratch_env(b["id"]))
     env.update({"HCB_HOME": str(config.HOME), "HCB_URL": f"http://127.0.0.1:{config.PORT}",
                 "HCB_BUSINESS": b["id"], "HCB_RUN": scheduler_run(b["id"]), "HCB_PYTHON": sys.executable,
                 "PATH": f"{os.path.dirname(sys.executable)}{os.pathsep}{env.get('PATH', '')}"})
+    env.pop("HCB_CONNECTIONS", None)
+    if connections.offered():
+        env["HCB_CONNECTIONS"] = "on"
     return env
 
 

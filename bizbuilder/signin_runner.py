@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 import time
@@ -10,6 +11,7 @@ from fastapi import HTTPException
 
 from . import browser, db, events, signin, vault, workflow_schema
 
+SETTLE_S = 10
 TABLE = "signin_runs"
 db.register_schema("""
 CREATE TABLE IF NOT EXISTS signin_runs (
@@ -33,6 +35,7 @@ CREATE INDEX IF NOT EXISTS signin_runs_status ON signin_runs(status);
 """)
 db.ensure_column(TABLE, "handoff", "TEXT NOT NULL DEFAULT ''")
 db.ensure_column(TABLE, "note", "TEXT NOT NULL DEFAULT ''")
+db.ensure_column(TABLE, "settles", "INTEGER NOT NULL DEFAULT 0")
 workflow_schema.BUSINESS_TABLES = (*workflow_schema.BUSINESS_TABLES,
                                    *(t for t in (TABLE,) if t not in workflow_schema.BUSINESS_TABLES))
 
@@ -193,7 +196,8 @@ WORDS = {
     "run_waiting": "Signing in with “{name}” in this business's browser ({done} of {n} steps so far) — hcb asks again "
                    "by itself",
     "run_note_ok": "Signed in ({n} steps): go on in the browser (`hcb browser text`).",
-    "run_note_failed": "Step {n} failed: {why} — do not run it again in a loop; fix what it says, or hand the sign-in "
+    "run_note_failed": "Step {n} failed: {why} — do not run it again in a loop; fix what it says (steps that are wrong: "
+                       "`hcb login propose SITE --update NAME --whole --steps …`), or hand the sign-in "
                        "over (`hcb browser handoff --reason \"sign in to {site}\" --vault {name}`)",
     "run_note_member": "The step is the member's and the page is handed over (handoff): end with `hcb blocked --reason "
                        "need_user`.",
@@ -217,6 +221,17 @@ WORDS = {
     "run_note_end": "The sign-in ended “{status}”: {why}",
     "run_note_already": "Already signed in (the sign-in page led to the signed-in site): go on in the browser "
                         "(`hcb browser text`) — no attempt was used.",
+    "settled": "Not needed any more: the browser is signed in to the site",
+    "event_settled": "Question #{id} put away: the browser is signed in to {site}",
+    "robot_settled": "Signed in to {site}: the member's step (Question #{id}) is done and put away. Do not wait for them: go on.",
+    "settled_go_on": "The browser is signed in and the question “{title}” was put away: nobody has to do anything there. "
+                     "Continue your task.",
+    "run_browser_waits": "Your own `hcb login run` signs in in this browser now: the command waits until it is through, or it would "
+                         "take the page away from under it",
+    "run_unsure": "{site} asks for no sign-in here, and nothing on the page says that this browser is signed in — nothing typed",
+    "run_note_unsure": "Nobody knows whether this browser is signed in: the page asks for nothing and shows no sign-out. Look at it "
+                       "(`hcb browser text`, `hcb browser shot`). It shows the account: go on. It does not: open the site's sign-in "
+                       "page and run `hcb login probe`, or hand it over. No attempt was used.",
     "run_note_caller_gone": "Your run ended while the sign-in ran: it stopped there (no attempt was used).",
     "run_note_archived": "The business was archived or deleted while the sign-in ran: it stopped there (no attempt "
                          "was used). End now.",
@@ -565,7 +580,7 @@ class Own(Target):
                 agent_api._browser_read(self.ctx, self.bid, "signin_probe")
                 agent_api._browser_lease(self.ctx, self.bid, "signin_probe", None, False)
                 st = browser.call("signin_probe", business_id=self.bid, run_id=self.ctx.get("run_id"), actor="robot",
-                                  _robot_cmd="signin_probe", state=True, check=check, timeout=CALL_S,
+                                  _robot_cmd="signin_probe", state=True, check=check, signs_in=True, timeout=CALL_S,
                                   _lease_class=cloud_browser.lease_class(self.bid, "robot",
                                                                          script=bool(self.ctx.get("script"))))
             except (browser.HumanInControl, agent_api.Locked):
@@ -607,6 +622,7 @@ class Own(Target):
             login = browser_logins.check_name(recipe)
         except ValueError:
             login = ""
+        self.ctx.pop("_settles", None)
         return agent_api._handoff(self.ctx, b, reason, login)
 
 
@@ -826,6 +842,7 @@ def run(bid: str, recipe: str, target: str, sid: int, ctx: dict) -> None:
             counted = 0
         said = _clean(said, bid)
         extra = {"note": _clean(note, bid) if note else "",
+                 "settles": int(tgt.ctx.get("_settles") or 0) if handed else 0,
                  "handoff": db.jdump({k: handed.get(k) for k in ("id", "handed", "deferred", "note")}) if handed
                  else ""} if isinstance(tgt, Own) else {}
         try:
@@ -931,6 +948,10 @@ def _signed_in(st: dict, rsite: str) -> bool:
         not any(p.get(k) for k in ("identifier", "password", "code", "sso", "passkey"))
 
 
+def _proves(st: dict) -> bool:
+    return bool((st.get("probe") or {}).get("signouts"))
+
+
 def _offers_signin(st: dict, url: str = "") -> bool:
     p = st.get("probe") or {}
     if p.get("offers"):
@@ -953,6 +974,22 @@ def _offers_signin(st: dict, url: str = "") -> bool:
         if browser.same_site(browser.host_of(str(href)), host) and ((h.path or "/").rstrip("/") or "/") == want:
             return True
     return False
+
+
+def _signin_link(st: dict, url: str = "") -> str:
+    p = st.get("probe") or {}
+    if p.get("signouts") or any(p.get(k) for k in ("identifier", "password", "code", "sso", "passkey")):
+        return ""
+    at = {re.sub(r"[?#].*$", "", x).rstrip("/"): x for x in p.get("offer_links") or [] if isinstance(x, str)}
+    if len(at) != 1:
+        return ""
+    (page, href), = at.items()
+    host = browser.host_of(href)
+    here = str(st.get("host") or "")
+    if not re.match(r"https?://" if re.match(r"http://", url, re.I) else r"https://", href, re.I) or not browser.same_site(host, here) or \
+            (host, urllib.parse.urlsplit(page).path) == (here, str(st.get("path") or "/").rstrip("/")):
+        return ""
+    return href
 
 
 def _left_signin(st: dict, url: str) -> bool:
@@ -1347,11 +1384,49 @@ def _steps(bid: str, recipe: str, tgt: Target, sid: int, ctx: dict, out: list[di
 
         def already(x: dict) -> bool:
             return first_own and _signed_in(x, rsite) and \
-                ((_left_signin(x, url) and not _offers_signin(x, url)) or
+                (((_left_signin(x, url) or _proves(x) and (not last_check or _cheap_check(last_check, x))) and
+                  not _offers_signin(x, url)) or
                  (_check_says_more(last_check, url) and _cheap_check(last_check, x)))
 
+        def through(x: dict) -> bool:
+            return tgt.own and i > 0 and typ != "email_link" and not fit(x) and _signed_in(x, rsite) and _proves(x) and \
+                (proven(x) if last_check else _left_signin(x, url))
+
+        def proven(x: dict) -> bool:
+            if not last_check or not on_own_site(x.get("host")):
+                return False
+            if next(iter(last_check)) in ("host", "path"):
+                return _check_says_more(last_check, url) and _check_ok(last_check, x)
+            ck0, check_now[0] = check_now[0], last_check
+            try:
+                _ok, x = poll(lambda _x: True, wait_s=0, who=rec, before=True)
+            finally:
+                check_now[0] = ck0
+            return _check_ok(last_check, x)
+
         try:
-            ok, st = poll(lambda x: fit(x) or already(x), expect=typ, who=rec, before=True)
+            if typ == "credentials" and f.get("start"):
+                ck0, check_now[0] = check_now[0], {"selector": str(f["start"])}
+                try:
+                    _ok, st = poll(lambda x: _fits(typ, x) or already(x) or bool(x.get("selector")), who=rec, before=True)
+                finally:
+                    check_now[0] = ck0
+                if st.get("selector") and not _fits(typ, st) and not already(st):
+                    with contextlib.suppress(_StepFail, RuntimeError, ValueError):
+                        tgt.do("click", selector=str(f["start"]))
+            ok, st = poll(lambda x: fit(x) or already(x) or through(x) or bool(i == 0 and _signin_link(x, url)), expect=typ, who=rec, before=True)
+            if i == 0 and not fit(st) and not already(st) and (link := _signin_link(st, url)):
+                if not proven(st):
+                    url = link
+                    if tgt.do("open", url=url).get("wall"):
+                        raise _End("blocked", say("verify_blocked", site=rsite))
+                ok, st = poll(lambda x: fit(x) or already(x), expect=typ, who=rec, before=True)
+            if not first_own and through(st):
+                time.sleep(STUCK_SEEN_S)
+                _ok, st = poll(lambda x: True, wait_s=0, who=rec, before=True)
+                if through(st):
+                    return "ok", say("verify_ok_one" if len(out) == 1 else "verify_ok", n=len(out), name=recipe)
+                ok, st = poll(fit, expect=typ, who=rec, before=True)
             if first_own and not fit(st) and _signed_in(st, rsite):
                 sure = not ok and not _offers_signin(st, url)
                 if ok:
@@ -1367,6 +1442,9 @@ def _steps(bid: str, recipe: str, tgt: Target, sid: int, ctx: dict, out: list[di
                     finally:
                         check_now[0] = ck0
                     sure = _signed_in(st_ck, rsite) and _check_ok(last_check, st_ck)
+                if sure and not last_check and not _proves(st):
+                    raise _End("failed", words("run_unsure", site=rsite), handoff=False,
+                               note=WORDS["run_note_unsure"], counted=False)
                 if sure:
                     raise _End("ok", words("run_already", site=rsite), handoff=False,
                                note=WORDS["run_note_already"], counted=False)
@@ -1832,6 +1910,92 @@ def own_running(bid: str) -> bool:
                       (*ids, bid)))
 
 
+def own_run(bid: str | None, run_id: str | None) -> int | None:
+    """The run of sign-in steps that goes on in business `bid`'s own browser for robot run `run_id` itself: its other browser commands wait for that one (agent_api.browser_cmd)."""
+    with _lock:
+        ids = [k for k in _live if live(k)]
+    if not ids or not bid or not run_id:
+        return None
+    marks = ",".join("?" for _ in ids)
+    r = db.q1(f"SELECT id FROM {TABLE} WHERE id IN ({marks}) AND business_id=? AND run_id=? AND target='own' AND status='running'",
+              (*ids, bid, run_id))
+    return r["id"] if r else None
+
+
+def owner(bid: str, task: int) -> str:
+    r = db.q1(f"SELECT recipe FROM {TABLE} WHERE business_id=? AND settles=? ORDER BY id DESC LIMIT 1", (bid, int(task)))
+    return r["recipe"] if r else ""
+
+
+def disown(bid: str, task: int, to: int = 0) -> None:
+    db.x(f"UPDATE {TABLE} SET settles=? WHERE business_id=? AND settles=?", (int(to), bid, int(task)))
+
+
+def _same_robot(run_id: str | None, asked: str | None) -> bool:
+    if not run_id or not asked:
+        return False
+    if run_id == asked:
+        return True
+    rows = {r["id"]: r for r in db.q("SELECT id, kind, role, status FROM runs WHERE id IN (?, ?)", (run_id, asked))}
+    a, b = rows.get(run_id), rows.get(asked)
+    return bool(a and b) and (a["kind"], a["role"]) == (b["kind"], b["role"]) and b["status"] not in ("queued", "running")
+
+
+def settle_handoff(ctx: dict, bid: str | None, recipe: str = "") -> str:
+    try:
+        if not bid or ctx.get("_signin_run") or ctx.get("_registration") or browser.member_handoff(bid):
+            return ""
+        from . import browser_session, codex_runner
+        said = ""
+        for t in db.q("SELECT id, run_id, title, category FROM tasks WHERE business_id=? AND list='question' AND status='open' "
+                      "AND category IN (?, ?) ORDER BY id DESC",
+                      (bid, browser_session.HANDOFF_CATEGORY, browser_session.CATEGORY)):
+            r = db.q1(f"SELECT recipe, steps FROM {TABLE} WHERE business_id=? AND settles=? ORDER BY id DESC LIMIT 1",
+                      (bid, t["id"])) if _same_robot(ctx.get("run_id"), t["run_id"]) else None
+            row = _recipe(bid, r["recipe"]) if r else None
+            if not row or (recipe and r["recipe"] != recipe):
+                continue
+            url = str(row.get("url") or "")
+            rsite = signin.recipe_site(url)
+            steps = [x for x in vault.spec_of(row).get("steps") or [] if isinstance(x, dict)]
+            n = int((db.jload(r["steps"], []) or [{}])[-1].get("n") or 0)
+            if not steps or n < 1 or n <= len(steps) and steps[n - 1].get("type") == "member_step":
+                continue
+            if not recipe:
+                st = browser.call("signin_peek", business_id=bid, tab_of=ctx.get("run_id"), timeout=SETTLE_S)
+                check = steps[-1].get("check") if isinstance(steps[-1].get("check"), dict) else None
+                if not isinstance(st, dict) or not _signed_in(st, rsite) or \
+                        not (_proves(st) or _check_says_more(check, url) and _cheap_check(check, st)):
+                    continue
+            if not codex_runner.claim("UPDATE tasks SET status='dismissed', answer=?, answered_by=?, answer_seen=1, "
+                                      "updated_at=? WHERE id=? AND status='open'",
+                                      (WORDS["settled"], browser_session.WORDS["by_app"], time.time(), t["id"])):
+                continue
+            if t["category"] == browser_session.HANDOFF_CATEGORY:
+                if other := browser_session.open_handoff(bid):
+                    browser.handed_tab(bid, other["run_id"])
+                else:
+                    browser.handoff_pin(bid, on=False)
+            events.emit("supervisor", words("event_settled", id=t["id"], site=rsite), business_id=bid,
+                        run_id=ctx.get("run_id"))
+            events.state(bid, "tasks")
+            events.state(bid, "browser")
+            said = words("robot_settled", id=t["id"], site=rsite)
+            from . import orchestrator
+            orchestrator.side_page_done(bid, t)
+        return said
+    except Exception as e:
+        print(f"[signin] hand-off of {bid} not looked at: {type(e).__name__}", flush=True)
+        return ""
+
+
+def settled_meanwhile(bid: str, run: dict) -> str:
+    t = db.q1("SELECT title FROM tasks WHERE business_id=? AND run_id=? AND list='question' AND status='dismissed' AND "
+              "answer=? AND updated_at>=? ORDER BY id DESC LIMIT 1",
+              (bid, run["id"], WORDS["settled"], run.get("started_at") or 0))
+    return words("settled_go_on", title=t["title"]) if t else ""
+
+
 def ran_lately(bid: str, recipe: str, run_id: str | None, within_s: float) -> bool:
     return bool(db.q1(f"SELECT 1 FROM {TABLE} WHERE business_id=? AND recipe=? AND target='own' AND "
                       "COALESCE(run_id,'')=? AND (status='running' OR COALESCE(ended_at, started_at)>?)",
@@ -1875,6 +2039,8 @@ def _run_reply(v: dict, bid: str) -> dict:
     elif st != "ok":
         bad = next((s for s in steps if s.get("state") == "failed"), None)
         out["failed_step"] = bad["n"] if bad else None
+        if v.get("note") == WORDS["run_note_unsure"]:
+            out["status"] = "unsure"
     return vault.redact_business(vault.redact_deep(out), bid)
 
 
@@ -1883,9 +2049,9 @@ def run_who(ctx: dict, bid: str | None) -> str | None:
         return signin.WORDS["login_no_business"]
     if ctx.get("script"):
         return None
-    who = db.q1("SELECT kind FROM runs WHERE id=? AND business_id=?", (ctx.get("run_id"), bid)) \
+    who = db.q1("SELECT kind, role FROM runs WHERE id=? AND business_id=?", (ctx.get("run_id"), bid)) \
         if ctx.get("run_id") else None
-    return None if who and who["kind"] == "main" else WORDS["run_who"]
+    return None if who and (who["kind"] == "main" or who["kind"] == "subtask" and who["role"] == "live_watch") else WORDS["run_who"]
 
 
 def may_run(ctx: dict, bid: str | None) -> bool:
@@ -1965,7 +2131,10 @@ def cmd_run(ctx: dict, body: dict) -> dict:
         n = len([s for s in vault.spec_of(_recipe(bid, v["recipe"]) or {}).get("steps") or [] if isinstance(s, dict)])
         raise RunWaiting(sid, words("run_waiting", name=v.get("recipe") or "", done=len(v.get("steps") or []),
                                     n=n or "?"))
-    return _run_reply(v, bid)
+    out = _run_reply(v, bid)
+    if out.get("ok") and (done := settle_handoff(ctx, bid, v.get("recipe") or "")):
+        out["note"] = " ".join(x for x in (out.get("note"), done) if x)
+    return out
 
 
 

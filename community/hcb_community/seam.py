@@ -20,7 +20,8 @@ class SeamError(Exception):
 
 @dataclass(frozen=True)
 class Seam:
-    where: str                                        # "module.attribute" under bizbuilder (Playwright: the full name);
+    where: str                                        # "module.attribute" or "module.Class.method" under bizbuilder
+                                                      # (Playwright: the full name);
                                                       # "module.table[key].attribute" for an entry of a table
     like: Any                                         # a function's parameters "a, b, *, c", or a type, or a check
     make: Callable[[Any], Any]                        # the original -> what takes its place
@@ -34,6 +35,9 @@ class Seam:
         entry = re.fullmatch(r"(.+)\.(\w+)\[(\w+)\]", mod)
         if entry:
             return getattr(importlib.import_module(f"bizbuilder.{entry[1]}"), entry[2])[entry[3]], attr
+        m, _, cls = mod.rpartition(".")
+        if cls[:1].isupper():
+            return getattr(importlib.import_module(f"bizbuilder.{m}"), cls), attr
         return importlib.import_module(f"bizbuilder.{mod}"), attr
 
     def problem(self) -> str | None:

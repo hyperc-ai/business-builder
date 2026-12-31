@@ -35,7 +35,7 @@ VIAS = ("auto", "gmail_api", "smtp", "gmail")
 GMAIL_COMPOSE = "https://mail.google.com/mail/"
 SEND_SELECTOR = ('[role=button][data-tooltip^="Send"], [role=button][data-tooltip^="Enviar"], '
                  '[role=button][data-tooltip^="Отправить"]')
-SIGNIN_HOSTS = {"accounts.google.com"}
+SIGNIN_HOSTS: set[str] = set()
 SIGNIN_PATH_RE = re.compile(r"/(?:ServiceLogin|signin|v\d/signin|AccountChooser)\b", re.I)
 SENT_WAIT_MS = 20000
 SENT_JS = """() => new Promise(done => {

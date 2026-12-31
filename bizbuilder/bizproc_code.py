@@ -25,6 +25,7 @@ MODES = ("api", "code", "mail")
 EVERY_MIN, EVERY_MAX = 5.0, 7 * 1440.0
 TIMEOUT_MIN, TIMEOUT_MAX = 30, 3600
 OUT_MAX = 2000
+NO_KEY_EXIT, NO_KEY_LINE = 75, "NO KEY NOW "
 FAILS = 3
 REPAIRS = 2
 REPAIR_EVERY_S = 3600.0
@@ -58,6 +59,7 @@ WORDS = {
         "setup_failing": "its runs fail: {text}",
         "late": "its last good answer is from {when}",
         "held": "its last good answer is from {when}; it waits for the machine's memory: {why}",
+        "no_key": "its last good answer is from {when}. {why}",
         "stopped": "it is not checked now: {why}",
         "by_hand": "{text}. The robot checked the waiting units itself on {when}",
         "repairing": "{text}. The robot is repairing it",
@@ -95,6 +97,9 @@ WORDS = {
         "test_waits": "The app makes this test by itself as soon as there is memory, runs the script from then on when "
                       "it passes, and asks a robot when it fails. Do not wait for it and do not ask again: finish "
                       "what else there is to do and end your run.",
+        "test_no_key": "The key it reads from the Vault does not work for the moment ({why}). The app gets it again, makes this test by "
+                       "itself then, and runs the script from then on when it passes. Do not ask the member for the key and do not "
+                       "ask for the test again: finish what else there is to do and end your run.",
         "test_later": "There is no memory for this test now, and the app does not make it by itself yet: {why}. Finish "
                       "what else there is to do, say that the script is not tested, and end your run.",
         "later": {"partner": "it does once the step's partner is checked", "paused": "the step is paused",
@@ -473,7 +478,8 @@ def _code_health(b: dict, row: dict) -> tuple[str, str]:
     if _late(bid, row, now):
         held = _held.get((bid, row["key"]))
         when = _when(row["last_ok_at"])
-        return ("attention", W["held"].format(when=when, why=held)) if held else ("failed", W["late"].format(when=when))
+        return ("attention", W["no_key" if isinstance(held, _NoKey) else "held"].format(when=when, why=held)) if held else \
+            ("failed", W["late"].format(when=when))
     if row["failures"] and bad:
         return "live", W["failing"].format(text=bad)
     return "live", P._why("live_code")
@@ -585,9 +591,11 @@ def _test(b: dict, s: dict, row: dict, sha: str, *, scheduled: bool) -> dict:
 
 
 def _test_next(b: dict, row: dict) -> str:
-    """What the robot hears about a test that waits for memory: `due` makes it later, or why it does not."""
+    """What the robot hears about a test that waits for memory, or for a key: `due` makes it later, or why it does not."""
     from . import datastream
-    W = WORDS["run"]
+    W, held = WORDS["run"], _held.get((b["id"], row["key"]))
+    if isinstance(held, _NoKey):
+        return W["test_no_key"].format(why=held)
     why = "paused" if row["status"] not in ("active", "draft") else "stopped" if datastream.collecting_stopped(b) else \
         "partner" if _waits(row, P.partner_rows(b["id"])) else ""
     return W["test_later"].format(why=W["later"][why]) if why else W["test_waits"]
@@ -651,6 +659,9 @@ def _run(b: dict, row: dict, *, dry: bool) -> dict:
     elif end["outcome"] == "killed_cap":
         _held.pop(k, None)
         out.update(kind="memory", why=WORDS["fail"]["memory"].format(text=_mask(end.get("reason"), 300)))
+    elif code == NO_KEY_EXIT and (no := _no_key(out["out"])):
+        out.update(spared=True, waiting=True, why=no, again=time.time() + min(_period_s(row), RETEST_S))
+        _held[k] = _NoKey(no)
     else:
         _held.pop(k, None)
         out.update(_verdict(run, code, out["out"], timeout if res.get("timed_out") else None))
@@ -659,6 +670,16 @@ def _run(b: dict, row: dict, *, dry: bool) -> dict:
                 data={"exit_code": code, "seconds": round(time.time() - out["started"], 1), "script": name,
                       "memory_peak": end["peak"]})
     return out
+
+
+class _NoKey(str):
+    """Why a step waits, when it waits for the key of an access the app keeps (connections.py) and not for memory."""
+
+
+def _no_key(text: str) -> str:
+    from . import connections
+    said = next((x for x in reversed(text.splitlines()) if x.startswith(NO_KEY_LINE)), "") if connections.offered() else ""
+    return _mask(said.removeprefix(NO_KEY_LINE), 300)
 
 
 def _verdict(run: _Run, code: int, text: str, timed_out: int | None) -> dict:
@@ -693,7 +714,8 @@ def _ended(b: dict, s: dict, row: dict, got: dict) -> dict:
     if got.get("waiting"):
         if got.get("spared"):
             end = got["end"]
-            again = ram.yielded_retry_at() if end["outcome"] == "yielded" else ram.kill_retry_at(got["op"], end)
+            again = got.get("again") or (ram.yielded_retry_at() if end["outcome"] == "yielded" else
+                                         ram.kill_retry_at(got["op"], end))
             P.update_step(bid, key, last_at=now, last_exit=got["code"], last_output=got["out"],
                           next_at=again or now + every_s)
         return out

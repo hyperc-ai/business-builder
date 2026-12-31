@@ -184,7 +184,7 @@ DEFAULT_SETTINGS = {
     "browser_backend": "auto",
     "cloud_browser_proxy": "auto",
     "cloud_browser_country": "us",
-    "cloud_browser_captchas": False,
+    "cloud_browser_captchas": True,
     "cloud_browser_session_minutes": 60,
     "browser_link": True,
     "browser_link_first": True,

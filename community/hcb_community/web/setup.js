@@ -98,7 +98,8 @@ async function news() {
 
 /** The plan's model that a role has now, else the plan's first. A plan whose models were all taken away gets one again. */
 async function planModel() {
-  const v = await api(API), p = v.providers.find(x => x.kind === "chatgpt"), mid = inUse(v, p) || chat().model;
+  const v = await api(API), p = v.providers.find(x => x.kind === "chatgpt"), last = chat().model;
+  const mid = inUse(v, p) || (!p || p.models.some(m => m.id === last) ? last : "");
   if (mid || !p) return mid;
   const list = (await api(`${API}/providers/${enc(p.id)}/discover`, { body: {} })).models;
   if (!list.length) throw new Error("OpenAI lists no model for your plan.");

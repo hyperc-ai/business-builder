@@ -68,6 +68,7 @@ Start: `<python> -X utf8 -m hcb_community [--port N] [--home DIR] [--work DIR]`
 | `P34_WS_DATAGW_URL` | `http://127.0.0.1:<gateway port>/<secret>/datagw` |
 | `HCB_HUB_COMMANDS`, `HCB_LLM_JOURNAL`, `HCB_ENGAGEMENT`, `HCB_ACHIEVEMENTS` | `off` |
 | `HCB_BROWSER_LINK` | `off`: it opens sites on the member's own computer for an app hosted elsewhere, and this one runs there |
+| `HCB_CONNECTIONS` | `off`: the app gets and renews access to websites by itself. A site sends its answer to an address on the web, which this app does not have. The app keeps it off in the community edition anyway: this is the second lock |
 | `HCB_UGS_GATEWAY_PEERS` | empty |
 | `HCB_CODEX_BIN`*, `HCB_DSH_BIN`*, `HCB_UGS_BWRAP`*, `HCB_BASH`* | from the runtime bundle when there is one |
 | `PLAYWRIGHT_BROWSERS_PATH`* | `<home>/browsers` |
@@ -123,8 +124,17 @@ wrote against. All checks run before any replacement.
 | `ugs.WORDS` | who has no account and only looks at other members' services is told to sign in, not that publishing needs an account |
 | `line_items.KIT_SRC` | the grouping tool of a business works on a table without rows: a mended copy in `<home>/kits` (`kits.py`), until the app has the fix itself |
 | `sizing.cart_view`, `sizing.next_step`, `sizing.after_change`, `sizing.op_size_cart`, `sizing._browser_cart_text`, `placing.browser_action`, `placing.block`, `orchestrator.queue_subtask` | a portfolio's button is "Prepare the cart", and its words say that a robot takes the market's API where it has one and the website otherwise (`cart_words.py`). Next to "Ask the robot to build the cart" it keeps its old name. Until the app has the fix itself |
+| `signin._gate_for`, `signin.WORDS` | the app takes for granted that Google refuses a browser on a hosted machine, and leaves "Sign in with Google" out of a sign-in there. Here the step is tried, and Google's own page says when it refuses. The words no longer say that the browser runs on a server |
 | `resources.OPTIONS` | no offer of a bigger plan when the disk or the memory is full: it gives this computer neither (the page's part is in `web/fixes.js`) |
-| `browser.LAUNCH_ARGS`, `browser.DESKTOP_UA_FORM`, Playwright's `launch_persistent_context` and `launch` (the browser that tests a sign-in's steps) | Chromium's sandbox stays on; the user agent names the real system |
+| `browser.LAUNCH_ARGS`, `browser.DESKTOP_UA_FORM`, Playwright's `launch_persistent_context` and `launch` (the browser that tests a sign-in's steps) | Chromium's sandbox stays on; the user agent names the real system; a business's browser is the installed one where the member wants that (`system_browser.py`, section 8) |
+| Playwright's `Page.click`, `Page.wait_for_selector`, `ElementHandle.click`, `Page.set_viewport_size`, `browser_forms.Forms.rule_click` | in the installed browser only: files into a page, no file dialog left on the member's screen, and a real window keeps its size. A robot's click finds its element, asks `rule_click` about it and presses it |
+| `agent_api._handoff` | a page handed over there, also by a sign-in's step or a sign-up, is a window on the member's screen; where Google refuses the driven browser it opens again without the robot |
+| `prompts.agents_md`, `registration_run.manual`, `browser.PAYMENT_HOSTS`, `autopay.WORDS`, `autopay.SWITCH`, `cloud_browser.WORDS`, `safety.attestation` | CAPTCHAs, sign-ups without a yes, identity checks, contracts and payments outside autopilot stay the member's, as the README says (`members_own.py`). The hosted app lets its robots try some of them |
+| `agent_api.HANDLERS` (`browser`), `prompts.agents_md` | robots of such a business may upload, hand a sign-in over without themselves, and are told how |
+| `browser.note_launched`, `._member_present`, `.give_back`, `.forget`, `.shutdown` | the installed browser says nothing about the robots' own one; the member's window without a robot ends with the hand-off, the business and the app |
+| `archive._close_browser`, `browser_session.later`, `app._answer_task`, `browser_link.task_closed` | the other ways a hand-off or a business ends |
+| `reconcile.GLOBAL_FIRST` (`check_browser`) | the state review takes no browser from a member who works in its window |
+| `browser.call`, `browser.take`, `cloud_browser.start` | a window the member closed opens again; file dialogs are the member's while they have it; a sign-in goes along to a cloud browser |
 
 The table in `seams.py` also lists what is only looked at (`_keep`): names the seams call or read.
 
@@ -242,6 +252,8 @@ when the disk is full.
 | `POST /api/skip`, `/api/settings`, `/api/settings/byok` (the app's) | the app's answers; 409 for a DeepSeek choice without a key, and for removing the key in use |
 | `POST /api/community/engine` | `{choice:"local|hyperc"}` → state; `POST /api/community/engine/retry` `{}` → state. In the state: `engine:{choice, in_force, hyperc_available, local:{state:"missing|failed|working|ready", words, waiting, model}}` |
 | `POST /api/community/unrestricted` | `{on, v}` → state; `POST /api/community/chat-model` `{hyperc}` → state. 403 for an agent; 409 for an old `v` or a computer with a jail. In the state: `unrestricted:{offered, on, prominent, v, at, model:{label, why, ask, hyperc}}` |
+| `POST /api/community/system-browser` | `{on, which:""\|"chrome\|edge\|brave\|chromium", only:null\|[business ids]}` → state. 403 for an agent; 409 with words when it cannot work here. In the state: `system_browser:{on, which, only, found:[{id, name}], name, why, trouble, able, yours:{"<business id>": "the browser whose window is the member's now"}, fell:[ids], elsewhere:[ids]}` |
+| `POST /api/community/system-browser/signin` | `{business_id}` → state: the page opens again in a window that no robot is connected to. The app's own `POST /api/businesses/{bid}/browser/control {who:"robot"}` ends it |
 | `GET /api/community/share` | → `{switch:"on|off|part", left_out, kinds, on, version, offered:"yes|no|unknown", ask_again, forget, consent_at, share_id, waiting, sent, held:[{n, why}], never, excluded, businesses, words}` |
 | `POST /api/community/share` | `{on, version}`: all of it or none → the same view. 409 for an older `version`, 403 when a robot turns it on |
 | `GET /api/community/share/preview` | → `{items:[{kind, business_name, bytes, masked, body}], none:{kind: words}}`. Nothing is kept |
@@ -282,6 +294,32 @@ On a workspace a robot may do anything, since the container holds nothing else. 
   the chat. It does not contain it: a program that runs as the member can use the app's plain address too.
 - When a run ends, what it started ends with it: by `/proc` on Linux, by `ps -E` on macOS, by a job on Windows.
 - The browser keeps Chromium's own sandbox.
+- **The installed browser** (`system_browser.py`): off until the member turns it on in Settings, for all businesses or for some. Then a robot's commands
+  drive the member's Chrome, Edge, Brave or Chromium over Playwright's pipe (no debugging port), in a visible window with a profile of its own at
+  `<home>/browser/<business>/window-<kind>`. The member's everyday profile is never opened. If the browser does not start, or a
+  policy names another profile, Settings says why and the robots go on with their own. One that does not answer within 30 seconds is left alone for an hour.
+  - A window the member closes is put away, and the next command that looks or opens a page gets a new one; one that types
+    or clicks is told that it did not run (`browser.call`). No file dialog opens while a robot drives.
+  - *Downloads* go to a folder in the profile, which the jail hides, and from there into the business's `downloads` as new files. The browser runs outside
+    the jail and would follow a link that a robot put there.
+  - *Uploads* from the business's folder and of its documents exist only there. (`hcb browser upload` puts pictures for a listing into a page of any
+    browser, once the member allowed that site.) `hcb` has no command for them, so a robot types `upload:PATH` into the file field and the backend does the rest. It
+    reads the file itself, inside the business's folder, through no link and nothing hidden, or takes a document of the business from the
+    database. A text file with a value of the vault or something that looks like a key is refused. The console names each file and the site, taken
+    before the page has the file. The app's
+    guards of a click (who drives, account pages, the pay robot) hold, because it is one.
+  - *A sign-in without the robot*: the driven browser closes and the same profile opens as a plain process. Robots get 423 until the member gives
+    it back or closes the window. It is ended with SIGINT, or on Windows by closing its window: SIGTERM ends Chrome before it writes its cookies.
+    "Leave site?" or a running download holds it open. Then it is ended once it wrote them, about 30 seconds later at most. The app's own end does not wait
+    that long, so a sign-in of the last half minute can be lost there.
+    A mark in the profile (`ahead`) says that its cookies are newer than
+    the app's files: the window then opens without those, and before any other browser opens they are read from a copy of the profile, by the browser
+    itself, unseen and without the network. The mark goes only when that worked. The question's
+    answer, "Not now", the archive and the app's end close the window too, and the state review leaves it alone. On a Mac a closed window is not the end
+    of the browser, so there it takes the button or quitting it. An address with anything but short plain words in it reaches the browser by
+    a private file, not on its command line. `--restore-last-session` and the setting
+    "continue where you left off" keep sign-ins that end with the browser. Brave drops those all the same.
+  - Not covered: HyperC Bot, the Business chat's browser, a page in a cloud browser, and browsers from Snap or Flatpak.
 
 Other users of the same computer: on Linux and Windows the gateway and the app refuse loopback connections from another user.
 
