@@ -83,6 +83,7 @@ TIMEOUT_S = 60.0
 FILE_MAX = 20 * 1024 * 1024
 EBAY_CALLS, EBAY_PER_S = 50, 5.0
 ETSY_FIRST_PER_S = 5
+NO_KEY_TRIES, NO_KEY_S = 2, 2.0
 RETRY_S, RETRY_MAX_S = 60.0, 3600.0
 POSITIONS_A_CALL = 50
 MIMES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
@@ -113,9 +114,9 @@ WORDS = {
 class AppError(Exception):
     """The app refused the call: every error in its words."""
 
-    def __init__(self, status: int, errors: list):
+    def __init__(self, status: int, errors: list, *, unavailable: bool = False):
         super().__init__("; ".join(str(e) for e in errors) or f"HTTP {status}")
-        self.status, self.errors = status, errors
+        self.status, self.errors, self.unavailable = status, errors, unavailable
 
 
 class UploadError(Exception):
@@ -159,12 +160,22 @@ def call(cmd: str, body: dict | None = None, *, timeout: float = 60.0) -> Any:
         except (ValueError, AttributeError):
             detail = raw
         errs = detail.get("errors") if isinstance(detail, dict) else None
-        raise AppError(e.code, errs or [detail]) from None
+        raise AppError(e.code, errs or [detail], unavailable=isinstance(detail, dict) and
+                       bool(detail.get("unavailable"))) from None
 
 
-def vault(name: str, field: str = "secret") -> str:
+def vault(name: str, field: str = "secret", *, refused: str = "") -> Any:
     """A Vault entry's field (never printed, never written to a file)."""
-    return str(call("vault_get", {"name": name, "field": field}).get("value") or "")
+    ask = {"name": name, "field": field, **({"refused": hashlib.sha256(refused.encode()).hexdigest()[:16]} if refused else {})}
+    for n in range(NO_KEY_TRIES, -1, -1):
+        try:
+            got = call("vault_get", ask).get("value") or ""
+            return got if isinstance(got, dict) else str(got)
+        except AppError as e:
+            if not n or not e.unavailable:
+                raise
+            time.sleep(NO_KEY_S)
+    raise AssertionError("unreachable")
 
 
 def hosted(venue: str, account: str, images: Iterable[int]) -> dict[int, dict]:
@@ -449,15 +460,23 @@ def _slower(pace: Pace, e: UploadError) -> None:
 
 
 _tokens: dict[str, tuple[str, float]] = {}
+_given: dict[str, str] = {}
+
+
+def _read(account: str, field: str = "secret", new: bool = False) -> Any:
+    """What the account's Vault entry holds."""
+    old = _given.get(account) if new else ""
+    try:
+        return vault(account, field, **({"refused": old} if old else {}))
+    except AppError as e:
+        raise UploadError(WORDS["no_entry"].format(account=account) if "no vault entry" in str(e) else str(e),
+                          status=503 if e.unavailable else 0, sign_in=e.status == 422) from None
 
 
 def ebay_token(account: str, sandbox: bool = False, *, timeout: float = 20.0, new: bool = False) -> str:
-    try:
-        secret = vault(account).split()
-    except AppError as e:
-        raise UploadError(WORDS["no_entry"].format(account=account) if "no vault entry" in str(e) else str(e),
-                          sign_in=e.status == 422) from None
+    secret = _read(account, new=new).split()
     if len(secret) == 1:
+        _given[account] = secret[0]
         return secret[0]
     who = vault(account, "username").strip()
     if len(secret) != 2 or not who:
@@ -514,6 +533,29 @@ def _when(iso: Any) -> float | None:
     except ValueError:
         return None
     return (t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)).timestamp()
+
+
+def etsy_access(account: str, *, new: bool = False) -> tuple[str, str]:
+    """(token, api_key) of a shop whose access the app renews: its Vault entry gives the headers to send."""
+    head = _read(account, "headers", new)
+    head = {str(k).lower(): str(v) for k, v in head.items()} if isinstance(head, dict) else {}
+    token, key = head.get("authorization", "").removeprefix("Bearer "), head.get("x-api-key", "")
+    if not token or not key:
+        raise UploadError(WORDS["etsy_token"], sign_in=True)
+    _given[account] = token
+    return token, key
+
+
+def _renewed(account: str) -> bool:
+    """Whether the app renews this account's access: then its Vault entry gives headers."""
+    if account and account not in _given:
+        try:
+            etsy_access(account)
+        except UploadError as e:
+            return e.status == 503
+        except Exception:
+            return False
+    return account in _given
 
 
 def etsy_upload(path: str | os.PathLike, shop_id: Any, listing_id: Any, token: str, api_key: str, rank: int = 1, *,
@@ -586,10 +628,11 @@ def prepare(state: dict, *, token: str | Callable[[], str] | None = None, api_ke
     if not head:
         return {}
     venue, account = head.get("venue") or "", head.get("account") or ""
+    mine = False
     if upload is None:
         if venue == "etsy" and listing is None:
             raise ValueError(WORDS["etsy_listing"])
-        if venue == "etsy" and (token is None or not api_key):
+        if venue == "etsy" and (token is None or not api_key) and not (mine := token is None and not api_key and _renewed(account)):
             raise ValueError(WORDS["etsy_token"])
         if venue not in ("ebay", "etsy"):
             raise ValueError(WORDS["upload"].format(venue=venue))
@@ -609,7 +652,9 @@ def prepare(state: dict, *, token: str | Callable[[], str] | None = None, api_ke
         return end - time.monotonic()
 
     def secret(new: bool = False) -> str:
-        if "t" not in got or new:
+        if mine and ("t" not in got or new):
+            got["t"], got["key"] = etsy_access(account, new=new)
+        elif "t" not in got or new:
             got["t"] = token() if callable(token) else token or ebay_token(account, sandbox, new=new,
                                                                           timeout=max(1.0, min(20.0, left())))
         return got["t"]
@@ -623,19 +668,20 @@ def prepare(state: dict, *, token: str | Callable[[], str] | None = None, api_ke
                 f.write_bytes(data)
                 a = upload(str(f), img, p)
             return a if isinstance(a, Address) else Address(str(a))
-        if venue == "ebay":
-            def go() -> Address:
+
+        def go() -> Address:
+            if venue == "ebay":
                 return ebay_upload(img["path"], secret(), sandbox, sha256=sha, timeout=left(), seller=account, camera=camera)
-            try:
-                return go()
-            except UploadError as e:
-                if e.status != 401 or token is not None or got.get("again"):
-                    raise
-            got["again"] = "1"
-            secret(new=True)
+            return etsy_upload(img["path"], shop_id, where, secret(), got.get("key") or api_key, rank, sha256=sha,
+                               alt=img.get("alt") or "", overwrite=p.get("price") is None, timeout=left(), camera=camera)
+        try:
             return go()
-        return etsy_upload(img["path"], shop_id, where, secret(), api_key, rank, sha256=sha, alt=img.get("alt") or "",
-                           overwrite=p.get("price") is None, timeout=left(), camera=camera)
+        except UploadError as e:
+            if e.status != 401 or token is not None or got.get("again"):
+                raise
+        got["again"] = "1"
+        secret(new=True)
+        return go()
 
     for n in range(0, len(want), POSITIONS_A_CALL):
         if left() <= 0:

@@ -138,6 +138,7 @@ When only the member can decide, ask and stop: `hcb ask "…" --applicability --
 every gate, e.g. "Assess now" on an operating business, the app's reply says it holds nothing: go on). The app adds
 the option "Go ahead anyway — accept the failing check": only the member may take it (their agent cannot; a robot
 never can — never word an option like it).
+An option of yours that keeps the design as it is accepts nothing and only makes the member answer twice: offer what could change.
 Record the failing check first with its honest FAIL verdicts and `conclusions.applicable=false`: a rejected
 report was not stored, so it cannot be accepted. Never offer your own "Accept the timing" or "Approve the failing
 check" option. The app adds its acceptance action bound to the recorded check; without it, your question only

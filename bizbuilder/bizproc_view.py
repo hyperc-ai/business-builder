@@ -103,7 +103,7 @@ WORDS = {
         "setup_next": "Saved. The robot checks it now. Next: approve {name}, so that orders can go out.",
     },
     "err": {
-        "agent": "Only the member decides this, on their own screen: partners, messages, requests and money.",
+        "agent": "Only the member decides this, on the business's Execute tab: partners, messages, requests and money.",
         "guest": "Only the owner of this app decides this: partners, messages, requests and money.",
         "gone": "It is not there any more. Reload the tab.",
         "reload": "target: the profit a month that counts as scalable. The page is older than the app: reload it",
@@ -835,12 +835,13 @@ def post_action(bid: str, aid: int, op: str, request: Request, body: dict = Body
 @router.post("/api/businesses/{bid}/process/variant/{vid}/try")
 def post_variant(bid: str, vid: int, request: Request, body: dict = Body(default={})):
     """The copy of this business on the path the member chose ({n, sha}: the one the page showed)."""
-    from . import appstore, bizproc_variant
+    from . import appstore, bizproc_variant, connections
     who = _member(request)
     b = _alive(bid)
     _own("bizproc_variants", bid, vid)
+    accesses = connections.owner_refusal(request) is None
     try:
-        got = _say(lambda: bizproc_variant.take(b, vid, body.get("n"), body.get("sha"), who))
+        got = _say(lambda: bizproc_variant.take(b, vid, body.get("n"), body.get("sha"), who, accesses=accesses))
     except appstore.NotEntitled as e:
         raise appstore.refusal(e, request)
     return _done(bid, **got)

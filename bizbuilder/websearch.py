@@ -639,10 +639,6 @@ FREE_ENOUGH = 3
 def search(q: str, n: int = 8, *, business_id: str | None = None, run_id: str | None = None,
            source: str = "search", order: tuple | list | None = None, member: bool | None = None,
            product: str = "", before_hosted_call=None, after_hosted_call=None) -> dict:
-    if looks_private(q):
-        return {"provider": None, "results": [], "errors": [
-            "refused: the query looks private (a credential, a workspace link, an e-mail, a card number or a "
-            "workspace address) and every search provider is a third party. Search for the public question only."]}
     pref = db.get_setting("search_provider", "auto")
     errors = []
     mine = [p for p in (order or ()) if p in PROVIDERS]

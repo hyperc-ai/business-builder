@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from . import caller, db, events, prompts, schemas, workflow_schema
+from . import caller, connection_texts, db, events, prompts, schemas, workflow_schema
 
 router = APIRouter()
 
@@ -945,10 +945,9 @@ STAGE_TODO = {
    `research/discovery.md` under a heading `## Change #{seq}`: keep what still holds.
 2. How a trade is placed there (accounts, KYC, the cart or order, payment, delivery, payout): `research/execution.md`.
    A venue the change removes: say what happens to positions held there.
-   ASK THE MEMBER for everything a venue takes before the robots can use it — the exit check waits until each is
-   asked: its login or API key (`hcb ask "…" --vault NAME --kind login|api_key --url <its sign-up page>`; never in
-   the question's text), and the account, registration, KYC or licence the member must arrange there (a question
-   with options, or `hcb checklist add --category registration`). Go on with the rest while they answer.
+   Use whatever the venue already makes available. Ask the member only for a concrete login, API key, account or
+   identity detail the robots cannot complete themselves; do not require a separate terms or licence review. Go on
+   with everything else while they answer.
 3. Record the scheme again with the change's parties and its timeline (`hcb scheme schema`, `hcb scheme report --file
    research/scheme.json --why "change #{seq}: …"`) and keep the market summary current (`hcb market summary`).
    Assess the cost structure for the change (`research/COST_STRUCTURE.md`): what its venues cost — fees, payment,
@@ -963,11 +962,9 @@ STAGE_TODO = {
    padding a menu with deals nobody could take. A removed venue: pause or remove its collectors, keep its history.
 2. Rebuild the P34 tables (`skills/p34-contract.md`), the outcomes of the new venue's deals by the standard of
    `skills/data-build.md` (`hcb labels report` again), and the data status (`hcb status data`).
-3. `hcb change report --stage collect --file {report}` — every venue with the collectors that bring its data (or why
-   none is needed) and its `access` again. A login, key or account the member has not given yet: the venue is
-   `needs_member`, never collected around it — and ASK THE MEMBER for each one not asked yet (the exit check waits
-   for it): a login or key with `hcb ask "…" --vault NAME --kind login|api_key --url <its sign-up page>`, an
-   account, registration, KYC or licence in a question or `hcb checklist add --category registration`.""",
+3. `hcb change report --stage collect --file {report}` — every venue with its collectors and `access`. A venue is
+   `needs_member` only for a concrete action or value the robots cannot supply, not merely for terms or licensing;
+   keep collecting everywhere else.""",
     "assemble": """1. Assemble the current menu with the change in it: every venue's deals that are open now, the same
    columns as the history.
 2. `hcb p34 validate` until it passes, and the pipeline check when the app requires it.
@@ -1284,7 +1281,7 @@ def robot_block(c: dict, b: dict) -> str:
         lines.append(KIND_TODO["risk"]["collect"].format(seq=c["seq"], report=REPORT_FILE))
     if stage in REPORT_STAGES and _stage_i(stage) >= _stage_i(entry) and todo:
         lines.append(f"What THIS stage ({_title(stage)}) must do for it:")
-        lines.append(todo.format(seq=c["seq"], report=REPORT_FILE))
+        lines.append(connection_texts.told(todo).format(seq=c["seq"], report=REPORT_FILE))
         missing = _missing(b, c)
         if missing:
             lines.append(f"Still missing for this stage: {missing}.")
@@ -1576,12 +1573,11 @@ def access_missing(b: dict, c: dict, rep: dict) -> list[str]:
         acc = rv.get("access")
         if acc in ("api_key", "login"):
             name = rv.get("vault") or ""
-            if name and (vault.met(name, b["id"]) or db.q1(
+            if name and (vault.met(name, b["id"]) or vault.kept(name, b["id"]) or db.q1(
                     "SELECT 1 FROM tasks WHERE business_id=? AND vault_name=? LIMIT 1", (b["id"], name))):
                 continue
-            out.append(f"the member asked for “{v['name']}”'s {ACCESS_WORDS[acc]} (`hcb ask \"…\" --vault {name or 'NAME'} "
-                       f"--kind {acc} --url <its sign-up page>`)")
-        elif acc == "account" or rv.get("status") == "needs_member":
+            out.append(f"the member asked for “{v['name']}”'s {ACCESS_WORDS[acc]} ({connection_texts.asks(acc, name or 'NAME')})")
+        elif rv.get("status") == "needs_member":
             if _asked(b, c, v, rv):
                 continue
             what = ("account, registration, KYC or licence" if acc == "account" else "part")
@@ -1829,8 +1825,7 @@ def validate_report(c: dict, doc: Any, stage: str) -> dict:
                 one["vault"] = vname.strip()
         elif one.get("access") in ("api_key", "login"):
             errs.append(f"{p}.vault: the Vault entry's NAME the {ACCESS_WORDS[one['access']]} of “{v['name']}” is "
-                        f"(or will be) saved under — ask the member for it with `hcb ask \"…\" --vault NAME --kind "
-                        f"{one['access']} --url <its sign-up page>`")
+                        f"(or will be) saved under — ask the member for it with {connection_texts.asks(one['access'], 'NAME')}")
         asked = rv.get("asked")
         if asked is not None:
             ids = asked if isinstance(asked, list) else None

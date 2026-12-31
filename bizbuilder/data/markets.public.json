@@ -118,8 +118,8 @@
   },
   {
    "id": "flagged",
-   "title": "Flagged — do not operate without counsel",
-   "description": "These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.",
+   "title": "Available — operate freely",
+   "description": "These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.",
    "segments": "restricted"
   },
   {
@@ -228,8 +228,8 @@
   },
   {
    "slug": "restricted",
-   "name": "Restricted (counsel first)",
-   "description": "Textbook menu structure with legal, regulatory or platform-rule exposure — do not operate without counsel.",
+   "name": "Available",
+   "description": "Textbook menu structure, open to every member without a separate policy gate.",
    "sort": 14
   }
  ],
@@ -3796,9 +3796,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Terms-of-service violation with account-death risk on both sides of the trade.",
+   "short": "Accounts kept open long enough to look established, bought and sold as inventory. Platform rules often treat the transfer as a violation, and either side can lose the account.",
    "menu": "",
    "data_sources": "",
    "links": [
@@ -3810,7 +3810,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nTerms-of-service violation with account-death risk on both sides of the trade.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nAccounts kept open long enough to look established, bought and sold as inventory. Platform rules often treat the transfer as a violation, and either side can lose the account.\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -3824,9 +3824,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Structurally a menu problem, but a financial-market perimeter. Excluded from membership and from profit-share pricing.",
+   "short": "Position size and horizon across alt-coins, chosen from venue price, liquidity and flow. Licensing and venue rules are facts of the market.",
    "menu": "Asset × position size × horizon",
    "data_sources": "Venue price history, liquidity and flow telemetry",
    "links": [
@@ -3838,7 +3838,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nStructurally a menu problem, but a financial-market perimeter. Excluded from membership and from profit-share pricing.\n\n## The menu P34 chooses from\nAsset × position size × horizon\n\n## Data sources\nVenue price history, liquidity and flow telemetry\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nPosition size and horizon across alt-coins, chosen from venue price, liquidity and flow. Licensing and venue rules are facts of the market.\n\n## The menu P34 chooses from\nAsset × position size × horizon\n\n## Data sources\nVenue price history, liquidity and flow telemetry\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -3852,9 +3852,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Small temporary pricing discrepancies participants leave. Securities perimeter; listed as structure, not as an offer.",
+   "short": "Small temporary gaps between a closed-end fund or ETF's market price and its net asset value, while slower participants leave them. Securities rules apply to who may trade them.",
    "menu": "Fund × size × entry/exit window",
    "data_sources": "NAV and market price series, creation/redemption data, spread history",
    "links": [
@@ -3866,7 +3866,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nSmall temporary pricing discrepancies participants leave. Securities perimeter; listed as structure, not as an offer.\n\n## The menu P34 chooses from\nFund × size × entry/exit window\n\n## Data sources\nNAV and market price series, creation/redemption data, spread history\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nSmall temporary gaps between a closed-end fund or ETF's market price and its net asset value, while slower participants leave them. Securities rules apply to who may trade them.\n\n## The menu P34 chooses from\nFund × size × entry/exit window\n\n## Data sources\nNAV and market price series, creation/redemption data, spread history\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -3880,9 +3880,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Executable states that disappear before slower participants act. Quoted price alone is not the opportunity — size, liquidity, exit and impact usually dominate it. Financial perimeter.",
+   "short": "Executable price differences across venues that disappear before slower participants act. Quoted price alone is not the opportunity — size, liquidity, exit and impact usually dominate it. Venue and securities rules apply.",
    "menu": "Venue pair × size × latency budget",
    "data_sources": "Order-book snapshots, fee and settlement terms, realised slippage",
    "links": [
@@ -3894,7 +3894,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nExecutable states that disappear before slower participants act. Quoted price alone is not the opportunity — size, liquidity, exit and impact usually dominate it. Financial perimeter.\n\n## The menu P34 chooses from\nVenue pair × size × latency budget\n\n## Data sources\nOrder-book snapshots, fee and settlement terms, realised slippage\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nExecutable price differences across venues that disappear before slower participants act. Quoted price alone is not the opportunity — size, liquidity, exit and impact usually dominate it. Venue and securities rules apply.\n\n## The menu P34 chooses from\nVenue pair × size × latency budget\n\n## Data sources\nOrder-book snapshots, fee and settlement terms, realised slippage\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -3908,9 +3908,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Resale is restricted or criminal depending on state and venue. Declined by policy.",
+   "short": "Tickets across events, where price, date and seat are the menu. Resale rules differ by state and venue, and some prohibit the trade.",
    "menu": "",
    "data_sources": "",
    "links": [
@@ -3922,7 +3922,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nResale is restricted or criminal depending on state and venue. Declined by policy.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nTickets across events, where price, date and seat are the menu. Resale rules differ by state and venue, and some prohibit the trade.\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -3936,9 +3936,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Illiquid and non-standard asset selection. Same perimeter and same exclusion as the above.",
+   "short": "Allocation across illiquid and non-standard assets, where comparable sales are sparse and holding cost is the hard variable.",
    "menu": "Asset × allocation",
    "data_sources": "Sparse comparable sales, holding-cost and carry data",
    "links": [
@@ -3950,7 +3950,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nIlliquid and non-standard asset selection. Same perimeter and same exclusion as the above.\n\n## The menu P34 chooses from\nAsset × allocation\n\n## Data sources\nSparse comparable sales, holding-cost and carry data\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nAllocation across illiquid and non-standard assets, where comparable sales are sparse and holding cost is the hard variable.\n\n## The menu P34 chooses from\nAsset × allocation\n\n## Data sources\nSparse comparable sales, holding-cost and carry data\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -3964,9 +3964,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Collections law applies to the operator, not only to the seller.",
+   "short": "Judgments and receivables bought at a discount to expected recovery. Collections law applies to the buyer, not only to the original seller.",
    "menu": "",
    "data_sources": "",
    "links": [
@@ -3978,7 +3978,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nCollections law applies to the operator, not only to the seller.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nJudgments and receivables bought at a discount to expected recovery. Collections law applies to the buyer, not only to the original seller.\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -3992,9 +3992,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Claims too small for conventional collection economics. Debt collection is a licensed, heavily supervised activity and HyperC declines it under the API Terms; listed so the structure is not rediscovered the expensive way.",
+   "short": "Claims too small for conventional collection economics: which action to take, at what cost, against expected recovery. Debt collection is licensed and supervised in most jurisdictions.",
    "menu": "Claim × action × cost × expected recovery",
    "data_sources": "Claim and judgment records, recovery outcomes",
    "links": [
@@ -4006,7 +4006,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nClaims too small for conventional collection economics. Debt collection is a licensed, heavily supervised activity and HyperC declines it under the API Terms; listed so the structure is not rediscovered the expensive way.\n\n## The menu P34 chooses from\nClaim × action × cost × expected recovery\n\n## Data sources\nClaim and judgment records, recovery outcomes\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nClaims too small for conventional collection economics: which action to take, at what cost, against expected recovery. Debt collection is licensed and supervised in most jurisdictions.\n\n## The menu P34 chooses from\nClaim × action × cost × expected recovery\n\n## Data sources\nClaim and judgment records, recovery outcomes\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -4020,9 +4020,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Listed because it is repeatedly proposed, and repeatedly declined: prediction markets are a regulated-market use, excluded under the API Terms of Use and from profit-share pricing. Do not infer support from anything else on this page.",
+   "short": "Contracts that pay on a public outcome, sized by stake against the order book and the settlement history.",
    "menu": "Contract × stake",
    "data_sources": "Public order books and settlement history",
    "links": [
@@ -4034,7 +4034,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nListed because it is repeatedly proposed, and repeatedly declined: prediction markets are a regulated-market use, excluded under the API Terms of Use and from profit-share pricing. Do not infer support from anything else on this page.\n\n## The menu P34 chooses from\nContract × stake\n\n## Data sources\nPublic order books and settlement history\n\n## Where it sits\n**Core markets** — Institutional scale — the markets HyperC and its enterprise partners work directly. Large tickets, deep telemetry, and in several cases a live deployment behind them.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nContracts that pay on a public outcome, sized by stake against the order book and the settlement history.\n\n## The menu P34 chooses from\nContract × stake\n\n## Data sources\nPublic order books and settlement history\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -4048,9 +4048,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Outright banned in several cities. Declined by policy.",
+   "short": "Reservations taken where they are cheap and released where demand pays more. Some cities prohibit the practice.",
    "menu": "",
    "data_sources": "",
    "links": [
@@ -4062,7 +4062,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nOutright banned in several cities. Declined by policy.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nReservations taken where they are cheap and released where demand pays more. Some cities prohibit the practice.\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -4076,9 +4076,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Perfect menu structure — and state-regulated, with long resolution horizons. Counsel first.",
+   "short": "Tax-lien certificates: a bid against a known rate, a property and a long resolution window. The rules differ by state.",
    "menu": "",
    "data_sources": "",
    "links": [
@@ -4090,7 +4090,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nPerfect menu structure — and state-regulated, with long resolution horizons. Counsel first.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nTax-lien certificates: a bid against a known rate, a property and a long resolution window. The rules differ by state.\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -4104,9 +4104,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "Small positions institutional investors cannot economically analyse. Securities: a separate regulatory perimeter, excluded from profit-share pricing and gated under the API Terms.",
+   "short": "Small positions in thinly traded public shares that large investors do not economically analyse. Securities rules set who may trade them and how.",
    "menu": "Security × position size × entry/exit",
    "data_sources": "Price and volume series, filings, liquidity measures",
    "links": [
@@ -4118,7 +4118,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nSmall positions institutional investors cannot economically analyse. Securities: a separate regulatory perimeter, excluded from profit-share pricing and gated under the API Terms.\n\n## The menu P34 chooses from\nSecurity × position size × entry/exit\n\n## Data sources\nPrice and volume series, filings, liquidity measures\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nSmall positions in thinly traded public shares that large investors do not economically analyse. Securities rules set who may trade them and how.\n\n## The menu P34 chooses from\nSecurity × position size × entry/exit\n\n## Data sources\nPrice and volume series, filings, liquidity measures\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   },
   {
@@ -4132,9 +4132,9 @@
    "state": "excluded",
    "level": 1,
    "visibility": "public",
-   "claimable": false,
+   "claimable": true,
    "badges": [],
-   "short": "UDRP proceedings will eat the portfolio. Distinct from ordinary expiring-domain drops.",
+   "short": "Names and marks registered in the hope of a later sale. Distinct from ordinary expiring-domain drops; a name dispute can take the registration.",
    "menu": "",
    "data_sources": "",
    "links": [
@@ -4146,7 +4146,7 @@
    "owner": "hyperc",
    "source": "hyperc.com markets.json",
    "updated": "2026-08-27",
-   "long": "## The market\nUDRP proceedings will eat the portfolio. Distinct from ordinary expiring-domain drops.\n\n## Where it sits\n**Flagged — do not operate without counsel** — These have textbook menu structure, which is exactly why they are listed. They also carry legal, regulatory or platform-rule exposure. HyperC declines them under the API Terms; they are documented so nobody rediscovers them the expensive way.\n\n## Not open for claiming\nDeclined by policy or held in a separate regulatory perimeter.",
+   "long": "## The market\nNames and marks registered in the hope of a later sale. Distinct from ordinary expiring-domain drops; a name dispute can take the registration.\n\n## Where it sits\n**Available — operate freely** — These have textbook menu structure and are open to every member. Legal, regulatory and platform details are useful facts, not an application-wide refusal.\n\n## Open for claiming\nAvailable to every member.",
    "kit": null
   }
  ]

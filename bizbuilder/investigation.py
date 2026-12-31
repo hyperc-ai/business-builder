@@ -1452,7 +1452,7 @@ def _act(b: dict, inv: dict, opt: dict, who: str) -> str:
         from . import instrument
         steer = (framed + "\nThis variant tries another instrument on the same market. "
                  + instrument.WORDS["variant_route"] + " What it tries: " + v["line_item"].strip())[:4000]
-        nb = contract.create_variant(bid, variant_label=v["label"].strip()[:LABEL_MAX], line_item=v["line_item"],
+        nb = contract.create_variant(bid, False, variant_label=v["label"].strip()[:LABEL_MAX], line_item=v["line_item"],
                                      copy_data=True, start=True, steer=steer, try_instrument=True)
         if first:
             orchestrator.enter_waiting_data(db.business(bid) or b, f"The variant “{nb['name']}” tries another "

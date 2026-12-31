@@ -169,7 +169,12 @@ def prepare(job: dict) -> dict:
     if keep:
         _write(im, job["out"], "PNG", optimize=True, **kw)
     else:
-        _write(im, job["out"], "JPEG", quality=int(job.get("quality") or QUALITY), optimize=True, **kw)
+        q, most = int(job.get("quality") or QUALITY), float(job.get("max_mb") or 0) * 1_000_000
+        _write(im, job["out"], "JPEG", quality=q, optimize=True, **kw)
+        for q in (85, 75, 65) if most else ():
+            if os.path.getsize(job["out"]) <= most:
+                break
+            _write(im, job["out"], "JPEG", quality=q, optimize=True, **kw)
     return {"ok": True, "w": im.width, "h": im.height, "ext": "png" if keep else "jpg", "white": bool(white),
             "shrunk": shrunk, "alpha": bool(alpha)}
 

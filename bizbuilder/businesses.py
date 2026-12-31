@@ -15,7 +15,8 @@ from . import account, config, db, events, markets, prompts, schemas, skill_gate
 SKILLS_DIR = pathlib.Path(__file__).parent / "agent_skills"
 KIT_SHIPPED = pathlib.Path(__file__).parent / "data" / "kit_shipped.json"
 SKILL_SHIPPED = pathlib.Path(__file__).parent / "data" / "skill_hashes.json"
-OWN_MANUALS = frozenset({"registration.md"})
+OWN_MANUALS = frozenset({"registration.md", "connection-robot.md"})
+GATED_SKILLS = {"connections.md": "access"}
 SKILL_ROOTS = (".claude/skills", ".agents/skills")
 LARGE_SKILL = 12_000
 SUMMARY_CHARS = 600
@@ -138,11 +139,26 @@ def _kit_dest(kd: pathlib.Path, rel: str) -> pathlib.Path | None:
 
 
 def _skill_gates(b: dict) -> set[str]:
+    from . import connections
+    on = {"access"} if connections.offered() else set()
     try:
         from . import p34_context
-        return {"v3"} if b.get("id") and p34_context.offered(b) else set()
+        return on | {"v3"} if b.get("id") and p34_context.offered(b) else on
     except Exception:
-        return set()
+        return on
+
+
+def _drop_copy(dest: pathlib.Path, sha: str) -> bool:
+    """A skill's copy goes, when it is still what the app wrote (`sha`)."""
+    try:
+        if dest.is_symlink() or hashlib.sha256(dest.read_bytes()).hexdigest() != sha:
+            return False
+        dest.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
 
 
 def refresh_skills(b: dict) -> list[str]:
@@ -156,6 +172,10 @@ def refresh_skills(b: dict) -> list[str]:
     gates = _skill_gates(cur_b or b)
     for p in sorted(SKILLS_DIR.glob("*.md")):
         if p.name in OWN_MANUALS:
+            continue
+        if GATED_SKILLS.get(p.name, "") not in ("", *gates):
+            if (sha := recorded.get(p.name)) and _drop_copy(sk / p.name, sha):
+                known.pop(p.name)
             continue
         try:
             data = skill_gates.render(p.read_bytes(), gates)
@@ -765,7 +785,7 @@ def _undo_clone(nb: dict) -> None:
 
 
 def clone(bid: str, name: str | None = None, *, copy_data: bool = True, variant_label: str = "",
-          description: str | None = None, params: dict | None = None) -> dict:
+          description: str | None = None, params: dict | None = None, accesses: bool = True) -> dict:
     """A new business on the same market from this one, in the same market family (`family_id`: the source's family root, or the source itself — which then becomes the root)."""
     from . import contract
     src = db.business(bid)
@@ -788,7 +808,7 @@ def clone(bid: str, name: str | None = None, *, copy_data: bool = True, variant_
     db.update_business(nb["id"], family_id=root, variant_label=(variant_label or "").strip())
     from . import sizing; sizing.copy_budget(src, nb["id"])
     from . import vault
-    keys = vault.copy_scope(bid, nb["id"])
+    keys = vault.copy_scope(bid, nb["id"], accesses=accesses)
     contract.copy_line_item(src, nb["id"])
     s, d = pathlib.Path(src["folder"]), pathlib.Path(nb["folder"])
     from . import ram

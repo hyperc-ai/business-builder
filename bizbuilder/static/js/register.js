@@ -176,7 +176,7 @@ function agreeForm(t, a, W, refresh) {
       box = c.box; el = c.el; get = c.get; clear = () => { if (c.clear) c.clear(); else empty(box); };
     } else {
       const secret = x.kind !== "date" && x.secret !== false;
-      box = h("input", { ...attrs, type: x.kind === "date" ? "date" : "text", "data-draft": key, maxlength: "200", autocomplete: "off", spellcheck: "false", autocapitalize: "off", class: secret ? "rg-dots" : null });
+      box = h("input", { ...attrs, type: x.kind === "date" ? "date" : "text", "data-draft": key, maxlength: String(x.max || 200), autocomplete: "off", spellcheck: "false", autocapitalize: "off", class: secret ? "rg-dots" : null });
       box.addEventListener("input", () => { if (box.hasAttribute("aria-invalid")) tell(""); });
       get = () => box.value.trim(); clear = () => empty(box); el = box;
       if (secret && W.show) {
@@ -281,14 +281,16 @@ export const dot = r => h("span", { class: `rg-dot rg-${tone(r)}`, role: "img", 
 export function regBox(t, refresh) {
   const r = t.registration, W = r.words || {};
   const acts = (r.actions || []).map(a => button(a, refresh, t.id)).filter(Boolean);
+  const vals = r.values ? valuesBox(t, r, W, refresh) : null, first = !!vals && !!r.values.first;
   const el = h("div", { class: `rg rg-${tone(r)}`, "data-reg": r.id === undefined ? null : String(r.id) },
     r.line ? h("p", { class: "rg-line" }, h("span", { class: `rg-dot rg-${tone(r)}`, "aria-hidden": "true" }), h("span", null, plain(r.line))) : null,
     (r.notes || []).map(n => h("p", { class: "rg-note small" }, plain(n.text), (n.links || []).map((l, i) => [i ? " · " : " ", link(l)]))),
+    first ? vals : null,
     r.code ? codeBox(t, r.code, refresh) : null,
     r.questions ? questionsForm(t, r.questions, W, refresh) : null,
     r.agree ? agreeForm(t, r.agree, W, refresh) : null,
     acts.length ? h("div", { class: "row topts rg-acts" }, acts) : null,
-    r.values ? valuesBox(t, r, W, refresh) : null,
+    first ? null : vals,
     (r.letters || []).length ? lettersBox(t, r.letters) : null);
   refocus(el, t.id);
   return el;

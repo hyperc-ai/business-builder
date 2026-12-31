@@ -112,8 +112,9 @@ ROBOT_KINDS = ("main", "subtask", "publish")
 STEER_TITLES = ("Member instruction", "Agent instruction")
 STEER_TITLE = STEER_TITLES[0]
 _WHO_MARK = r"(?:The member|The member's agent \(.{1,60}?\)|An agent that did not name itself)"
-STEER_MARK_RE = re.compile(_WHO_MARK + r" gives you this instruction(?: on the member's behalf)? — act on it now, then "
-                           r"continue the stage:\n> ")
+STEER_MARK_RE = re.compile(_WHO_MARK + r" (?:gives you this instruction(?: on the member's behalf)? — act on it now|gave you this "
+                           r"instruction(?: on the member's behalf)? before you stopped — the words above count more: leave out what "
+                           r"they take back or change, go on with the rest where you stopped), then continue the stage:\n> ")
 COMMENT_MARK_RE = re.compile(_WHO_MARK + r" added this comment(?: on the member's behalf)? — follow it where it does "
                              r"not break the hard rules:\n> ")
 STEER_MARK = "The member gives you this instruction — act on it now, then continue the stage:\n> "
@@ -1616,6 +1617,8 @@ def steers(bid: str) -> list[dict]:
     picks = []
     for r in rows:
         meta = db.jload(r["meta"], {}) or {}
+        if meta.get("again"):
+            continue
         if r["title"] in STEER_TITLES or meta.get("member") or meta.get("by"):
             picks.append((r, meta))
         if len(picks) >= 3 * STEERS_SHOWN:
@@ -2176,12 +2179,34 @@ def _earlier(bid: str, run_id: str, now: float) -> list[dict]:
                 (bid, REMINDER_SCAN, now - REMINDER_WINDOW_S, run_id, REMINDER_NOTES))
 
 
+def _shut(bid: str, run_id: str | None) -> bool:
+    """Another agent has the business's browser now: this run would be refused it."""
+    try:
+        from . import registration_run
+        return bool(registration_run.locked(bid, run_id))
+    except Exception:
+        return False
+
+
+def browser_heard(run_id: str | None, refused: bool) -> None:
+    if not run_id:
+        return
+    try:
+        r = db.q1("SELECT json_extract(meta, '$.notes_idle') idle, json_extract(meta, '$.notes_shut') shut FROM runs WHERE id=?", (run_id,))
+        if not r or not r["idle"] or refused and r["shut"]:
+            return
+        db.x("UPDATE runs SET meta=json_set(meta, '$.notes_shut', json('true')) WHERE id=?" if refused else
+             "UPDATE runs SET meta=json_remove(meta, '$.notes_idle', '$.notes_shut') WHERE id=?", (run_id,))
+    except Exception:
+        pass
+
+
 def attach(run: dict, b: dict | None) -> dict:
     """codex_runner._start: a MAIN run's instructions end with the notes waiting for the robot (prompts.notes_block — the oldest first, NOTES_PROMPT_CHARS at most: the rest wait, and the block says so)."""
     try:
         if not b or run.get("kind") != "main":
             return run
-        now = time.time()
+        now, shut = time.time(), steer_run(run) and _shut(b["id"], run["id"])
         with db._write_lock:
             cur = db.q1("SELECT status, meta FROM runs WHERE id=?", (run["id"],))
             if not cur or cur["status"] not in ("queued", "running"):
@@ -2205,6 +2230,7 @@ def attach(run: dict, b: dict | None) -> dict:
                     "notes_more": left,
                     "notes_seen_max": max([int(meta.get("notes_seen_max") or 0), *(n["id"] for n in rows)]),
                     **({"notes_waiting": [n["id"] for n in rows]} if wait else {}),
+                    **({"notes_idle": [n["id"] for n in rows if n["id"] not in left], "notes_shut": shut} if wait and rows else {}),
                     **({"notes_reminded": [n["id"] for n in earlier]} if remind else {})}
             meta.update(mine)
             sets = ", ".join(f"'$.{k}', json(?)" for k in mine)
@@ -2271,7 +2297,7 @@ def robot_take(b: dict, run_id: str | None) -> dict:
     main = bool(run and run["kind"] == "main" and run["status"] == "running" and run["business_id"] == b["id"])
     ended = main and bool(run["signal"])
     waits = main and not ended and steer_run(run)
-    now = time.time()
+    now, shut = time.time(), waits and _shut(b["id"], run_id)
     with db._write_lock:
         rows = db.q("SELECT * FROM robot_notes WHERE business_id=? AND status='pending' ORDER BY id LIMIT ?",
                     (b["id"], NOTES_PENDING_MAX + 5))
@@ -2285,6 +2311,15 @@ def robot_take(b: dict, run_id: str | None) -> dict:
             except Exception:
                 conn.rollback()
                 raise
+        if waits and shown:
+            meta, ids = db.jload((db.q1("SELECT meta FROM runs WHERE id=?", (run_id,)) or {}).get("meta"), {}) or {}, [n["id"] for n in shown]
+            had, more, idle = meta.get("notes_waiting") or [], meta.get("notes_more") or [], meta.get("notes_idle") or []
+            new = [i for i in ids if i not in had or i in more]
+            if new or idle and bool(meta.get("notes_shut")) != bool(shut):
+                db.x("UPDATE runs SET meta=json_set(COALESCE(meta,'{}'), '$.notes_waiting', json(?), '$.notes_more', json(?), "
+                     "'$.notes_idle', json(?), '$.notes_shut', json(?)) WHERE id=?",
+                     (db.jdump([*had, *(i for i in ids if i not in had)]), db.jdump([i for i in more if i not in ids]),
+                      db.jdump([*idle, *(i for i in new if i not in idle)]), db.jdump(bool(shut)), run_id))
     if take:
         events.state(b["id"], "notes")
     more = len(rows) - len(shown)

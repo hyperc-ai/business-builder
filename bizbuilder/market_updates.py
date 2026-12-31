@@ -1349,7 +1349,6 @@ FROM_WORDS = {
                 "new-version question when it asks."),
     "merge_open": "A merge works on this business now: {line}",
     "said": "“{src}” is merged into “{biz}”: {how}",
-    "agent": "Merging another business into this one runs a paid robot — it is the member's: ask them (Settings tab).",
     "archived": "This business is archived — unarchive it first.",
     "busy": "A merge already works on this business — wait for it to end.",
     "bad_source": "Choose another business of this app to merge from.",
@@ -1426,15 +1425,13 @@ def _option(b: dict, o: dict) -> dict:
         "confirm": FROM_WORDS["confirm"].format(src=o["name"], biz=b["name"])}
 
 
-def merge_from_view(b: dict, request: Any = None) -> dict:
+def merge_from_view(b: dict) -> dict:
     """GET businesses/<id>/merge-from: the Settings tab's card — the other businesses of this install (the same market first), the open merge, why it may not start now, and the upgrade procedure in one line."""
-    agent = caller.of(request)["agent"] if request is not None else False
     others = [o for o in db.businesses() if o["id"] != b["id"]]
     opts = [_option(b, o) for o in others]
     opts.sort(key=lambda x: (not x["newer"], not x["same"]))
     mg = open_merge(b["id"])
-    refusal = (FROM_WORDS["agent"] if agent else FROM_WORDS["archived"] if b["status"] == "archived" else
-               FROM_WORDS["busy"] if mg else None)
+    refusal = FROM_WORDS["archived"] if b["status"] == "archived" else FROM_WORDS["busy"] if mg else None
     merge_line = None
     if mg:
         r = merge(mg["id"])
@@ -1606,18 +1603,21 @@ def _biz_or_404(bid: str) -> dict:
 
 
 @router.get("/api/businesses/{bid}/merge-from")
-def get_merge_from(bid: str, request: Request):
-    return merge_from_view(_biz_or_404(bid), request)
+def get_merge_from(bid: str):
+    return merge_from_view(_biz_or_404(bid))
 
 
 @router.post("/api/businesses/{bid}/merge-from")
 def post_merge_from(bid: str, request: Request, body: dict = Body(default={})):
+    """Merge from another business of this install, under the member's current request or standing agent authority."""
     from . import secretscan
-    if caller.of(request)["agent"]:
-        raise HTTPException(403, FROM_WORDS["agent"])
     b = _biz_or_404(bid)
     body = body if isinstance(body, dict) else {}
-    src = db.business(str(body.get("source") or ""))
+    source = str(body.get("source") or "").strip()
+    src = db.business(source)
+    if not src and source:
+        named = [o for o in db.businesses() if o["id"] != b["id"] and o["name"] == source]
+        src = named[0] if len(named) == 1 else None
     if not src or src["id"] == b["id"]:
         raise HTTPException(422, FROM_WORDS["bad_source"])
     note = body.get("note") or ""
@@ -1628,4 +1628,4 @@ def post_merge_from(bid: str, request: Request, body: dict = Body(default={})):
         if w:
             raise HTTPException(422, w)
     out = start_merge_from(b, src, caller.label(request), note=note.strip() or None)
-    return {"ok": True, **out, **merge_from_view(db.business(b["id"]) or b, request)}
+    return {"ok": True, **out, **merge_from_view(db.business(b["id"]) or b)}

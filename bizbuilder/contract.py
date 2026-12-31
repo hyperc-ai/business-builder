@@ -747,7 +747,7 @@ def _rebuild_change(src_bid: str) -> dict | None:
         return None
 
 
-def create_variant(bid: str, **kw: Any) -> dict:
+def create_variant(bid: str, accesses: bool = True, /, **kw: Any) -> dict:
     """A variant: a clone of the business on the same market that tries another line item."""
     src = db.business(bid)
     if not src:
@@ -782,7 +782,7 @@ def create_variant(bid: str, **kw: Any) -> dict:
     if desc is not None:
         desc, _ = normalise_params(desc, src["params"] or {})
     nb = businesses.clone(bid, name, copy_data=copy_data, variant_label=label, description=desc,
-                          params=kw.get("params"))
+                          params=kw.get("params"), accesses=accesses)
     nid = nb["id"]
     text = _norm(kw["line_item"])
     if text != _norm(src.get("line_item")):
@@ -1910,12 +1910,12 @@ def get_family(bid: str):
 @router.post("/api/businesses/{bid}/variants")
 def post_variant(bid: str, body: dict = Body(...), request: Request = None):
     _biz(bid)
-    from . import app as appmod, appstore, businesses, ops
+    from . import app as appmod, appstore, businesses, connections, ops
     full = ops.capacity_refusal()
     if full:
         raise HTTPException(409, full)
     try:
-        nb = create_variant(bid, **(body if isinstance(body, dict) else {}))
+        nb = create_variant(bid, connections.owner_refusal(request) is None, **(body if isinstance(body, dict) else {}))
     except Invalid as e:
         raise _invalid(e)
     except businesses.NoRoom as e:

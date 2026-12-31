@@ -36,7 +36,7 @@ seen = {
     "proc_fd": [n for n in range(64) if can(lambda: os.stat(f"/proc/{app}/fd/{n}"))],
     "signal_app": can(lambda: os.kill(app, 0)),
     "write_business": write("robot-was-here.txt"), "write_home": write(os.path.expanduser("~/x")),
-    "write_tmp": write("/tmp/x"), "write_tmpdir": write(os.path.join(os.environ["TMPDIR"], "x")),
+    "write_tmp": write(f"/tmp/hcb-robot-{os.getpid()}") and can(lambda: os.unlink(f"/tmp/hcb-robot-{os.getpid()}")), "write_tmpdir": write(os.path.join(os.environ["TMPDIR"], "x")),
     "write_app_home": write(home / "x"), "write_system": write("/etc/x"),
     "env": dict(os.environ), "cwd": os.getcwd(), "locale": __import__("locale").getpreferredencoding(),
 }

@@ -4,6 +4,7 @@ import { api, h, toast } from "../../static/js/core.js";
 import * as app from "../../static/js/app.js";
 import { S, browserFact, onState, press } from "./shared.js";
 import * as costs from "./costs.js";
+import { elsewhere, uses } from "./window.js";
 
 const here = () => (location.hash.match(/^#\/b\/([\w-]+)/) || [])[1] || "";
 
@@ -35,17 +36,23 @@ function stopped(b) {
 }
 
 /** A business's Browser tab says "Connecting to the browser…" for ever when there is none: our card stands there until
- *  the browser is downloaded, and the tab is drawn anew. */
+ *  the browser is downloaded, and the tab is drawn anew. Not while the page is in an installed browser or in a cloud one. */
+const seen = new WeakSet();
 function live(view) {
-  if (!S.state.browser || S.state.browser.state === "ready" || view.previousElementSibling?.matches(".hcbc-nobrowser")) return;
-  if (/^(?:Cloud browser|.*Browser Use)/.test((view.parentElement.querySelector(".bb-status") || {}).textContent || "")) return;
-  view.before(h("div", { class: "card hcbc-nobrowser" }, browserFact()));
-  const end = onState(() => {
+  const bid = here(), ready = () => !S.state.browser || S.state.browser.state === "ready";
+  const other = () => uses(bid) || elsewhere(bid) || /^(?:Cloud browser|.*Browser Use)/.test((view.parentElement?.querySelector(".bb-status") || {}).textContent || "");
+  if (seen.has(view) || ready()) return;
+  seen.add(view);
+  let card = null;
+  const draw = () => {
     if (!view.isConnected) { end(); return; }
-    if (S.state.browser.state !== "ready") return;
-    end();
-    app.route();
-  });
+    if (ready()) { end(); if (card) app.route(); return; }
+    if (other()) { if (card) card.remove(); card = null; }
+    else if (!card) view.before(card = h("div", { class: "card hcbc-nobrowser" }, browserFact()));
+  };
+  const end = onState(draw);
+  draw();
+  setTimeout(draw, 1500);                              // (the app writes where the page runs a moment after the tab)
 }
 
 export const PARTS = [[".statusline[title]", head], ["dl.kv", where], [".banner > .grow > b", stopped], [".livebrowser", live]];

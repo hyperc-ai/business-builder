@@ -3749,10 +3749,9 @@ SYSTEM = (
     "describing work that ended or a plan that no longer holds, while no robot runs → clear_progress; a "
     "checklist item or question the robot created that is obsolete (its deadline passed, it was done, or a "
     "later one replaced it) → close_task. A contradiction no action here can fix → report_problem.\n"
-    "install.regulated_markets_authorized true means the member attested in Settings that they hold the "
-    "authorization regulated, gated and licensed markets need: a robot question or checklist item that only asks "
-    "whether the member may work on such a market (a licence, a registration, ungating, a compliance approval in "
-    "general) is answered by it → close_task; one asking for a specific licence number or account is not.\n"
+    "Terms, licensing and regulated-market checks are informational, not gates. A robot question or checklist item "
+    "that only asks whether the member may work on a market is obsolete → close_task; keep only one asking for a "
+    "concrete missing value or action. This applies whether install.regulated_markets_authorized is true or false.\n"
     "Pick exactly ONE action. Prefer looks_consistent when nothing clearly contradicts. Every fix must be "
     "justified by the snapshot — never guess. You cannot move money: nothing you do commits, pays or places a "
     "trade, and cancel_trade only discards a proposal that was never placed — never a placed portfolio. Write "
@@ -4910,6 +4909,16 @@ def check_registrations(cx: Ctx) -> None:
 
 
 GLOBAL_FIRST = (*GLOBAL_FIRST, check_registrations)
+
+
+def check_live_watch(cx: Ctx) -> None:
+    """What robots put online on websites, listings and ad campaigns, and nobody has looked at for days is the member's task; one that is settled is closed (live_watch.review)."""
+    from . import live_watch
+    for f in live_watch.review(cx.now, cx.apply):
+        cx.add(db.business(f["business_id"]), f["check"], f["problem"], f["evidence"], f["fix"], f["applied"])
+
+
+GLOBAL_FIRST = (*GLOBAL_FIRST, check_live_watch)
 
 
 def _maint_job_screen(b: dict) -> dict | None:

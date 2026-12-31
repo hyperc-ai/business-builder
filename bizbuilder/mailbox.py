@@ -74,6 +74,7 @@ ADVICE_RE = re.compile(
     r"|\bsafely ignore\b|\b(?:never|do not|don[’']t) (?:share|give|forward)\b"
     r"|\bto (?:keep|protect|secure) your account\b|\bfor your (?:security|safety|protection)\b")
 _SENTENCE_END_RE = re.compile(r"[.!?]+(?=\s|$)|\n")
+LIKE_RE = re.compile(r"(?=(?:[ -]?[A9X]){3,16}$)[A9X]+(?:[ -][A9X]+){0,4}")
 CODE_WORD_RE = re.compile(r"(?i)(?<!\w)(?:sign-in code|login code|security code|one-time|one time|verification|verify|"
                           r"passcode|confirmation|code|OTP|PIN|код|código)(?!\w)")
 SIGNIN_WORD_RE = re.compile(r"(?i)(log[- ]?in|sign[- ]?in|signin|magic|verify|otp|one-time)")
@@ -130,7 +131,8 @@ MAIL_PROVIDERS = {"google.com", "youtube.com", "yahooinc.com", "yahoo.co.jp", "y
                   "facebook.com", "facebookmail.com", "github.com", "x.com", "twitter.com", "linkedin.com"}
 
 WORDS = {
-    "no_mail": "No mail from {site} with a sign-in code arrived in time — press the site's “resend” once and run the "
+    "no_mail": "No mail from {site} with a sign-in code arrived in time — run the same command once more with --wait 300 "
+               "(a new code makes the one under way worthless); still none: press the site's “resend” once and run the "
                "same command once more, then hand this step over (`hcb browser handoff`)",
     "no_mail_link": "No mail from {site} with a sign-in link arrived in time — run the same command once more WITHOUT "
                     "pressing the site's “resend” (a second link is never opened), then hand this step over "
@@ -138,9 +140,14 @@ WORDS = {
     "mail_other_sender": "A mail that looks like a code arrived in that time from another address — if {site} sends "
                          "its codes from another site, set 'From' on this step in Passwords & Keys",
     "mail_unverified": "A mail from {site} arrived but failed its sender check, so it was not used",
-    "no_code": "The mail from {site} holds no sign-in code or link the app could read — hand this step over",
-    "ambiguous": "The mail from {site} holds more than one possible code or link, so none was used — hand this step "
-                 "over",
+    "no_code": "The mail from {site} holds no sign-in code or link the app could read. When the page says or shows what the code "
+               "looks like, name its shape: the same command with --like AAAA-9999 (A a letter, 9 a digit, X either) — else "
+               "hand this step over",
+    "ambiguous": "The mail from {site} holds more than one possible code or link, so none was used. When the page says what "
+                 "the code looks like, name its shape: the same command with --like 999999 (A a letter, 9 a digit, X either) "
+                 "— else hand this step over",
+    "bad_like": "--like is the shape of the code, 3 to 16 characters: A for a letter, 9 for a digit, X for either, with the "
+                "dashes or blanks it has (AAAA-9999). Never the code itself",
     "two_mails": "Two sign-in mails from {site} with different links arrived, so none was opened (one may be someone "
                  "else's sign-in) — hand this step over: the member confirms the sign-in themselves",
     "not_code_field": "refused: an e-mailed code is typed only into the page's code field (an input for a one-time "
@@ -186,6 +193,8 @@ WORDS = {
     "private_host": "{server} is an address of this machine or a private network — a mailbox must be a public mail "
                     "server",
     "no_folder": "The folder “{folder}” does not exist in this mailbox — check the folder in Passwords & Keys",
+    "link_first": "A link is opened after the saved login's address was typed there (`hcb browser type SELECTOR --vault LOGIN "
+                  "--field username`) and the button that mails the link was pressed: then run this again, on whatever page follows.",
     "wrong_site": "The page is on {page}, not on {site}'s sign-in: a code e-mailed by {site} is typed only there.",
     "no_login_for_site": "No saved login or sign-in steps for {site} — a code is read only for a site this business "
                          "signs in to.",
@@ -998,14 +1007,14 @@ def _worst(errors: list[str]) -> str:
 def fetch(spec: Any, user: str, password: str, *, sender_site: str, to: str | list[str], since: float,
           want: str = "code", name: str = "", site: str | None = None, final: bool = False,
           started: float | None = None, mode: str = "signin", senders: list | tuple | set | None = None,
-          names: list | tuple | None = None, asked: bool = False) -> dict:
+          names: list | tuple | None = None, asked: bool = False, like: str = "") -> dict:
     if want not in ("code", "link"):
         raise ValueError("want is code or link")
     if mode not in ("signin", "signup"):
         raise ValueError("mode is signin or signup")
     sp = normalize(spec)
     if sp["source"] == "hyperc_gmail":
-        got = fetch_gmail(sender_site, to, since, want, name=name, site=site, started=started, mode=mode, asked=asked)
+        got = fetch_gmail(sender_site, to, since, want, name=name, site=site, started=started, mode=mode, asked=asked, like=like)
         return {**got, "others": []} if mode == "signup" and got.get("error") else got
     counts = {"skipped_sender": 0, "skipped_auth": 0}
     site_, err = _sender(sender_site, want)
@@ -1021,10 +1030,10 @@ def fetch(spec: Any, user: str, password: str, *, sender_site: str, to: str | li
         return _result(counts, error=err)
     try:
         got = _fetch(conn, sp, counts, site_=site_, rcpt=rcpt, since=float(since), want=want, box=box,
-                     link_site=link_site, final=final, started=started, mode=mode, asked=asked)
+                     link_site=link_site, final=final, started=started, mode=mode, asked=asked, like=like)
         if mode == "signup" and got.get("error") in ("no_mail", "no_code"):
             got = _fetch_others(conn, sp, got, site_=site_, rcpt=rcpt, since=float(since), want=want, box=box,
-                                user=user, senders=senders, names=names, asked=asked)
+                                user=user, senders=senders, names=names, asked=asked, like=like)
         return got
     except (imaplib.IMAP4.error, OSError, ssl.SSLError) as e:
         return _result(counts, error=_conn_error(e))
@@ -1033,7 +1042,7 @@ def fetch(spec: Any, user: str, password: str, *, sender_site: str, to: str | li
 
 
 def _fetch(conn: imaplib.IMAP4, sp: dict, counts: dict, *, site_: str, rcpt: list[str], since: float, want: str, box: str,
-           link_site: str, final: bool, started: float | None = None, mode: str = "signin", asked: bool = False) -> dict:
+           link_site: str, final: bool, started: float | None = None, mode: str = "signin", asked: bool = False, like: str = "") -> dict:
     typ, data = conn.uid("SEARCH", None, "SINCE", _since_date(since), "FROM", _quote(site_))
     hits = _uids(data) if typ == "OK" else []
     newest = hits[-SCAN_MAX:]
@@ -1083,7 +1092,7 @@ def _fetch(conn: imaplib.IMAP4, sp: dict, counts: dict, *, site_: str, rcpt: lis
             errors.append("no_code")
             continue
         msg = email.message_from_bytes(recs[0][1], policy=email.policy.default)
-        got = extract_code(msg, mode=mode, asked=asked) if want == "code" else \
+        got = extract_code(msg, mode=mode, asked=asked, like=like) if want == "code" else \
             extract_link(msg, link_site, mode=mode, asked=asked)
         value = got.get(want)
         if value and want == "code":
@@ -1160,7 +1169,7 @@ def _names_site(msg: Message, name: str, code: str, site_: str, names: Any) -> b
 
 
 def _fetch_others(conn: imaplib.IMAP4, sp: dict, out: dict, *, site_: str, rcpt: list[str], since: float, want: str,
-                  box: str, user: str, senders: Any, names: Any, asked: bool = False) -> dict:
+                  box: str, user: str, senders: Any, names: Any, asked: bool = False, like: str = "") -> dict:
     from . import phonebox
     yes = {browser.site(_domain(s)) for s in (senders or []) if s}
     typ, data = conn.uid("SEARCH", None, "SINCE", _since_date(since))
@@ -1202,7 +1211,7 @@ def _fetch_others(conn: imaplib.IMAP4, sp: dict, out: dict, *, site_: str, rcpt:
             if not recs_:
                 continue
             msg = email.message_from_bytes(recs_[0][1], policy=email.policy.default)
-            got = extract_code(msg, mode="signup", asked=asked)
+            got = extract_code(msg, mode="signup", asked=asked, like=like)
             if got.get("code") and not _names_site(msg, k["name"], got["code"], site_, names):
                 out = {**out, "error": "not_named"}
                 continue
@@ -1234,7 +1243,8 @@ def _gmail_message(m: dict) -> EmailMessage:
 
 
 def fetch_gmail(sender_site: str, to: str | list[str], since: float, want: str = "code", *, name: str = "",
-                site: str | None = None, started: float | None = None, mode: str = "signin", asked: bool = False) -> dict:
+                site: str | None = None, started: float | None = None, mode: str = "signin", asked: bool = False,
+                like: str = "") -> dict:
     """The `hyperc_gmail` source: the hub's Gmail connector (bot.google search/read: no headers, no HTML)."""
     counts = {"skipped_sender": 0, "skipped_auth": 0}
     site_, err = _sender(sender_site, want)
@@ -1282,7 +1292,7 @@ def fetch_gmail(sender_site: str, to: str | list[str], since: float, want: str =
                 PURPOSE_RE.search(str(full.get("subject") or "")):
             errors.append("not_signin")
             continue
-        res = extract_code(_gmail_message(full), mode=mode, asked=asked)
+        res = extract_code(_gmail_message(full), mode=mode, asked=asked, like=like)
         if res.get("code"):
             return _result(counts, code=res["code"], message_id=mid, received_at=t, verified=False)
         errors.append(res.get("error") or "no_code")
@@ -1423,6 +1433,25 @@ def _candidates(text: str) -> list[tuple[int, int, str]]:
     return keep
 
 
+def shape(text: Any) -> str:
+    s = " ".join(str(text or "").split()).upper()
+    if s and not LIKE_RE.fullmatch(s):
+        raise ValueError(words("bad_like"))
+    return s
+
+
+def _shaped(text: str, like: str) -> list[tuple[int, int, str]]:
+    """What in `text` has the shape `like` (LIKE_RE), as whole words and as it is written: small letters only in a code that has digits as well, so that a shape of letters alone never takes an ordinary word."""
+    letter = "A-Za-z" if "9" in like or "X" in like else "A-Z"
+    rx = "".join({"A": f"[{letter}]", "9": r"\d", "X": f"[{letter}0-9]", " ": r"[ \u00a0]", "-": r"[-\u2010-\u2013]"}[c]
+                 for c in like)
+    urlish = [(m.start(), m.end()) for m in _URLISH_RE.finditer(text)]
+    return [(m.start(), m.end(), re.sub(r"[\u2010-\u2013]", "-", m[0]).replace("\u00a0", " "))
+            for m in re.finditer(rf"(?<![A-Za-z0-9$€£/.,:-]){rx}(?![A-Za-z0-9%€$£/:-])(?![.,]\d)", text)
+            if not any(us <= m.start() and m.end() <= ue for us, ue in urlish) and
+            ("X" not in like or re.search(r"\d", m[0]) or m[0].isupper())]
+
+
 PURPOSE_WINDOW = 300
 
 
@@ -1471,11 +1500,11 @@ def _signup_use(srcs: list[dict], spots: list[tuple[int, int, int]], asked: bool
     return "" if asked and not any(_LOGIN_SAYS_RE.search(t) for t in (subject, *near)) else "not_signup"
 
 
-def extract_code(msg: Message, *, mode: str = "signin", asked: bool = False) -> dict:
+def extract_code(msg: Message, *, mode: str = "signin", asked: bool = False, like: str = "") -> dict:
     srcs = _sources(msg)
     if PURPOSE_RE.search(srcs[0]["text"]):
         return {"error": "not_signin"}
-    per = [(src["text"], _candidates(src["text"])) for src in srcs]
+    per = [(src["text"], _shaped(src["text"], like) if like else _candidates(src["text"])) for src in srcs]
     chosen: tuple[int, int, int, str] | None = None
     intro: int | None = None
     for i, (text, cands) in enumerate(per):
@@ -1493,7 +1522,7 @@ def extract_code(msg: Message, *, mode: str = "signin", asked: bool = False) -> 
         six = {}
         for i, (text, cands) in enumerate(per):
             for s, e, v in cands:
-                if len(v) == 6 and v.isdigit() and v not in six:
+                if (like or len(v) == 6 and v.isdigit()) and v not in six:
                     six[v] = (i, s, e, v)
         if len(six) == 1:
             chosen = next(iter(six.values()))
@@ -1565,6 +1594,10 @@ def extract_link(msg: Message, site: str, *, mode: str = "signin", asked: bool =
             qual.append((u, anchor, src["text"], pos))
     if elsewhere and not any(_signup_link(u, anchor) for u, anchor, _t, _p in qual):
         return {"error": "link_elsewhere"}
+    if not qual and _lets_in(msg, srcs):
+        qual = _only_token([(u, anchor, text, pos) for _i, u, anchor, text, pos in seen])
+        if not any(_says_in(srcs[0]["text"], text, pos, anchor, signup) for _u, anchor, text, pos in qual):
+            qual = []
     if not qual:
         return {"error": "no_code"}
     bad = set()
@@ -1594,6 +1627,78 @@ def extract_link(msg: Message, site: str, *, mode: str = "signin", asked: bool =
         if why:
             return {"error": why}
     return {"link": link}
+
+
+_SHORT_RE = re.compile(r"(?i)\b\d{1,3}\s*(?:min(?:ute|uta|uut|uten|uter|utes|utos|uti|ut|uty)?s?\b|мин|分|분)|"
+                       r"\b(?:works|valid|can be used|good)\s+(?:only\s+)?(?:once|one time)\b|\bone[- ]time\b|\bsingle[- ]use\b")
+
+
+_WAY_IN_RE = re.compile(
+    r"(?i)\b(?:way|let|lets|get|gets|come|key|walk|go|step)\b(?:\s+(?:you|your|me|back|straight|right))*\s+in(?:to|side)?\b|\bentrance\b|"
+    r"\beingang\b|\beinlass\b|\bzugang\b|\brein(?:kommen)?\b|\bhinein|\bentr[ée]e?\b|\bacc[èe]s\b|\bentrada\b|\bacceso\b|\bacesso\b|\bingresso\b|"
+    r"\baccesso\b|\btoegang\b|\bdost[ęe]p\b|\bwej[śs]cie\b")
+_CHANGE_RE = re.compile(
+    r"(?i)\b(?:mov(?:e|es|ed|ing)|chang\w*|switch\w*|replac\w*|updat\w*|merg\w*|link(?:ed|ing)|approv\w*|authori[sz]\w*|agree\w*|terms|"
+    r"consent\w*|invit\w*|members?|owners?|partners?|team|staff|role|rights?|permission\w*|add(?:ed|ing)?|remov\w*|refund\w*|bid|offer)\b|"
+    r"\bnew\s+(?:\w+\s+){0,2}(?:e-?mail|address|phone|number|owner|device)|\b(?:[äa]nder\w*|umzieh\w*|wechsel\w*|zustimm\w*|genehmig\w*|"
+    r"einlad\w*|eingeladen|mitglied\w*|inhaber\w*|cambi\w*|modifi\w*|aprob\w*|invit\w*|miembro\w*|membre\w*|propi[eé]tari\w*|zmie[nń]\w*)\b|"
+    r"\bneue[ns]?\s+(?:e-?mail|adresse|mailadresse|telefon\w*)")
+_GIVES_RE = re.compile(
+    r"(?i)[$€£₴₽¥]\s?\d|\d\s?(?:[$€£₴₽¥]|(?:usd|eur|gbp|chf|pln|cad|aud|btc|eth|usdt|euros?|dollars?)\b)|"
+    r"\b(?:pay\w*|payouts?|withdraw\w*|transfer\w*|charg\w*|fees?|plans?|subscri\w*|upgrad\w*|trials?|buy\w*|purchas\w*|invoic\w*|bill(?:s|ing)?|"
+    r"sell|contracts?|sign(?:ed|ature)|delet\w*|clos(?:e|ing)|grant\w*|allow\w*|authenticat\w*|connect\w*|integrat\w*|apps?|api|shar(?:e|ed|ing)|"
+    r"wants?\s+to|would\s+like\s+to|asks?\s+(?:to|for)|access\s+(?:for|to\s+your)|on\s+your\s+behalf|in\s+your\s+name)\b|"
+    r"\b(?:\w*zahl(?:en|t|ung\w*)|freigeb\w*|freigabe\w*|\w*[üu]berweis\w*|geb[üu]hr\w*|abo|abonn\w*|tarif\w*|kauf\w*|bestell\w*|rechnung\w*|verkauf\w*|darf|"
+    r"d[üu]rfen|m[öo]chte|erlaub\w*|berechtig\w*|vollmacht\w*|vertrag\w*|k[üu]ndig\w*|l[öo]sch\w*|verkn[üu]pf\w*|verbind\w*|in\s+(?:ihrem|deinem)\s+namen|"
+    r"zugang\s+f[üu]r\s+(?!(?:sie|dich|ihr\w*|dein\w*)\b))\b|"
+    r"\b(?:pa[iy]e\w*|virement\w*|frais|achat\w*|achet\w*|command\w*|factur\w*|autori[sz]\w*|permet\w*|permit\w*|vend\w*|supprim\w*|contrat\w*|"
+    r"en\s+votre\s+nom|souhaite|veut|pag[aou]\w*|transferenc\w*|retir\w*|cobr\w*|tarifa\w*|suscri\w*|assinatura\w*|compr[aoe]\w*|pedido\w*|elimin\w*|en\s+su\s+"
+    r"nombre|em\s+seu\s+nome|quiere|quer|bonific\w*|addebit\w*|commission\w*|abbonam\w*|acquist\w*|ordin[ei]|fattur\w*|permett\w*|a\s+(?:suo|tuo)\s+nome|vuole|"
+    r"\w*betal\w*|overmak\w*|overschrijv\w*|kosten|\w*ko(?:op|pen)|factu\w*|machtig\w*|toestem\w*|namens|wil|p[łl]a[tc]\w*|wyp[łl]a\w*|przelew\w*|op[łl]at\w*|"
+    r"subskryp\w*|zakup\w*|zam[óo]wi\w*|faktur\w*|upowa[żz]n\w*|zezw\w*|sprzeda\w*|usu[nw]\w*|umow\w*|chce)\b")
+_ELSE_RE = re.compile(
+    r"(?i)\b(?:somebody|someone|anybody|anyone|another\s+person|jemand\w*|quelqu.un|alguien|algu[ée]m|qualcuno|iemand|kto[śs])\b|"
+    r"\blet(?:s|ting)?\s+(?!(?:you|us|me)\b)\w+|\blass\w*\s+(?!(?:dich|uns|mich)\b)\w+|\blaiss\w*[\s-](?:l[ea]s?|entrer)\b|\bd[ée]jal[aeo]s?\b")
+_IF_RE = re.compile(r"(?i)(?:^|(?<=[.!?\n]))\s*(?:if|when|wenn|falls|si|se|als|je[śs]li)\b[^.!?\n]*")
+
+
+def _lets_in(msg: Message, srcs: list[dict]) -> bool:
+    text = "\n".join(src["text"] for src in srcs)
+    said = " ".join(re.sub(r"\w{1,20}://\S+", " ", text).split())
+    own = {a.lower() for h in ("To", "Delivered-To", "X-Original-To") for a in _ANY_ADDR_RE.findall(_hget(msg, h))}
+    froms = {browser.site(a.rsplit("@", 1)[1].lower()) for a in _ANY_ADDR_RE.findall(_hget(msg, "From"))}
+    if any(a.lower() not in own and browser.site(a.rsplit("@", 1)[1].lower()) not in froms for a in _ANY_ADDR_RE.findall(said)):
+        return False
+    if any(c.isalpha() and ord(c) > 0x24F for c in said) or _ELSE_RE.search(_IF_RE.sub(" ", text)):
+        return False
+    return not (_CHANGE_RE.search(said) or _GIVES_RE.search(said) or PURPOSE_RE.search(said) or SIGNUP_NEVER_RE.search(said) or
+                SIGNUP_OWN_RE.search(said))
+
+
+def _says_in(subject: str, text: str, pos: int, anchor: str, signup: bool) -> bool:
+    """The link's own sentence (the one before it, where the link stands alone), or the mail's subject, says that it lets the reader in; for a sign-up also that it confirms the new account or its address."""
+    cuts = [0, *(m.end() for m in _SENTENCE_END_RE.finditer(text, 0, pos)), pos]
+    before = [x for a, b in zip(cuts, cuts[1:]) if re.search(r"[^\W\d_]", x := text[a:b])]
+    alone = not re.search(r"[^\W\d_]", text[cuts[-2]:pos])
+    end = _SENTENCE_END_RE.search(text, pos + len(anchor))
+    own = " ".join([*(before[-1:] if alone else [text[cuts[-2]:pos]]), text[pos:end.start() if end else len(text)]])
+    own = " ".join(re.sub(r"\w{1,20}://\S+", " ", own).split())
+    return bool(_WAY_IN_RE.search(own) or _WAY_IN_RE.search(subject) or signup and SIGNUP_SAYS_RE.search(own))
+
+
+_ANY_ADDR_RE = re.compile(r"[\w.+%-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+")
+
+
+def _only_token(links: list[tuple[str, str, str, int]]) -> list[tuple[str, str, str, int]]:
+    def token(u: str) -> bool:
+        p = urllib.parse.urlsplit(u)
+        parts = [*urllib.parse.unquote(p.path).split("/"), *(v for _k, v in urllib.parse.parse_qsl(p.query))]
+        return any(re.fullmatch(r"[A-Za-z0-9_.~=-]{16,}", x) and re.search(r"\d", x) and re.search(r"[A-Za-z]", x) and
+                   not re.search(r"[a-z]{3,}-[a-z]{3,}", x) for x in parts)
+    if any(_NOT_SIGNUP_RE.search(f"{urllib.parse.urlsplit(u).path} {anchor}") for u, anchor, _t, _p in links):
+        links = [x for x in links if not _NOT_SIGNUP_RE.search(f"{urllib.parse.urlsplit(x[0]).path} {x[1]}")]
+    own = [x for x in links if token(x[0]) and _SHORT_RE.search(x[2])]
+    return own if len({x[0] for x in own}) == 1 else []
 
 
 def _signup_link(url: str, anchor: str) -> bool:

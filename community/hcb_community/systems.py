@@ -74,14 +74,6 @@ def storage_review(app: Callable) -> Callable:
     return _without(app, lambda f: f["problem"] == browser.WORDS["storage_mode"])
 
 
-def signin_words(app: dict) -> dict:
-    """The robots' browser runs on this computer, not on HyperC's server. (In place: other modules hold the same table.)"""
-    app["state_gate"] = app["state_gate"].replace("it runs on our server", "it is an automated browser")
-    app["google_gate"] = app["google_gate"].replace("an automated browser on our server", "an automated browser")
-    app["unsupported"] = app["unsupported"].replace("it runs on a server", "it is an automated browser")
-    return app
-
-
 HERE = (("this workspace has no disk space", "this computer has no disk space"), ("the disk of this workspace", "the disk of this computer"),
         ("run in your workspace", "run on your computer"), ("removed from this workspace", "removed from this computer"),
         ("encrypted in this workspace", "encrypted on this computer"), ("This workspace cannot close", "This computer cannot close"),

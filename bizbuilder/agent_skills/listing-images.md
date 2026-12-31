@@ -67,6 +67,8 @@ hcb image prepare ID… --for ebay         a copy in the marketplace's size, wit
 hcb image check ID… --for ebay           what the marketplace has against it
 hcb image reject ID --why "the handle is on the other side"
 ```
+Any other site: its address and the numbers you read there (beside a marketplace's own the stricter ones count): `--for example.com --side 1200 --min 600 --max-mb 2` (or `--square 1000`).
+
 Compare every made picture with the real one: shape, colour, labels, the count of parts. Reject what is wrong. "Not
 checked" means that the member has to look first.
 
@@ -79,6 +81,7 @@ hcb listing set --file rows.jsonl        many at once
 hcb listing check KEY                    what still keeps it off the marketplace
 hcb listing list [--missing]             the listings, or the items that have none yet
 ```
+- Any other site: its address (`--venue example.com`). Read its rules there: the app does not know them.
 - The text is `--text-from ID` (the number `hcb source text` gave) or `--own-text`. Own text too close to the source's page
   is refused, also when the page becomes known later. Changing a few words or translating does not make it yours: write from
   the facts. Tags only for paragraphs, lists and bold.
@@ -86,7 +89,7 @@ hcb listing list [--missing]             the listings, or the items that have no
 - Buyers in the EU: a picture that shows the product made by AI needs "AI-generated image" in the description.
 - Etsy wants at least one unedited photo by the member in each listing, and no resold mass-produced goods.
 
-A listing that passes every check is ready at once. These wait for the member's look: every one for Etsy, one with a made
+A listing that passes every check is ready at once. These wait for the member's look: one with a made
 picture nobody compared, one whose source page the app cannot read, one the member sent back. A change is checked again, so
 finish a listing first.
 
@@ -94,10 +97,10 @@ finish a listing first.
 
 | Marketplace | How | Vault entry |
 |---|---|---|
-| eBay | its interface | `ebay-seller`: username = App ID, secret = Cert ID, a space, the refresh token |
-| Etsy | its interface | `etsy-seller`: username = keystring, secret = shared secret, a space, the refresh token |
+| eBay | its interface, or your browser | `ebay-seller`: username = App ID, secret = Cert ID, a space, the refresh token |
+| Etsy | its interface, or your browser | `etsy-seller`: username = keystring, secret = shared secret, a space, the refresh token |
 | Shopify (the member's shop) | its interface | `shopify-seller`: username = the shop's address, secret = the access token |
-| Amazon | the member adds the pictures | none in this version |
+| Amazon | your browser, or the member | none in this version |
 | BrickLink and other sites | your browser, or the member | none |
 
 - Missing entry: `hcb vault request ebay-seller --why "…"` once. The app adds the steps.
@@ -114,8 +117,8 @@ hcb browser open URL
 hcb browser upload SELECTOR --image 14 15 16        the file field, or the button that opens the file window
 ```
   The first time on a site the member is asked if a robot may list there. Go on with other work: a note brings the
-  answer. If it names a line for the page, write it there. Refused on eBay, Etsy and Amazon, and on payment
-  pages. Their computer: `skills/browser-link.md`.
+  answer. If it names a line for the page, write it there. Their computer: `skills/browser-link.md`. The whole work on a site,
+  and who looks after it later: `skills/seller-work.md`.
 - A picture's address must be the marketplace's own. Never put a link to this workspace into a listing: it opens the app.
 
 ## 7. When it ends

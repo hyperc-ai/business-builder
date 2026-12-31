@@ -91,6 +91,18 @@ function control(f) {
   return { el, get: () => el.value.trim() || (f.need ? undefined : "") };
 }
 
+function blankTab() {
+  let tab = null;
+  try { tab = window.open("about:blank", "_blank"); if (tab) tab.opener = null; } catch { tab = null; }
+  return tab;
+}
+function lead(tab, r, label) {
+  const url = r && safeUrl(r.open);
+  if (tab && url) tab.location.replace(url);
+  else if (tab) tab.close();
+  else if (url) toast(h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, label, " ↗"), "info", 30000);
+}
+
 async function run(a, after, fallback) {
   if (a.copy) { if (await copyText(a.copy)) toast(a.said, "success"); return; }
   if (a.dialog) {
@@ -121,10 +133,14 @@ async function run(a, after, fallback) {
     const c = typeof a.confirm === "string" ? { text: a.confirm } : a.confirm;
     if (!await confirmAction({ title: c.title || a.label, extra: c.text ? h("p", { class: "dim" }, c.text) : null, okText: c.ok || a.label, danger: !!c.danger, steer: false })) return;
   }
+  let tab = a.opens ? blankTab() : null;
   try {
-    said(await api(a.path, { body: a.body || {} }), fallback);
+    const r = await api(a.path, { body: a.body || {} });
+    if (a.opens) { lead(tab, r, a.label); tab = null; }
+    said(r, a.opens ? "" : fallback);
     await after();
   } catch (e) {
+    if (tab) tab.close();
     if (e && e.detail && typeof e.detail.said === "string") toast(e.detail.said, "error", 8000); else failed(e);
     if (e && e.status === 409) await after();
   }

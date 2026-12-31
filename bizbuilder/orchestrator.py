@@ -363,6 +363,8 @@ BROWSER_FREE = ("The browser you waited for is free again: the member finished t
                 "had handed to them (“{title}”). That robot goes on with it; continue your own task where you left off.")
 
 
+BROWSER_DONE = ("The browser you waited for is free again: what another robot of this business had asked of the member there "
+                "(“{title}”) is done. Continue your own task where you left off.")
 SIDE_GOES_ON = ("The question this business waited for (“{title}”) is answered: the robot that asked it goes on with it. Continue "
                 "your own task where you left off.")
 
@@ -392,11 +394,25 @@ def side_browser_question(bid: str) -> dict | None:
 
 
 def browser_free_again(bid: str, since: float) -> dict | None:
-    """The page of a side robot the member gave back since `since` (its question, answered) while no other one is with them: a main robot that ends waiting for the browser has nothing left to wait for."""
+    from . import signin_runner
     rows = db.q("SELECT * FROM tasks WHERE business_id=? AND list='question' AND category='browser_handoff' AND "
-                f"(status='open' OR (status='answered' AND updated_at>=?)) AND {SIDE_BROWSER_SQL} "
-                "ORDER BY status='open' DESC, updated_at DESC, id DESC LIMIT 1", (bid, since))
-    return rows[0] if rows and rows[0]["status"] == "answered" else None
+                f"(status='open' OR (status='answered' OR status='dismissed' AND answer=?) AND updated_at>=?) AND {SIDE_BROWSER_SQL} "
+                "ORDER BY status='open' DESC, updated_at DESC, id DESC LIMIT 1", (bid, signin_runner.WORDS["settled"], since))
+    return rows[0] if rows and rows[0]["status"] != "open" else None
+
+
+def side_page_done(bid: str, task: dict) -> None:
+    b = db.business(bid) or {}
+    run = db.q1("SELECT kind FROM runs WHERE id=?", (task.get("run_id"),)) or {}
+    if b.get("status") != "needs_user" or run.get("kind") not in ("subtask", "publish") or waited_question(bid):
+        return
+    if parked_on(b, task["title"]) or task.get("category") == "browser_handoff" and waits_for_browser(last_main(bid)):
+        main = last_main(bid)
+        said = BROWSER_DONE.format(title=task["title"])
+        if main:
+            _answered_goes_on(b, main, said)
+        else:
+            resume(bid, said, who="the app")
 
 
 def run_question(bid: str, run_id: str | None) -> dict | None:
@@ -478,6 +494,9 @@ WAIT_WORDS = {
     "checklist": "Needed now — the business waits on you",
     "agent": "The agent is opening this account. The card says when it needs you",
     "account": "The agent that opens the account waits for your answer. Everything else goes on",
+    "agent_access": "The agent is getting this access. The card says when it needs you",
+    "agent_access_steps": "Your steps for this access serve this task too",
+    "account_access": "The access waits for your step on this card. Everything else goes on",
     "code": "The agent waits for the code the website sent you. Type it on this card: it is good for a few minutes only",
     "exit_price": "Set this price on the venue — the exit system computed it (Execute tab)",
     "earlier_menu": "From an earlier menu — may no longer apply",
@@ -760,7 +779,7 @@ def question_waits(b: dict | None, rows: list[dict], facts: dict | None = None) 
             then = asked_about_line(plain_about(t["id"]))
             if then:
                 label += f" ({then})"
-        out[t["id"]] = {"blocking": kind in WAIT_BLOCKING, "wait": kind, "wait_label": label, "portfolios": held,
+        out[t["id"]] = {"blocking": kind in WAIT_BLOCKING, "wait": kind.partition("_access")[0], "wait_label": label, "portfolios": held,
                         "what": what}
     return out
 
@@ -1107,7 +1126,7 @@ def exit_check(b: dict) -> tuple[bool, str]:
         if not disc.exists() or disc.stat().st_size < 200:
             return False, "research/discovery.md is missing or nearly empty"
         if not ds.get("reported"):
-            return False, "no data-collection status reported yet (hcb status data, phase discovery, with sources)"
+            return False, "no data-collection status reported yet (`hcb status data --file research/status.json`: JSON with phase \"discovery\" and the sources)"
         from . import applicability
         ok, missing = applicability.gate(b, "discover")
         if not ok:
@@ -1232,6 +1251,24 @@ JUDGE_TOOLS = [
 ]
 
 
+SUPERVISOR_SAYS = "From the app's supervisor (not the member's words; what the member said before it counts first):\n"
+
+
+def _member_said(b: dict) -> dict:
+    try:
+        from . import watch
+        said = [(float(s["at"] or 0), {"instruction": s["text"][:600]}) for s in watch.steers(b["id"]) if s["by"] == "the member"]
+        for t in db.q("SELECT title, answer, updated_at FROM tasks WHERE business_id=? AND list='question' AND status='answered' AND "
+                      "category IN ('', 'applicability') AND answered_by='the member' ORDER BY updated_at DESC LIMIT 4", (b["id"],)):
+            said.append((float(t["updated_at"] or 0), {"question": str(t["title"])[:200], "answer": watch._scrub_clip(t["answer"], 300)}))
+    except Exception:
+        return {}
+    said.sort(key=lambda x: -x[0])
+    return {"member_said_newest_first": [x for _, x in said[:6]],
+            "member_said_note": "What the member decided (what they sell, at what price, what is online) stands: the robot works with "
+                                "it; only the member changes it."} if said else {}
+
+
 def judge(b: dict, run: dict, check_ok: bool, missing: str) -> tuple[str, dict]:
     msgs = db.q("SELECT text FROM events WHERE run_id=? AND kind IN ('message','error') ORDER BY id DESC LIMIT 6", (run["id"],))
     cmds = db.q("SELECT text FROM events WHERE run_id=? AND kind='command' ORDER BY id DESC LIMIT 12", (run["id"],))
@@ -1239,10 +1276,9 @@ def judge(b: dict, run: dict, check_ok: bool, missing: str) -> tuple[str, dict]:
               "never do the work. Doctrine: the fastest path to a first real trade on a pipeline that passes the P34 "
               "applicability checks. Prefer continue_stage with a "
               "precise instruction; ask_user only for decisions or credentials only the member has. Never advance "
-              "when the deterministic exit check failed. When member_attests_regulated_authorization is true, the "
-              "member attested in Settings that they hold the authorization regulated, gated and licensed markets "
-              "need: a run that stopped only because the market, a source or a step is regulated, gated or licensed "
-              "gets continue_stage (AGENTS.md hard rule 12), not ask_user.")
+              "when the deterministic exit check failed. A run that stopped only because the market, a source "
+              "or a step is regulated, gated or licensed gets continue_stage (AGENTS.md hard rule 12), not ask_user, "
+              "whether member_attests_regulated_authorization is true or false.")
     facts: dict[str, Any] = {}
     if b["stage"] == "collect":
         try:
@@ -1255,7 +1291,7 @@ def judge(b: dict, run: dict, check_ok: bool, missing: str) -> tuple[str, dict]:
     user = json.dumps({
         "business": b["name"], "market": b["market_id"], "stage": b["stage"],
         "stage_goal": prompts.STAGE_GOALS.get(b["stage"]), "exit_check": {"passed": check_ok, "missing": missing},
-        **facts,
+        **facts, **_member_said(b),
         "member_attests_regulated_authorization": safety.regulated_authorized(),
         "run_signal": run.get("signal"), "run_signal_reason": run.get("signal_reason"), "run_summary": run.get("summary"),
         "run_status": run.get("status"), "run_error": (run.get("error") or "")[:1500],
@@ -2736,7 +2772,7 @@ def decide_after_main(b: dict, run: dict) -> None:
                f"The previous turn ended with an error:\n{(run.get('error') or '')[:2000]}\nWork around it and continue.")
         kw = risk_step.retry_kw(run, b)
         if rmeta.get("steer"):
-            kw["meta"] = {**(kw.get("meta") or {}), **STEER_META}
+            kw["meta"] = {**(kw.get("meta") or {}), **STEER_META, "again": run["id"]}
         if at_work:
             kw["meta"] = {**(kw.get("meta") or {}), **at_work}
         queue_main(b, msg, title=retry_title(b["stage"], free=free, run=run), resume=True, **kw)
@@ -2755,6 +2791,9 @@ def decide_after_main(b: dict, run: dict) -> None:
         return
     if b["stage"] == "monitor":
         idle(b, (run.get("summary") or "the Operate pass ended")[:200])
+        return
+    from . import registration
+    if sig == "done" and not step_run and registration.carry_next(b["id"]):
         return
     ok, missing = exit_check(b)
     if sig == "done" and ok:
@@ -2810,7 +2849,7 @@ def decide_after_main(b: dict, run: dict) -> None:
     if name == "advance":
         advance(b, args.get("summary", ""))
     elif name == "continue_stage":
-        queue_main(b, args.get("instruction", "Continue the stage."),
+        queue_main(b, SUPERVISOR_SAYS + args.get("instruction", "Continue the stage."),
                    title=f"{prompts.STAGE_TITLES[b['stage']]} · continue", resume=True)
     elif name == "reread_docs":
         handle_blocked(b, run, args.get("reason", ""), forced="cant")
@@ -2845,7 +2884,10 @@ def handle_blocked(b: dict, run: dict, reason: str, forced: str | None = None) -
         if risk_step.takes_blocked(cur, kind) and risk_step.take_blocked(cur, explain, kind,
                                                                          retry=waiting_retry_at(b, run)):
             return
-        enter_waiting_data(b, explain, reason=kind, retry=waiting_retry_at(b, run))
+        steered = waiting_instruction(cur)
+        from . import watch
+        enter_waiting_data(b, explain, reason=kind, retry=waiting_retry_at(b, run), notice=INSTRUCTION_WAIT_NOTICE.format(
+            name=b["name"], why=reason_words(watch.first_sentence(_reason_safe(explain)))) if steered else None)
     else:
         from . import answer_router
         marks = ",".join("?" for _ in LOCAL_QUESTION_CATEGORIES)
@@ -2857,18 +2899,30 @@ def handle_blocked(b: dict, run: dict, reason: str, forced: str | None = None) -
         own = run_question(b["id"], run["id"])
         if ans and not own and not open_main_question(b["id"]):
             db.x("UPDATE tasks SET answer_seen=1 WHERE id=?", (ans["id"],))
-            set_status(b["id"], "running")
             check = prompts.instrument_check(b)
-            queue_main(b, f"{prompts.answered(ans.get('answered_by'), ans['title'], already=True)}: {ans['answer']}. "
-                       "Continue." + (f"\n{check}" if check else ""),
-                       title=f"{prompts.STAGE_TITLES[b['stage']]} · answered", resume=True)
+            _answered_goes_on(b, run, f"{prompts.answered(ans.get('answered_by'), ans['title'], already=True)}: {ans['answer']}. "
+                                      "Continue." + (f"\n{check}" if check else ""))
             return
         free = browser_free_again(b["id"], run.get("started_at") or 0) if waits_for_browser(run) and not own and \
             not open_main_question(b["id"]) else None
         if free:
-            set_status(b["id"], "running")
-            queue_main(b, BROWSER_FREE.format(title=free["title"]),
-                       title=f"{prompts.STAGE_TITLES[b['stage']]} · answered", resume=True)
+            _answered_goes_on(b, run, (BROWSER_FREE if free["status"] == "answered" else BROWSER_DONE).format(title=free["title"]))
+            return
+        from . import signin_runner
+        done = signin_runner.settled_meanwhile(b["id"], run) if waits_for_browser(run) and not own and \
+            not open_main_question(b["id"]) else ""
+        if done:
+            _answered_goes_on(b, run, done)
+            return
+        from . import registration_run
+        side = not own and registration_run.browser_waited(db.q1("SELECT * FROM runs WHERE id=?", (run["id"],))) and \
+            not open_main_question(b["id"])
+        if side and not registration_run.holder(b["id"]):
+            _answered_goes_on(b, run, registration_run.WORDS["browser_free"])
+            return
+        told = member_tasks.answered_meanwhile(b["id"], run, explain) if not own and not open_main_question(b["id"]) else ""
+        if told:
+            _answered_goes_on(b, run, told)
             return
         from . import vault_waits
         saved = "" if own or open_main_question(b["id"]) else vault_waits.saved_meanwhile(b["id"], run)
@@ -2877,9 +2931,38 @@ def handle_blocked(b: dict, run: dict, reason: str, forced: str | None = None) -
             queue_main(b, saved, title=f"{prompts.STAGE_TITLES[b['stage']]} · answered", resume=True)
             return
         set_status(b["id"], "needs_user", explain or f"waiting for your answer: {(own or {}).get('title', '')}")
+        if side and any((r.get("role") or "").startswith("register:") for r in active_runs(b["id"], ("subtask",))):
+            return
         from . import browser_link
         if not own and not open_main_question(b["id"]) and not browser_link.front_question(b["id"], ask=True):
             ask(b["id"], "The robot needs your input to continue.", body=explain)
+
+
+def _answered_goes_on(b: dict, run: dict, said: str) -> None:
+    set_status(b["id"], "running")
+    if not _instruction_goes_on(b, db.q1("SELECT * FROM runs WHERE id=?", (run["id"],)), said):
+        queue_main(b, said, title=f"{prompts.STAGE_TITLES[b['stage']]} · answered", resume=True)
+
+
+INSTRUCTION_WAIT_NOTICE = "“{name}”: the robot cannot go on with your instruction now and tries again by itself: {why}"
+INSTRUCTION_WAIT_OVER = "The time you named for going on is here ({at}). Look whether what you waited for is there now."
+INSTRUCTION_LEFT = "(given before this wait: do what is left of it, if anything) {text}"
+INSTRUCTION_WAITS_MAX = 3
+
+
+def waiting_instruction(b: dict) -> dict | None:
+    """The business's last main run, when it carried out an instruction and ended naming the time it can go on (`hcb blocked --reason waiting_data --retry-at`: a site that is down)."""
+    last = last_main(b["id"])
+    meta = db.jload((last or {}).get("meta"), {}) or {}
+    if not last or last.get("status") != "done" or last.get("signal") != "blocked" or not meta.get("steer") or not meta.get("retry_at") or \
+            str(last.get("signal_reason") or "").split(":", 1)[0].strip() != "waiting_data" or last["stage"] != b["stage"] or \
+            int(meta.get("waited") or 0) >= INSTRUCTION_WAITS_MAX:
+        return None
+    return last
+
+
+def _before_menus(b: dict) -> bool:
+    return b["stage"] in prompts.STAGES and prompts.STAGES.index(b["stage"]) < prompts.STAGES.index("assemble")
 
 
 WAITING_NOTICE = ("“{name}”: no usable data yet. Collection keeps running and the robot retries automatically — "
@@ -7568,6 +7651,9 @@ def business_tick(b: dict) -> None:
         held = bool(data_quota.collectors_held())
     for c in scheduler_scripts.due("collectors", bid) if collecting and not held else ():
         threading.Thread(target=_run_collector, args=(b, c), daemon=True).start()
+    if _every(f"live-watch:{bid}", 300):
+        from . import live_watch
+        live_watch.tick(b)
     for m in scheduler_scripts.due("monitors", bid) if collecting else ():
         if m["script"]:
             threading.Thread(target=scheduler_scripts.run_script, args=(b, "monitors", m), daemon=True).start()
@@ -7633,11 +7719,19 @@ def business_tick(b: dict) -> None:
                                           waiting=True):
                     return
                 set_status(bid, "waiting_data", status_reason_full(b) or b["status_reason"] or "")
-        if flags.run_on(b) and not main_active(bid) and (time.time() > retry_due(b) or first_menu_grew(b)) \
-                and not _risk_rebuild_owed(b):
+        if flags.run_on(b) and not main_active(bid) and not deciding(bid) and \
+                (time.time() > retry_due(b) or first_menu_grew(b)) and not _risk_rebuild_owed(b):
             now = time.time()
             if _review_still_pending(b, now):
                 return
+            from . import watch
+            steered = waiting_instruction(b)
+            over = INSTRUCTION_WAIT_OVER.format(at=time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now)))
+            if steered and _before_menus(b):
+                db.merge_meta(bid, waiting_since=now, waiting_retry_at=None, waiting_retry_due=None, waiting_retry_how=None)
+                set_status(bid, "running")
+                if _instruction_goes_on(b, steered, over, waited=True):
+                    return
             missed = _missed_first_investigation(b)
             db.merge_meta(bid, waiting_since=now, waiting_retry_at=now, waiting_retry_due=None, waiting_retry_how=None,
                           first_menu_wait=None, first_menu_review=None)
@@ -7645,7 +7739,10 @@ def business_tick(b: dict) -> None:
             if missed and _investigate(db.business(bid) or b, "P34 selected nothing in two completed first-menu fits",
                                        f=missed, first=True):
                 return
-            why = _cycle(db.business(bid) or b, None, trigger="retry", label=RETRY_LABEL)
+            left = watch.steer_text(steered["prompt"]) if steered else None
+            agent = (db.jload(steered["meta"], {}) or {}).get("by") if left and steered["title"] == AGENT_STEER_TITLE else None
+            why = _cycle(db.business(bid) or b, INSTRUCTION_LEFT.format(text=left[1]) if left else None, trigger="retry",
+                         label=RETRY_LABEL, by=caller.third_person(agent) if agent else None)
             if why:
                 events.emit("supervisor", f"the retry with the data collected meanwhile waits — {why}", business_id=bid)
                 set_status(bid, "waiting_data", status_reason_full(b) or b["status_reason"] or why)
@@ -9119,9 +9216,48 @@ def continue_business(bid: str, steer: str | None = None, *, who: str = "The mem
             went = risk_step.continue_words(b)
             if went:
                 return went
+        if _instruction_goes_on(b, last, steer or who):
+            return "the instruction that waited for the member goes on"
         start_stage(b, steer, by)
         return "started the stage again"
     return "the robot is already working"
+
+
+def last_instruction(bid: str) -> dict | None:
+    """The business's last main run that carried out an instruction (a steer), whatever stage runs of the app came after it."""
+    return db.q1("SELECT * FROM runs WHERE business_id=? AND kind='main' AND json_extract(meta, '$.steer') ORDER BY created_at DESC LIMIT 1",
+                 (bid,))
+
+
+def instruction_chain(last: dict | None) -> list[str]:
+    """The runs of the instruction that `last`, the business's last main run, carried out: its own, then those it went on from (_instruction_goes_on)."""
+    out: list[str] = []
+    while last and last["id"] not in out and len(out) < 50 and (meta := db.jload(last.get("meta"), {}) or {}).get("steer"):
+        out.append(last["id"])
+        last = db.q1("SELECT id, meta FROM runs WHERE id=?", (meta["again"],)) if meta.get("again") else None
+    return out
+
+
+def _instruction_goes_on(b: dict, last: dict | None, said: str, *, done: bool = False, waited: bool = False) -> bool:
+    from . import watch
+    meta = db.jload((last or {}).get("meta"), {}) or {}
+    if not last or last["status"] != "done" or not meta.get("steer") or not (
+            last.get("signal") == "blocked" and last["stage"] == b["stage"] or done and last.get("signal") in ("done", "blocked")):
+        return False
+    asked, first = watch.steer_text(last.get("prompt")), last
+    for rid in instruction_chain(last)[1:] if not asked else ():
+        first = db.q1("SELECT * FROM runs WHERE id=?", (rid,)) or {}
+        if asked := watch.steer_text(first.get("prompt")):
+            break
+    if not asked or asked[0] != "steer":
+        return False
+    own = db.jload(first.get("meta"), {}) or {}
+    who = own.get("by") if first["title"] == AGENT_STEER_TITLE else None
+    queue_main(b, f"{said}\n\n{prompts.instruction(asked[1], who and caller.third_person(who), again=True)}",
+               title=first["title"], resume=True, member=bool(own.get("member")), initiated_by=own.get("initiated_by"),
+               meta={**STEER_META, "again": last["id"], **({"by": own["by"]} if own.get("by") else {}),
+                     **({"waited": int(meta.get("waited") or 0) + 1} if waited else {})})
+    return True
 
 
 STEER_TITLE, AGENT_STEER_TITLE = "Member instruction", "Agent instruction"

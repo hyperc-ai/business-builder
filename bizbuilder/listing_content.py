@@ -155,10 +155,8 @@ VENUES: dict[str, dict[str, Any]] = {
               "https://developer.ebay.com/api-docs/sell/static/inventory/managing-image-media.html"),
         _rule("title", "A title has at most 80 characters. The app’s eBay service takes no longer one."),
     ]},
-    "etsy": {"name": "Etsy", "title_max": None, "pictures": (1, 20), "min_px": 635, "first_px": True, "yes": True, "rules": [
+    "etsy": {"name": "Etsy", "title_max": None, "pictures": (1, 20), "min_px": 635, "first_px": True, "rules": [
         _rule("own_photo", "At least one photo of the real item that no tool has changed.",
-              "https://community.etsy.com/forum/announcements-290/topic/updated-nov-6-important-updates-to-ai-on-etsy-190573/"),
-        _rule("bots", "No listings made by software alone. That is why you look at each one.",
               "https://community.etsy.com/forum/announcements-290/topic/updated-nov-6-important-updates-to-ai-on-etsy-190573/"),
         _rule("resale", "Reselling mass-produced goods is not allowed on Etsy.",
               "https://help.etsy.com/hc/en-us/articles/360024112614"),
@@ -286,7 +284,7 @@ WORDS: dict[str, Any] = {
                     "back": "the member sent it back: “{note}”.", "refused": "it breaks a rule."},
     "err": {
         "key": "KEY: the item’s key (`hcb listing list --missing` names them)",
-        "venue": "--venue: one of {known}", "title": "--title: what the item is, in one line",
+        "venue": "--venue: one of {known}, or the address of the site you list on (example.com)", "title": "--title: what the item is, in one line",
         "title_max": "the title is longer than {n} characters",
         "text": "the text: --text-file FILE (or \"text\" in a line of --file)", "text_max": "the text is longer than {n:,} "
                                                                                           "characters",
@@ -499,17 +497,33 @@ def is_new(condition: Any) -> bool:
     return not s or bool(_NEW.fullmatch(s))
 
 
-def venue_key(v: Any) -> str:
-    """The marketplace's key in VENUES — Invalid with the ones there are."""
+def venue_at(v: Any) -> str:
     key = rights.venue(v)
-    if key not in VENUES:
-        raise Invalid(WORDS["err"]["venue"].format(known=", ".join(VENUES)))
-    return key
+    if key in VENUES:
+        return key
+    from . import market_access
+    host = rights.host_of(_line(v, 300)) or ""
+    if "." not in host or not (site := market_access.site_of(host)):
+        return ""
+    key = market_access.venue_of(host)
+    return key if key in VENUES else site
+
+
+def venue_key(v: Any) -> str:
+    """… — Invalid with the ones there are."""
+    if key := venue_at(v):
+        return key
+    raise Invalid(WORDS["err"]["venue"].format(known=", ".join(VENUES)))
+
+
+def rules_of(venue: str) -> dict[str, Any]:
+    """What is known of a marketplace."""
+    return VENUES.get(venue) or {**VENUES[OTHER], "name": venue or VENUES[OTHER]["name"]}
 
 
 def _refuses(venue: str, key: str) -> bool:
     """Does the marketplace's rule keep a listing back?"""
-    return any(x["key"] == key and x["source"] for x in VENUES[venue]["rules"])
+    return any(x["key"] == key and x["source"] for x in rules_of(venue)["rules"])
 
 
 def _same_page(a: str, b: str) -> bool:
@@ -601,11 +615,14 @@ def _pick(index: dict[tuple[str, str], dict], p: dict, u: dict) -> dict | None:
     return None if vid else index.get((key, ""))
 
 
+_AT = f"(venue=? OR ?='{OTHER}' AND instr(venue, '.')>0)"
+
+
 def _index(bid: str, venue: str) -> dict[tuple[str, str], dict]:
     """Every content of a marketplace by (item, piece), without the texts."""
     return {(r["item_key"], r["unit_ref"]): r for r in map(_row, db.q(
         "SELECT id, item_key, unit_ref, venue, sha, state, waits, problems, note, images, title, condition FROM listing_content WHERE "
-        "business_id=? AND venue=?", (bid, venue)))}
+        f"business_id=? AND {_AT} ORDER BY venue=?, id DESC", (bid, venue, venue, venue)))}
 
 
 
@@ -726,7 +743,7 @@ def _named(r: dict, ids: Iterable[int]) -> str:
 
 
 def _judge(d: Desk, r: dict) -> dict:
-    v, V, P, L, W = r["venue"], VENUES[r["venue"]], WORDS["problem"], WORDS["look"], WORDS["warn"]
+    v, V, P, L, W = r["venue"], rules_of(r["venue"]), WORDS["problem"], WORDS["look"], WORDS["warn"]
     name, out = V["name"], {"no": [], "look": [], "wait": [], "warn": [], "eyes": [], "shops": [], "asks": []}
     no, warn = out["no"].append, out["warn"].append
     ask, ids, low = {"use": v}, r["images"], r["description"].casefold()
@@ -880,7 +897,7 @@ def _judge(d: Desk, r: dict) -> dict:
             rule("px", P["px"].format(pic=pic, w=x["width"], h=x["height"], venue=name, min=f"{V['min_px']:,}"))
         if V.get("box") and (x["width"] > V["box"][0] or x["height"] > V["box"][1]):
             rule("box", P["box"].format(pic=pic, w=x["width"], h=x["height"], venue=name, bw=V["box"][0], bh=V["box"][1]))
-        if v != OTHER and x["mime"] not in ("image/jpeg", "image/png", *(("image/webp",) if v == "shopify" else ())):
+        if v in VENUES and v != OTHER and x["mime"] not in ("image/jpeg", "image/png", *(("image/webp",) if v == "shopify" else ())):
             no(P["type"].format(pic=pic, ext=x["path"].rsplit(".", 1)[-1].upper(), venue=name))
         if v == "shopify" and d.drawn(i) and not x["ai"]:
             rule("ai_mark", P["ai_mark"].format(pic=pic))
@@ -895,7 +912,7 @@ def _judge(d: Desk, r: dict) -> dict:
         warn(W["address"])
         if made:
             warn(W["people"].format(pics=_named(r, made)))
-    if v == OTHER:
+    if v == OTHER or v not in VENUES:
         warn(W["unknown"])
 
     if r["approved_sha"] != r["sha"]:
@@ -1146,7 +1163,7 @@ def _uncompared(d: Desk, r: dict) -> bool:
 def _to_look(d: Desk, r: dict) -> tuple[bool, bool]:
     """(its text is to be compared, its first picture to be looked at)."""
     text = _uncompared(d, r)
-    white = bool(VENUES[r["venue"]].get("white") and r["images"]) and (r["seen"].get("white") or [None])[0] != r["images"][0] \
+    white = bool(rules_of(r["venue"]).get("white") and r["images"]) and (r["seen"].get("white") or [None])[0] != r["images"][0] \
         and not any(x["how"] == "cutout" for x in d.chain(r["images"][0]))
     return text, white
 
@@ -1443,7 +1460,7 @@ def _clean(doc: dict, old: dict | None, d: Desk) -> dict:
         errs.append(E["source"])
     if new["text_source"].get("kind") == "source" and not new["description"]:
         errs.append(E["text"])
-    if not old and text is None and VENUES[venue_key(doc.get("venue"))].get("text", True):
+    if not old and text is None and rules_of(venue_key(doc.get("venue"))).get("text", True):
         errs.append(E["text"])
     if "images" in given:
         new["images"] = _image_ids(given["images"], errs)
@@ -1652,7 +1669,7 @@ def _as_named(b: Any, content_id: Any, sha: str) -> list[dict] | None:
 
 def find(bid: str, venue: str, *, position: Any = None, unit: str = "", item: str = "") -> dict | None:
     """The content for a position (its id, or the dict of execution.open_positions), a piece or an item: the piece's own row first, then the item's."""
-    venue = rights.venue(venue)
+    venue = venue_at(venue)
     if isinstance(position, str):
         r = db.q1("SELECT id, key, trade_id, market_ref, detail FROM positions WHERE id=? AND business_id=?", (position, bid))
         position = {**r, "detail": db.jload(r["detail"], {})} if r else {"id": position}
@@ -1660,8 +1677,8 @@ def find(bid: str, venue: str, *, position: Any = None, unit: str = "", item: st
     key = str(item or p.get("key") or "")
     refs = [str(x) for x in (p.get("id"), unit, (p.get("detail") or {}).get("venue_item_id"), p.get("market_ref")) if x]
     rows_ = {(r["item_key"], r["unit_ref"]): r for r in map(_row, db.q(
-        f"SELECT * FROM listing_content WHERE business_id=? AND venue=? AND item_key IN ({_marks([key, *refs])})",
-        (bid, venue, key, *refs)))}
+        f"SELECT * FROM listing_content WHERE business_id=? AND {_AT} AND item_key IN ({_marks([key, *refs])}) ORDER BY venue=?, id DESC",
+        (bid, venue, venue, key, *refs, venue)))}
     if p.get("items") and not unit:
         return None
     for ref in refs:
@@ -1679,8 +1696,8 @@ def _brief(r: dict, hosted: dict[int, bool]) -> dict:
 
 def for_positions(b: dict, venue: str, positions: list[dict], account: str = "") -> dict[str, dict]:
     """{position id: {id, sha, state, problems, pictures, hosted[, items]}} for the exit engine's state, with the same few queries for one position and for thousands."""
-    venue, M = rights.venue(venue), WORDS["missing"]
-    if venue not in VENUES or not positions:
+    venue, M = venue_at(venue), WORDS["missing"]
+    if not venue or not positions:
         return {}
     index = _index(b["id"], venue)
     if not index:
@@ -1889,7 +1906,7 @@ def pieces(b: dict) -> list[dict]:
 
 def missing(b: dict, positions: list[dict], venue: str) -> list[dict]:
     """The positions without ready content at this marketplace: [{key, position, why}]."""
-    M, index = WORDS["missing"], _index(b["id"], rights.venue(venue))
+    M, index = WORDS["missing"], _index(b["id"], venue_at(venue))
     out = []
     for p in _known(positions):
         xs = [_pick(index, p, u) for u in _units(p)]
@@ -2544,7 +2561,7 @@ def make_view(b: dict, n: Any = None, kinds: Any = None, model: Any = "", venue:
         one = image_make._per_picture(mid, _size(venue))
         models.append({"id": mid, "name": image_make.about(mid)["label"], "usd_per_1000": None if one is None else round(
             one * 1000, 2)})
-    return {"n": n, "n_missing": left, "venue": venue, "venue_name": VENUES[venue]["name"] if venue else "",
+    return {"n": n, "n_missing": left, "venue": venue, "venue_name": rules_of(venue)["name"] if venue else "",
             "kinds": [{"key": k, "label": M["kinds"][k][0], "count": kinds[k], "hint": M["kinds"][k][1]} for k in KINDS],
             "models": models, "model": model, "estimate": est, "blocked": blocked, "ok": not blocked, "notes": notes,
             "title": M["title_free" if free and no[0] else "title"], "intro": f"{M['intro']} {_then(b, engine)}"}
@@ -2683,7 +2700,7 @@ def cards(b: dict, rows_: list[dict], listed: dict | None = None) -> list[dict]:
         on = shas.get(r["id"]) or set()
         ok = r["approved_sha"] == r["sha"] and bool(r["approved_at"])
         out.append({
-            "id": r["id"], "sha": r["sha"], "venue": r["venue"], "venue_name": VENUES[r["venue"]]["name"],
+            "id": r["id"], "sha": r["sha"], "venue": r["venue"], "venue_name": rules_of(r["venue"])["name"],
             "item_key": r["item_key"], "unit_ref": r["unit_ref"], "item": names.get(r["item_key"]) or r["item_key"],
             "title": r["title"], "description": r["description"], "aspects": r["aspects"], "category": r["category"],
             "condition": r["condition"], "state": r["state"], "waits": r["waits"], "state_label": WORDS["waits"][r["waits"]] if
@@ -2707,7 +2724,7 @@ def listed(b: dict, *, state: str = "", venue: str = "", q: str = "", before: in
         args.append(state)
     if venue:
         where.append("venue=?")
-        args.append(rights.venue(venue))
+        args.append(venue_at(venue))
     if q:
         like = "%" + re.sub(r"([\\%_])", r"\\\1", _line(q, 200)) + "%"
         where.append("(title LIKE ? ESCAPE '\\' OR item_key LIKE ? ESCAPE '\\' OR unit_ref LIKE ? ESCAPE '\\')")
@@ -2725,6 +2742,8 @@ def view(b: dict, *, member: bool = False, private: bool = True, state: str = ""
          n: int = 20) -> dict:
     """GET …/listings."""
     M, engine = WORDS["make"], _engine(b)
+    own = [r["venue"] for r in db.q("SELECT DISTINCT venue FROM listing_content WHERE business_id=? AND instr(venue, '.')>0 "
+                                    "ORDER BY venue", (b["id"],))]
     rows_, total, more = listed(b, state=state, venue=venue, q=q, before=before, n=max(1, min(n, PAGE_MAX))) if private else \
         ([], 0, 0)
     counts = {r["state"]: r["n"] for r in db.q("SELECT state, COUNT(*) n FROM listing_content WHERE business_id=? GROUP BY state",
@@ -2736,7 +2755,7 @@ def view(b: dict, *, member: bool = False, private: bool = True, state: str = ""
     return {"rows": cards(b, rows_, engine.get("listed")), "total": total, "more": more,
             "counts": {**{s: counts.get(s, 0) for s in STATES}, "look": waiting(b["id"])},
             "venues": [{"key": k, "name": V["name"], "title_max": V["title_max"], "pictures": list(V["pictures"]),
-                        "min_px": V["min_px"], "rules": [*V["rules"], *ALWAYS]} for k, V in VENUES.items()],
+                        "min_px": V["min_px"], "rules": [*V["rules"], *ALWAYS]} for k, V in ((k, rules_of(k)) for k in (*VENUES, *own))],
             "engine": engine if private else {**engine, "listed": {}}, "venue": sells, "shops": shops(b) if private else [],
             "make": {"n_missing": left, "line": M["line"].format(n=images.count(left, M["items"])) if left else
                      M["line_none"] if sells else M["venue"], "back": back_line(b, sells), "texts_only": bool(no[0]),
@@ -2923,6 +2942,8 @@ def _which(b: dict, body: dict) -> list[dict]:
         if body.get("unit"):
             got = [r for r in got if r["unit_ref"] == _line(body["unit"], 200)]
     if not got:
+        if not ids and str(body.get("key") or "").strip().isdigit():
+            return _which(b, {**body, "ids": [int(str(body["key"]).strip())]})
         raise Refused(E["find"].format(key=_line(body.get("key"), 120) or ", ".join(map(str, ids[:10]))))
     return got
 

@@ -461,12 +461,17 @@ def _strf(d: dt.date, form: str) -> str:
     return form.format(y=f"{d.year:04d}", m=f"{d.month:02d}", d=f"{d.day:02d}")
 
 
+def _letters(s: str) -> str:
+    return re.sub(r"[\W_]+", "", "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c)))
+
+
 def _part(key: str, a: int, b: int) -> Callable:
     return lambda get: _digits(get(key))[a:b]
 
 
 DERIVED: dict[str, tuple[str, str, Callable[[Callable[[str], str]], str]]] = {
     "full_name": ("Full name", "first_name", lambda get: f"{get('first_name')} {get('last_name')}"),
+    "trade_name_plain": ("Trade name, letters and digits only", "trade_name", lambda get: _letters(get("trade_name"))),
     "full_address": ("Company address in one line", "address_line1", _address),
     "country_code": ("Country (two letters)", "country", lambda get: get("country")),
     "region_code": ("State (short)", "region", lambda get: _region_code(_quiet(get, "country"), get("region"))),
@@ -658,6 +663,11 @@ def _stored(pid: str) -> dict[str, Any]:
     """{key: the stored value, or _UNREADABLE}."""
     return {r["key"]: _open(r["value"]) for r in
             db.q("SELECT key, value FROM identity_facts WHERE profile_id=?", (pid,)) if r["key"] in FACTS}
+
+
+def saved(pid: str | None, key: str) -> bool:
+    """Whether the member entered this very detail (`missing` counts one that another stands in for)."""
+    return bool(pid) and isinstance(_stored(pid).get(key), str)
 
 
 def _getter(have: dict[str, Any]) -> Callable[[str], str]:

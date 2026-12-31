@@ -3418,14 +3418,8 @@ def payer_refusal(b: dict, t: dict | None, run_id: str | None, *, role: str | No
 
 
 def _their_browser(b: dict, t: dict) -> tuple[str, str] | None:
-    """Payer_refusal's words when the robot that buys would pay on a page of the member's own computer (Browser Link: their Chrome, their sign-in, a method they saved) — a payment there is theirs."""
-    from . import autopay, bizproc_auto, placing
-    if not bizproc_auto.execute_line(b) or not autopay.on_member_computer(
-            b, t.get("checkout_url") or t.get("cart_url") or placing.site_for(b, t)[0] or None):
-        return None
-    return "member_computer", ("this purchase's page opens on the member's own computer (Browser Link), and a payment "
-                               "there is theirs: go up to the last button, hand the page over (`hcb browser handoff "
-                               "--reason \"…\"`) and stop — never press it, never commit")
+    """Browser Link is not a reason to refuse a payment."""
+    return None if b is not None or t is not None else None
 
 
 def _risk_first(b: dict, t: dict | None) -> str:

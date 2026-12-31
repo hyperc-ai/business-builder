@@ -42,6 +42,7 @@ repair reads.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -55,14 +56,20 @@ from typing import Any, Callable
 KIT_VERSION = 2
 ITEMS_MAX = 200
 RETRIES, RETRY_S = 3, 2.0
+NO_KEY_TRIES, NO_KEY_S = 2, 2.0
+NO_KEY_EXIT, NO_KEY_LINE = 75, "NO KEY NOW "
 
 
 class AppError(Exception):
     """The app refused the call: every error in its words."""
 
-    def __init__(self, status: int, errors: list):
+    def __init__(self, status: int, errors: list, *, unavailable: bool = False):
         super().__init__("; ".join(str(e) for e in errors) or f"HTTP {status}")
-        self.status, self.errors = status, errors
+        self.status, self.errors, self.unavailable = status, errors, unavailable
+
+
+class NoKey(AppError):
+    """A Vault entry whose key the app renews has none for the moment (vault): the run ends, and the app runs it again soon."""
 
 
 class PartnerRefused(Exception):
@@ -96,7 +103,8 @@ def call(cmd: str, body: dict | None = None, *, timeout: float = 60.0) -> Any:
             except (ValueError, AttributeError):
                 detail = raw
             errs = detail.get("errors") if isinstance(detail, dict) else None
-            raise AppError(e.code, errs or [detail]) from None
+            raise AppError(e.code, errs or [detail], unavailable=isinstance(detail, dict) and
+                           bool(detail.get("unavailable"))) from None
         except urllib.error.URLError as e:
             if n < RETRIES and isinstance(e.reason, ConnectionRefusedError):
                 time.sleep(RETRY_S)
@@ -105,9 +113,20 @@ def call(cmd: str, body: dict | None = None, *, timeout: float = 60.0) -> Any:
     raise AssertionError("unreachable")
 
 
-def vault(name: str, field: str = "secret") -> str:
+def vault(name: str, field: str = "secret", *, refused: str = "") -> Any:
     """A Vault entry's field for the partner's interface (never printed, never written to a file)."""
-    return str(call("vault_get", {"name": name, "field": field}).get("value") or "")
+    ask = {"name": name, "field": field, **({"refused": hashlib.sha256(refused.encode()).hexdigest()[:16]} if refused else {})}
+    for n in range(NO_KEY_TRIES, -1, -1):
+        try:
+            got = call("vault_get", ask).get("value") or ""
+            return got if isinstance(got, dict) else str(got)
+        except AppError as e:
+            if not e.unavailable:
+                raise
+            if not n:
+                raise NoKey(e.status, e.errors, unavailable=True) from None
+            time.sleep(NO_KEY_S)
+    raise AssertionError("unreachable")
 
 
 class Flow(dict):
@@ -151,6 +170,7 @@ class Step:
         self._act: Callable | None = None
         self._facts: dict[str, dict] = {}
         self._errors: list[str] = []
+        self._no_key = ""
 
 
     def health(self, fn: Callable) -> Callable:
@@ -179,6 +199,10 @@ class Step:
                 **more}
 
     def _failed(self, what: str, e: BaseException) -> None:
+        if isinstance(e, NoKey):
+            self._no_key = " ".join(str(e).split())
+            print(f"[{what}] {self._no_key}", flush=True)
+            return
         self._errors.append(f"{what}: {type(e).__name__}: {e}")
         print(f"[{what}]", flush=True)
         traceback.print_exc(file=sys.stdout)
@@ -214,6 +238,8 @@ class Step:
                 raise TypeError("health() returns True, False or (True | False, \"words\")")
         except Exception as e:
             self._failed("health", e)
+            if isinstance(e, NoKey):
+                return False
             ok, text = False, f"{type(e).__name__}: {e}"
         self._report("health", health={"ok": ok, "text": str(text or "")[:500]})
         print(f"health: {'ok' if ok else 'NOT ok'}{' - ' + str(text) if text else ''}", flush=True)
@@ -273,6 +299,9 @@ class Step:
             print(f"{len(flows)} portfolio(s) at this step", flush=True)
         for e in self._errors:
             print(f"ERROR {e}", flush=True)
+        if self._no_key and not self._errors:
+            print(f"{NO_KEY_LINE}{self._no_key}", flush=True)
+            return NO_KEY_EXIT
         return 1 if self._errors else 0
 
     def main(self) -> None:

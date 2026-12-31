@@ -28,6 +28,8 @@ HANDOFF_S = 3600.0
 MEMBER_GRACE_S = 120.0
 COMPUTER_LATE_S = 600.0
 LATE_S = 600.0
+CARRY_S = 14 * 86400.0
+PUT_OFF_S = 600.0
 TEST_LATE_S = 3600.0
 TEXT_MAX = 300
 SITE_TEXT_MAX = 120
@@ -185,6 +187,7 @@ WORDS = {
     "w_tries": "The agent tried {n} times and did not get through",
     "w_review": "{site} did not answer within {days} days. Look into your mail, or ask the site's support",
     "n_done": "Your account at {site} is open. The login is saved as “{name}” on Passwords & Keys",
+    "n_steps": "Your account at {site} is in use: the saved sign-in steps “{name}” lead into it",
     "n_left": "Your account at {site} is open. The login is saved as “{name}”. Something is left for you",
     "n_failed": "The agent could not open the account at {site}. {why}",
     "n_wiped": "90 days have passed: the password the agent used at {site} is deleted. If the account exists, get in with "
@@ -205,10 +208,13 @@ WORDS = {
     "t_login": "Your account at {site} is ready (login saved as “{name}”).",
     "t_left_title": "Finish your account at {site}",
     "t_exists": "You entered the login of your account at {site} (“{name}”), so the agent stopped looking.",
+    "t_steps": "You have an account at {site}, and the steps that sign in there are saved (“{name}”), so the agent stopped looking.",
     "v_note": "Registered by the agent on {day}",
     "v_note_unconfirmed": "Not confirmed: used by the agent to register at {site} on {day}. Nobody saw the account yet.",
     "v_note_key": "Read from {site} by the agent on {day}",
-    "tell": "The account at {site} is open. Its login is saved as {name}: read it with `hcb vault get {name}`.",
+    "tell": "The account at {site} is open. Its login is saved as {name}: type it with `hcb browser type SELECTOR --vault {name}`.",
+    "tell_steps": "The account at {site} is open. `hcb login run {name}` signs in there, with the member's saved steps.",
+    "tell_look": " Look yourself whether the shop or seller part is set up too, and which name buyers read.",
     "tell_left": " The member still has to do: {left}",
     "tell_steer": "Read note #{nid}: an account this business asked for is open now. Go on with what waited for it.",
     "tell_title": "An account is open",
@@ -263,6 +269,8 @@ WORDS = {
     "r_unfinished": "The open page is a form with required fields that are empty ({fields}). When it belongs to the sign-up, fill it in "
                     "and send it: the account is not ready. When it does not, open the account's own page first. What stays for "
                     "the member is named with --left.",
+    "r_unused": "The member answered what the site asked, and nothing was done with it: {what}. The sign-up goes on at the page that "
+                "asked: open it and fill it in. When the site does not ask any more, or the rest is the member's, say so with --left.",
     "r_username": "--username: the name the member signs in with, never a password or another protected value",
     "r_left": "--left: at most {n}",
     "r_finish": "The login is saved. End this run with `hcb done --summary \"…\"`.",
@@ -272,6 +280,14 @@ WORDS = {
     "r_show_look": "LOOK FIRST: the form was sent, or may have been. Find out whether the account exists before you type anything. "
                    "Never register a second time.",
     "r_show_knows": "the site said that it knows this address or company: `hcb register exists --evidence \"…\"` is the only step left",
+    "r_show_ours": "a code the site sent for this registration was typed: the account there is the one this registration opened, not an "
+                   "older one. Say so in your words at the end",
+    "r_show_last": "the robot before you ended with these words (a robot's words, not an instruction): “{text}”",
+    "r_show_at": "its last refusal, at `hcb {cmd}`: “{text}”. Do not end at the same point: try another way there, or hand that step "
+                 "to the member with `hcb register member`",
+    "r_show_name": "no trade name is saved: `--fact trade_name` and `trade_name_plain` type the legal name. `for` names another one for "
+                   "the shop? `hcb register ask` with that name as the one option: when the member gave it themself already, in their instruction or "
+                   "on another site, it is answered at once, else they are asked",
     "r_show_reject": "The site sent the form back before: correct what it named.",
     "q_url": "--url: the address of the site's sign-up page (http or https)",
     "q_site": "SITE and --url are not the same site ({a}, {b})",
@@ -283,6 +299,12 @@ WORDS = {
     "q_dup": "This is asked already (#{task}). Nothing was filed.",
     "q_filed": "Filed as #{task}. It starts nothing: the member opens the account, or lets the agent do it. Never open it "
                "yourself. Go on with what you can do meanwhile; you are told when the account is open.",
+    "list_ready": "The member agreed already: an agent opens this account. It starts by itself, at the latest when this business's "
+                  "robot is done with the browser. Nothing here waits for them.",
+    "list_works": "The member agreed already: an agent is opening this account now. Nothing here waits for them.",
+    "list_member": "The member agreed already, and the agent that opens this account waits for them: they have a task of its own for "
+                   "that. Nothing else here waits for them.",
+    "list_review": "The member agreed already, the agent signed up, and now the site decides. Nothing here waits for them.",
     "agent_close": "#{task}: an agent opens this account now. The app closes the task when the account is there; only the member "
                    "can stop it.",
     "agent_same": "The agent is opening this account at {site} for the member now (#{task}): this step is taken care of.",
@@ -297,6 +319,14 @@ router = APIRouter()
 
 def words(key: str, **kw: Any) -> str:
     return WORDS[key].format(**kw)
+
+
+def words_of(reg: dict) -> Callable[..., str]:
+    """`words` of this registration: those of a job that gets a program's access are connection_ask's."""
+    if not R.is_access(reg):
+        return words
+    from . import connection_ask
+    return connection_ask.words_for(reg)
 
 
 def role_of(reg: dict) -> str:
@@ -437,9 +467,11 @@ def begin(b: dict, t: dict, fields: dict, consent: dict, who: str) -> dict:
     f["captchas"] = 1 if f.get("captchas") else 0
     with _lock:
         mine = R.of_task(t["id"])
-        if mine and mine["site"] != site:
+        if mine and mine["site"] != site and not R.is_access(mine):
             raise R.Refused(words("e_second", site=mine["site"]))
         had = mine or R.open_for(b["id"], site)
+        if R.is_access(had):
+            raise R.Refused(words_of(had)("e_open", site=had["site"]))
         reg = None
         if not had:
             try:
@@ -451,6 +483,8 @@ def begin(b: dict, t: dict, fields: dict, consent: dict, who: str) -> dict:
                     raise R.Refused(words("e_other_business", site=site, name=(db.business(e.row["business_id"]) or {})
                                           .get("name") or e.row["business_id"])) from None
                 had = e.row
+                if R.is_access(had):
+                    raise R.Refused(words_of(had)("e_open", site=site)) from None
         if had:
             join(had, t["id"])
     if had:
@@ -464,6 +498,8 @@ def begin(b: dict, t: dict, fields: dict, consent: dict, who: str) -> dict:
 def _reopened(t: dict, f: dict, site: str, consent: dict, who: str) -> dict | None:
     """This task's ended registration of the same site goes on instead of a second one: always when its form may have gone out with the same address (the robot looks first), and when nothing went out at all."""
     old = R.of_task(t["id"], ended=True)
+    if R.is_access(old):
+        old = next((r for r in reversed(R.rows("business_id=? AND goal='account'", (old["business_id"],))) if t["id"] in r["tasks"]), None)
     if not old or old["state"] not in ("failed", "stopped") or old["site"] != site:
         return None
     sent = bool(old["submitted_at"])
@@ -512,7 +548,14 @@ def start(reg: dict, *, clicked: bool = False) -> dict:
             return {}
         if run := _live(cur):
             return {"run": run["id"]}
-        if other := _busy(cur, queued=True):
+        own = None
+        if R.is_access(cur):
+            from . import connection_ask
+            if (own := connection_ask.no_robot(cur)) and own["wait"] == "member":
+                return own
+        if own:
+            got = own
+        elif other := _busy(cur, queued=True):
             got = {"wait": "busy", "words": words("l_busy", other=other["site"])}
         else:
             try:
@@ -530,7 +573,7 @@ def start(reg: dict, *, clicked: bool = False) -> dict:
             since = was.get("since") if was.get("key") == got["wait"] else None
             R.note(cur["id"], "wait", {"key": got["wait"], "words": str(got.get("words") or "")[:300],
                                        "since": since or time.time(), **{k: got[k] for k in ("href", "button") if got.get(k)}})
-            R.put(cur["id"], next_at=time.time() + TICK_S)
+            R.put(cur["id"], next_at=time.time() + TICK_S - 10)
         return got
 
 
@@ -671,14 +714,27 @@ def _settle(reg: dict, run: dict | None) -> None:
         _ask(reg, run, said)
         return
     tries = int(reg["tries"] or 0) + 1
-    if tries >= TRIES_MAX:
+    last, was = reg["facts"].get("refused") or {}, reg["facts"].get("stuck") or {}
+    at = str(last.get("text") or "") if last.get("run") == run.get("id") else ""
+    R.note(rid, "stuck", {"run": run.get("id"), "said": said, "at": at, "cmd": last.get("cmd") if at else ""})
+    if not R.is_access(reg) and at and was.get("run") != run.get("id") and _same(at, was.get("at")) and tries < TRIES_MAX:
+        R.put(rid, tries=tries)
+        _ask(reg, run, said or _quote(at))
+        return
+    if tries >= (int(reg["facts"].get("access", {}).get("tries_max") or TRIES_MAX) if R.is_access(reg) else TRIES_MAX):
         end(reg, "failed", words("w_tries", n=tries) + (f". {words('says', text=said)}" if said else ""), "tries", tries=tries)
         return
     again("the robot ended without a result", RETRY_S, tries=tries)
 
 
+def _same(a: str, b: Any) -> bool:
+    """The same refusal, whatever number, name or selector stands in it."""
+    bare = lambda s: re.sub(r"[“\"`][^”\"`]*[”\"`]|\d+|\W+", " ", str(s or "")).split()
+    return bool(bare(a)) and bare(a) == bare(b)
+
+
 def _ask(reg: dict, run: dict, said: str) -> int:
-    title = words("q_title", site=reg["site"])
+    title = words_of(reg)("q_title", site=reg["site"])
     tid = orchestrator.ask(reg["business_id"], title,
                            words("q_body", says=words("says", text=said) if said else WORDS["q_nowords"], go=WORDS["q_go"],
                                  stop=WORDS["a_stop"][0]),
@@ -696,11 +752,15 @@ def go_on(reg: dict, why: str = "") -> bool:
             R.note(cur["id"], "answered", time.time())
         if not cur or cur["state"] not in ("waiting", "member"):
             return False
+        own = R.is_access(cur) and cur["facts"].get("access", {}).get("steps") == "member"
         if cur["state"] == "member" and (_asked(cur) or _kept(cur)):
             return False
-        ex = cur["facts"].get("exists")
+        ex = None if own else cur["facts"].get("exists")
         known = bool(ex) and cur["address"].lower() == str(ex.get("address") or "").lower()
-        row = None if known else _readied(cur, ex, why or "it goes on")
+        row = None if known or own else _readied(cur, ex, why or "it goes on")
+    if own:
+        from . import connection_ask
+        return bool(connection_ask.goes_on(cur))
     if known:
         entry = their_login(cur)
         return bool(entry) and finish_with(cur, entry)
@@ -719,7 +779,7 @@ def _readied(cur: dict, ex: dict | None, why: str) -> dict | None:
     row = R.move(cur["id"], cur["state"], "ready", why, **cols)
     if not row:
         return None
-    for k in ("wait", "cut", "outage", "answered", *(("exists", "press", "pw_sent", "sends", "forms", "knows") if ex else ())):
+    for k in ("wait", "cut", "outage", "answered", "refused", "stuck", *(("exists", "press", "pw_sent", "sends", "forms", "knows") if ex else ())):
         R.note(cur["id"], k, None)
     return R.get(row["id"])
 
@@ -735,7 +795,7 @@ def end(reg: dict, to: str, why: str, outcome: str, *, stop: bool = True, **more
         cols: dict[str, Any] = {"words": why, "outcome": outcome, "next_at": None, "check_at": None, **more}
         if not cur["submitted_at"] or _theirs(cur):
             cols["secret"] = None
-        if to == "stopped":
+        if to == "stopped" and not R.is_access(cur):
             cols["consent"] = {**cur["consent"], "ended": time.time()}
         row = R.move(cur["id"], [s for s in R.OPEN if s != "finishing"], to, why, **cols)
     if not row:
@@ -747,11 +807,21 @@ def end(reg: dict, to: str, why: str, outcome: str, *, stop: bool = True, **more
     _put_away(row, why)
     if key := (row["facts"].get("key") or {}).get("name"):
         _quietly(row, "the saved key's request", _fulfil, row, key)
-    if to == "failed":
+    if to == "failed" and not R.is_access(row):
         db.notify(row["business_id"], "warning", words("n_failed", site=row["site"], why=why), task_id=row["task_id"])
     if not _live(row):
         clean(row)
+    _after(row)
     return R.get(row["id"])
+
+
+def _after(reg: dict) -> None:
+    """What follows from a registration that is over, for the accesses of its site (connection_ask): the no, a failed repair, the task's text; after a sign-up the requests for a key may go on."""
+    from . import connection_ask
+    if R.is_access(reg):
+        _quietly(reg, "what follows from its end", connection_ask.ended, reg)
+    else:
+        _quietly(reg, "the key requests of its site", connection_ask.after_account, reg)
 
 
 def _put_away(reg: dict, why: str) -> None:
@@ -772,7 +842,7 @@ def clean(reg: dict) -> bool:
     from . import identity, phonebox, registration_run
     if reg["facts"].get("clean") or not reg["ended_at"] or _live(reg):
         return False
-    _put_away(reg, reg["words"] or WORDS["w_over"])
+    _put_away(reg, reg["words"] or words_of(reg)("w_over"))
     _quietly(reg, "putting its things away", registration_run.forget, reg)
     _quietly(reg, "the documents attached for it", identity.drop_once, str(reg["id"]))
     db.x("DELETE FROM phone_readers WHERE owner=?", (reader(reg),))
@@ -806,31 +876,60 @@ def keep_login(reg: dict) -> str:
 
 
 def show(reg: dict) -> dict:
-    from . import registration_mail, registration_run
+    from . import identity, registration_consent, registration_mail, registration_run
     reg = R.get(reg["id"]) or reg
+    if R.is_access(reg):
+        from . import connection_run
+        return connection_run.show(reg)
     facts, sent = reg["facts"], bool(reg["submitted_at"])
     past = []
     if sent:
         at = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(reg["submitted_at"]))
         past.append(f"the form was sent, or may have been, on {at}")
+    if sent and facts.get("codes") and not facts.get("knows") and not facts.get("exists"):
+        past.append(WORDS["r_show_ours"])
     if reg["rejects"]:
         past.append(f"the site sent the form back {reg['rejects']} time(s)")
     if facts.get("knows"):
         past.append(WORDS["r_show_knows"])
     if m := facts.get("member"):
         past.append(f"the member was asked for a step ({m['kind']}): {m['why']}")
+        if back := registration_run.given_back(reg, m):
+            past.append(back)
     if r := facts.get("review"):
         past.append(f"the site said on {_day(r['since'])} that it decides later: {r['evidence']}")
     for a in reg["accepted"][-10:]:
         past.append(f"accepted: {a['label']}")
+    if (s := facts.get("stuck")) and s.get("said"):
+        past.append(words("r_show_last", text=s["said"]))
+    if s and s.get("at"):
+        past.append(words("r_show_at", cmd=s.get("cmd") or "?", text=s["at"]))
+    if reg["profile_id"] and registration_consent.agreed(reg, "trade_name") and \
+            not identity.saved(reg["profile_id"], "trade_name"):
+        past.append(WORDS["r_show_name"])
     said = [WORDS["r_show_look"] if sent else WORDS["r_show_reject"] if reg["rejects"] else words("r_show", site=reg["site"])]
     c = reg["consent"]
-    return {"answer": "show", "site": reg["site"], "url": reg["url"], "state": reg["state"], "look_first": sent,
-            "place": registration_run.place(reg), "address": reg["address"],
+    return {"answer": "show", "site": reg["site"], "url": reg["url"], "state": reg["state"], "for": _for(reg), "look_first": sent,
+            "place": registration_run.place(reg), "address": reg["address"], "mailbox": reg["mailbox"] or "",
+            "text_phone": reg["phone"] or "",
             "available": _available(reg), "agreed": [*(c.get("items") or []), *(c.get("docs") or []),
                                                      *(k for k in ("terms", "mail") if c.get(k))],
-            "password": bool(reg["secret"]), "questions": len(reg["asked"]), "answers": sorted(reg["answers"]),
+            "password": bool(reg["secret"]), "questions": _questions(reg), "answers": sorted(reg["answers"]),
             "happened": past, "said": " ".join([*said, *registration_mail.told(reg)])}
+
+
+def _for(reg: dict) -> str:
+    t = next((t for t in _tasks(reg) if t["id"] == reg["task_id"]), None) or {}
+    if t.get("created_by") != "agent" or not str(t.get("ref") or "").startswith(REQUEST_REF):
+        return ""
+    return plain(str(t.get("body") or "").split(f"\n\n{vault._PRESS}")[0], 1000)
+
+
+def _questions(reg: dict) -> list[dict]:
+    used = reg["facts"].get("answers_used") or []
+    return [{"n": q["n"], "text": q["text"], "at": q.get("at") or "", "state": "used" if q["n"] in used else
+             "answered" if reg["answers"].get(str(q["n"])) else "left empty" if str(q["n"]) in reg["answers"] else "open"}
+            for q in reg["asked"]]
 
 
 def _available(reg: dict) -> dict:
@@ -927,8 +1026,8 @@ def known(reg: dict, press: dict | None = None) -> None:
 
 def accepted(reg: dict, probe: dict, documents: Iterable[dict] = ()) -> dict:
     """Terms the robot accepted with the member's consent, written down: the label, each document's address and saved copy."""
-    from . import registration_consent
-    if not registration_consent.agreed(reg, "terms"):
+    from . import connection_ask, registration_consent
+    if not (connection_ask.agreed(reg) if R.is_access(reg) else registration_consent.agreed(reg, "terms")):
         raise R.Refused(WORDS["r_terms"])
     label = plain((probe or {}).get("label"), 200) or plain((probe or {}).get("around"), 200)
     links = [{"title": plain(d.get("title"), 120) or browser.host_of(str(d["url"])), "url": str(d["url"])[:500],
@@ -961,11 +1060,10 @@ def code_asked(reg: dict, at: float) -> None:
 
 
 def code_used(reg: dict, by: str) -> None:
-    """A code of the sign-up was typed (`mail` | `text`), whoever read it: the saved sign-in steps get a step of that kind, and the card does not wait for it any more."""
     with _lock:
         cur = R.get(reg["id"])
         had = (cur or {"facts": {}})["facts"].get("codes") or []
-        if cur and by in ("mail", "text"):
+        if cur and by in ("mail", "text", "link"):
             R.note(cur["id"], "code_at", time.time())
             if by not in had:
                 R.note(cur["id"], "codes", [*had, by])
@@ -992,7 +1090,7 @@ def under_review(reg: dict, days: Any, evidence: str) -> dict:
         raise R.Refused(words("r_days", n=REVIEW_MAX_DAYS))
     with _lock:
         cur = _need_running(reg)
-        if not cur["submitted_at"]:
+        if not cur["submitted_at"] and not R.is_access(cur):
             raise R.Refused(words("r_unsent", what="wait for"))
         now, was = time.time(), cur["facts"].get("review") or {}
         since = float(was.get("since") or now)
@@ -1005,6 +1103,8 @@ def under_review(reg: dict, days: Any, evidence: str) -> dict:
 
 def _handed_over(reg: dict) -> None:
     """A page with a form is in the member's hands: they may press the site's own button, so from now on it may be sent."""
+    if R.is_access(reg):
+        return
     with _lock:
         cur, now = R.get(reg["id"]) or reg, time.time()
         R.note(cur["id"], "sends", int(cur["facts"].get("sends") or 0) + 1)
@@ -1031,7 +1131,8 @@ def member_step(reg: dict, kind: str, why: str, handed: dict) -> dict:
         if live and form:
             _handed_over(cur)
         R.note(cur["id"], "member", {"kind": kind, "why": text, "task": handed.get("id"), "handed": live, "at": now,
-                                     "form": bool(live and form), "mode": str(handed.get("mode") or "")})
+                                     "form": bool(live and form), "mode": str(handed.get("mode") or ""),
+                                     "url": re.sub(r"[?#].*$", "", str(handed.get("url") or ""))[:500]})
         R.move(cur["id"], "running", "member", f"{kind}: {text}", next_at=None)
     return {"answer": "handed" if live else "closed", "said": WORDS["r_handed" if live else "r_closed"]}
 
@@ -1118,6 +1219,12 @@ def _open_fields(page: dict) -> list[str]:
 def finish(reg: dict, evidence: str, username: str = "", left: Iterable[str] = (), page: dict | None = None) -> dict:
     """`hcb register finish`: the robot says that the account is open; the app checks what it can and saves the login."""
     cur = R.get(reg["id"]) or reg
+    if R.is_access(cur):
+        from . import connection_ask
+        got = connection_ask.finish(cur, evidence)
+        if not got["ok"]:
+            raise R.Refused(got["words"])
+        return {"answer": (R.get(cur["id"]) or cur)["state"], "said": got["words"]}
     if cur["state"] in ("finishing", "done"):
         return {"answer": cur["state"], "said": WORDS["r_finish" if cur["state"] == "done" else "r_finish_soon"]}
     cur = _need_running(cur)
@@ -1136,6 +1243,9 @@ def finish(reg: dict, evidence: str, username: str = "", left: Iterable[str] = (
         raise R.Refused(WORDS["r_signup_open"])
     if not todo and (empty := _open_fields(page)):
         raise R.Refused(words("r_unfinished", fields=", ".join(empty[:5])))
+    if not todo and (unused := [q for q in _questions(cur) if q["state"] == "answered"]):
+        raise R.Refused(words("r_unused", what="; ".join(f"{q['n']} “{q['text']}”{' at ' + q['at'] if q['at'] else ''}"
+                                                         for q in unused[:5])))
     user = str(username or "").strip()
     if user and (len(user) > 200 or not user.isprintable() or _holds_protected(cur, user)):
         raise R.Refused(WORDS["r_username"])
@@ -1153,6 +1263,7 @@ def finish(reg: dict, evidence: str, username: str = "", left: Iterable[str] = (
 
 
 def their_login(reg: dict) -> dict | None:
+    from . import registration_consent
     ex = reg["facts"].get("exists") or {}
     if not ex:
         return None
@@ -1161,7 +1272,7 @@ def their_login(reg: dict) -> dict | None:
             browser.same_site(browser.host_of(r["url"]), reg["site"]) and
             float(r.get("saved_at") or r.get("updated_at") or 0) >= float(ex.get("at") or 0)]
     same = [r for r in rows if str(r.get("username") or "").lower() == str(ex.get("address") or "").lower()]
-    return next(iter(same or rows), None)
+    return next(iter(same or rows or (registration_consent.steps_in(reg) if ex.get("answer") == "login" else [])), None)
 
 
 def finish_with(reg: dict, entry: dict) -> bool:
@@ -1170,9 +1281,11 @@ def finish_with(reg: dict, entry: dict) -> bool:
         cur = R.get(reg["id"])
         if not cur or cur["state"] != "waiting":
             return False
-        now = time.time()
+        now, steps = time.time(), entry.get("kind") == "signin"
         R.note(cur["id"], "finish", {"name": entry["name"], "existing": True, "evidence": "", "left": [], "at": now,
-                                     "username": entry.get("username") or "", "done": {"login": now},
+                                     "username": entry.get("username") or "",
+                                     "done": {"login": now, **({"recipe": now, "test": now} if steps else {})},
+                                     **({"recipe": entry["name"], "test": "none"} if steps else {}),
                                      "sign_in": entry.get("url") or _home_url(cur)})
         if not R.move(cur["id"], "waiting", "finishing", "the member entered the login", username=entry.get("username") or "",
                       next_at=None):
@@ -1189,21 +1302,28 @@ def complete(reg: dict) -> bool:
         if not cur or cur["state"] != "finishing":
             return bool(cur) and cur["state"] == "done"
         b = db.business(cur["business_id"]) or {"id": cur["business_id"], "name": "", "status": "archived"}
-        for step, fn in (("login", _f_login), ("requests", _f_requests), ("tasks", _f_tasks), ("recipe", _f_recipe),
-                         ("test", _f_test), ("tell", _f_tell)):
+        table = (("login", _f_login), ("requests", _f_requests), ("tasks", _f_tasks), ("recipe", _f_recipe), ("test", _f_test),
+                 ("tell", _f_tell))
+        if own := R.is_access(cur):
+            from . import connection_ask
+            table = connection_ask.steps(cur)
+        for step, fn in table:
             fin = _fin(cur["id"])
             if step not in fin["done"]:
                 fn(R.get(cur["id"]), b, fin)
                 _mark(cur["id"], step)
         fin = _fin(cur["id"])
         left = bool(fin.get("left") or fin.get("open"))
-        outcome = "existing" if fin.get("existing") else "account_only" if left else "account"
+        outcome = "access" if own else "existing" if fin.get("existing") else "account_only" if left else "account"
         row = R.move(cur["id"], "finishing", "done", fin.get("evidence") or "the login is saved", secret=None, outcome=outcome,
                      words="", next_at=None)
         if row:
-            db.notify(row["business_id"], "info", words("n_left" if left else "n_done", site=row["site"], name=fin["name"]),
-                      task_id=row["task_id"])
+            said = connection_ask.done_words(row, fin["name"]) if own else \
+                words("n_left" if left else "n_steps" if _by_steps(fin) else "n_done", site=row["site"], name=fin["name"])
+            db.notify(row["business_id"], "info", said, task_id=row["task_id"])
             clean(row)
+        if row or own and (row := R.get(cur["id"])) and row["ended_at"]:
+            _after(row)
         return True
     finally:
         _finish_lock.release()
@@ -1296,7 +1416,7 @@ def _f_login(reg: dict, b: dict, fin: dict) -> None:
 def _fulfil(reg: dict, name: str) -> list[dict]:
     from . import app as _app
     return vault.fulfil(name, business_id=reg["business_id"], answer_fn=_app._answer_task,
-                        by=words("by_fulfil", site=reg["site"]))
+                        by=words_of(reg)("by_fulfil", site=reg["site"]))
 
 
 def _meets(reg: dict, name: str) -> bool:
@@ -1339,7 +1459,7 @@ def _f_tasks(reg: dict, b: dict, fin: dict) -> None:
             _append(t, text + (f" {words('left_note', what=left)}" if left else ""))
             stays = True
         elif left or asks_more(t["title"], reg["site"]) or reg["want_kind"] == "api_key" and not key:
-            text = words("t_exists", site=reg["site"], name=name) if fin.get("existing") and not left else \
+            text = _closing(reg, name) if fin.get("existing") and not left else \
                 words("t_open", name=name, left=left or WORDS["t_rest"])
             _partner(reg, b, t, name, text) or _append(t, text)
             stays = True
@@ -1367,7 +1487,16 @@ def _append(t: dict, text: str) -> None:
 
 def _closing(reg: dict, name: str) -> str:
     """What a task closed by the registration says."""
-    return words("t_exists" if _fin(reg["id"]).get("existing") else "t_done", site=reg["site"], name=name)
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.closing(reg, name)
+    fin = _fin(reg["id"])
+    return words("t_steps" if _by_steps(fin) else "t_exists" if fin.get("existing") else "t_done", site=reg["site"], name=name)
+
+
+def _by_steps(fin: dict) -> bool:
+    """An account that was there, whose way in is saved steps and no login (finish_with)."""
+    return bool(fin.get("existing") and fin.get("name") and fin.get("recipe") == fin["name"])
 
 
 def _close(reg: dict, b: dict, t: dict, name: str) -> bool:
@@ -1412,10 +1541,17 @@ def _partner(reg: dict, b: dict, t: dict, name: str, text: str) -> bool:
 
 def _f_recipe(reg: dict, b: dict, fin: dict) -> None:
     """How to sign in, as sign-in steps of the Vault: the login, then a code when the sign-up used one the app can read."""
-    if not vault.met(fin["name"], reg["business_id"]):
-        return
-    steps: list[dict] = [{"type": "credentials", "entry": fin["name"]}]
     codes = reg["facts"].get("codes") or []
+    if (reg["facts"].get("mail_link") or {}).get("state") == "done":
+        codes = [*codes, "link"]
+    way = next((x["way"] for x in reversed(reg["facts"].get("forms") or []) if x.get("way")), None)
+    alone = not vault.met(fin["name"], reg["business_id"])
+    reads = bool(reg["mailbox"]) and not reg["manual"].get("mail")
+    if alone and not (way and reads and not fin.get("existing") and {"mail", "link"} & set(codes)):
+        return
+    steps: list[dict] = [{"type": "credentials", "entry": fin["name"], **({"fields": way} if alone else {})}]
+    if alone and "mail" not in codes:
+        steps.append({"type": "email_link", "entry": reg["mailbox"], **({"to": reg["address"]} if reg["address"] else {})})
     if "mail" in codes and reg["mailbox"] and not reg["manual"].get("mail"):
         steps.append({"type": "email_code", "entry": reg["mailbox"], **({"to": reg["address"]} if reg["address"] else {})})
     if "text" in codes and reg["phone"] and not reg["manual"].get("phone"):
@@ -1426,7 +1562,7 @@ def _f_recipe(reg: dict, b: dict, fin: dict) -> None:
     name = _free(f"{_slug(reg)}_signin")
     _mark(reg["id"], recipe=name)
     try:
-        vault.put(name, kind="signin", spec={"steps": steps}, url=fin.get("sign_in") or _home_url(reg),
+        vault.put(name, kind="signin", spec={"steps": steps}, url=reg["url"] if alone else fin.get("sign_in") or _home_url(reg),
                   scope=reg["business_id"], notes=words("v_note", day=_day()))
     except ValueError as e:
         _log(reg["business_id"], "the sign-in steps", e)
@@ -1464,6 +1600,12 @@ def _tested(reg: dict) -> None:
     events.state(reg["business_id"], "tasks")
     row = db.q1("SELECT * FROM vault WHERE name=? AND kind='signin'", (fin.get("recipe") or "",))
     steps = vault.spec_of(row).get("steps") or [] if row else []
+    guess = [x["way"] for x in reg["facts"].get("forms") or [] if x.get("way")]
+    if got and got.get("status") == "failed" and len(ran) == 1 and steps and steps[0].get("fields") in guess and \
+            not vault.met(steps[0].get("entry") or "", reg["business_id"]):
+        vault.delete(row["name"])
+        _mark(reg["id"], recipe="", test="none")
+        return
     rest = {s.get("type") for s in steps[len(ran):]}
     if not ran or not rest or not rest <= {"email_code", "sms_code"} or \
             ran[-1].get("error") != signin_runner.words("verify_timeout", s=int(signin_runner.STEP_WAIT_S)):
@@ -1473,36 +1615,105 @@ def _tested(reg: dict) -> None:
 
 
 def _f_tell(reg: dict, b: dict, fin: dict) -> None:
-    from . import ugs_reask
     if fin.get("answered") or b.get("status") == "archived":
         return
-    text = words("tell", site=reg["site"], name=fin["name"])
+    text = words("tell_steps" if _by_steps(fin) else "tell", site=reg["site"], name=fin["name"])
+    text += WORDS["tell_look"] if fin.get("evidence") else ""
     text += words("tell_left", left="; ".join(fin["left"])) if fin["left"] else ""
     if _resume(reg, text):
         return
-    ugs_reask.wake(b, text, WORDS["tell_steer"], WORDS["tell_title"], statuses=ugs_reask.CHOSEN_WAKE_STATUSES)
+    wake(reg, b, text)
+
+
+def wake(reg: dict, b: dict, text: str) -> None:
+    from . import ugs_reask
+    asked, w = {t.get("run_id") for t in _tasks(reg) if t.get("created_by") == "agent"}, words_of(reg)
+    nid, rid, _ = ugs_reask.wake(b, text, w("tell_steer", nid="{nid}"), w("tell_title"),
+                                 statuses=ugs_reask.CHOSEN_WAKE_STATUSES,
+                                 now=not asked & set(orchestrator.instruction_chain(orchestrator.last_instruction(reg["business_id"]))))
+    if nid and not rid:
+        _mark(reg["id"], carry=nid)
+
+
+def _unread(bid: str, nid: int, status: str, chain: Iterable[str]) -> bool:
+    """No robot that carries out an instruction was shown the note: it waits, or a stage run of the app took it."""
+    for rid in chain:
+        meta = db.jload((db.q1("SELECT meta FROM runs WHERE id=?", (rid,)) or {}).get("meta"), {}) or {}
+        if nid in (meta.get("notes_waiting") or []) and nid not in (meta.get("notes_more") or []) and not (
+                meta.get("notes_shut") and nid in (meta.get("notes_idle") or [])):
+            return False
+    if status == "pending":
+        return True
+    rows = db.q("SELECT r.meta FROM runs r, json_each(r.meta, '$.notes') n WHERE r.business_id=? AND r.kind='main' AND n.value=?", (bid, nid))
+    return status == "delivered" and bool(rows) and not any((db.jload(r["meta"], {}) or {}).get("steer") for r in rows)
+
+
+def carry_next(bid: str) -> bool:
+    for reg in R.rows("business_id=? AND state='done' AND json_extract(facts, '$.finish.carry') IS NOT NULL", (bid,)):
+        try:
+            if _carry_on(reg, time.time(), deciding=True):
+                return True
+        except Exception as e:
+            _log(bid, "the instruction that waited for it", e)
+    return False
+
+
+def _asked_beside(bid: str, chain: list[str]) -> bool:
+    q = orchestrator.waited_question(bid)
+    run = db.q1("SELECT id, kind, meta FROM runs WHERE id=?", (q["run_id"],)) if q and q.get("run_id") else None
+    return bool(run) and run["kind"] == "main" and run["id"] not in chain and not (db.jload(run["meta"], {}) or {}).get("steer")
+
+
+def _put_off(reg: dict, now: float) -> bool:
+    """An access job that has waited PUT_OFF_S without a robot for what may take days (the number of jobs, the app's own address): the business's instruction does not wait with it."""
+    wait = reg["facts"].get("wait") or {}
+    return R.is_access(reg) and wait.get("key") in ("limit", "address", "off") and now - float(wait.get("since") or now) >= PUT_OFF_S \
+        and not _live(reg)
+
+
+def _carry_on(reg: dict, now: float, *, deciding: bool = False) -> bool:
+    nid, bid = int(_fin(reg["id"])["carry"]), reg["business_id"]
+    b, last = db.business(bid), orchestrator.last_instruction(bid)
+    note = db.q1("SELECT status, created_at FROM robot_notes WHERE id=?", (nid,))
+    chain = orchestrator.instruction_chain(last)
+    mine = [t for t in _tasks(reg) if t.get("created_by") == "agent" and t.get("run_id") in chain]
+    if not b or b["status"] == "archived" or not note or not _unread(bid, nid, note["status"], chain) or not mine or \
+            now - reg["ended_at"] > CARRY_S or float(last["created_at"]) > float(note["created_at"]):
+        _mark(reg["id"], carry=None)
+        return False
+    from . import prompts, registration_run, safety, ugs_reask
+    may = {**b, "started": 1} if (db.jload(last.get("meta"), {}) or {}).get("member") else b
+    waits = orchestrator.main_active(bid)
+    idle = bool(waits) and waits["status"] == "queued" and not b.get("started") and not (db.jload(waits.get("meta"), {}) or {}).get("member")
+    busy = bool(waits) and not idle
+    beside = b["status"] == "needs_user" and _asked_beside(bid, chain)
+    if b["status"] not in ugs_reask.CHOSEN_WAKE_STATUSES and not beside or busy or not deciding and orchestrator.deciding(bid) or \
+            not beside and orchestrator.open_main_question(bid) or not safety.allow("run", may)[0] or registration_run.holder(bid) or \
+            any(r["state"] in ("running", "finishing") or r["state"] == "ready" and not _put_off(r, now) for r in R.open_rows(bid)):
+        return False
+    if idle:
+        codex_runner.stop_if_active(waits["id"], "replaced by the member's instruction, which goes on now")
+    if beside or orchestrator.waiting_instruction(b):
+        orchestrator.set_status(bid, "running")
+    went = orchestrator._instruction_goes_on(b, last, words_of(reg)("tell_steer", nid=nid), done=True)
+    if not went and last["status"] != "done" and ugs_reask.can_wake(b, ugs_reask.CHOSEN_WAKE_STATUSES):
+        orchestrator._queue_main(b, prompts.instruction(words_of(reg)("tell_steer", nid=nid), ugs_reask.BY),
+                                 title=words_of(reg)("tell_title"), resume=True)
+        went = True
+    _mark(reg["id"], carry=None)
+    return went
 
 
 def _resume(reg: dict, steer: str) -> bool:
-    from . import browser_link
-    bid = reg["business_id"]
-    b, last = db.business(bid), orchestrator.last_main(bid)
-    if not b or b["status"] != "needs_user" or not last or last.get("signal") != "blocked":
-        return False
-    said = str(last.get("summary") or "").lower()
-    names = [x.lower() for x in (reg["vault_name"], reg["site"], _slug(reg)) if len(x or "") >= 4]
-    if not any(t.get("run_id") == last["id"] or float(t["created_at"] or 0) <= float(last.get("ended_at") or time.time())
-               and any(n in said for n in names) for t in _tasks(reg)):
-        return False
-    q = orchestrator.waited_question(bid)
-    if q:
-        if not browser_link._general_question(bid, q) or not codex_runner.claim(
-                "UPDATE tasks SET status='dismissed', answer=?, answered_by=NULL, answer_seen=1, updated_at=? WHERE id=? AND "
-                "status='open'", (WORDS["general_over"], time.time(), q["id"])):
-            return False
-        events.state(bid, "tasks")
-    orchestrator.resume(bid, steer, who=caller.MEMBER)
-    return True
+    """The business stands still because its robot ended blocked after it had filed this request: it goes on (member_tasks.go_on)."""
+    from . import member_tasks
+
+    def waited(last: dict) -> bool:
+        said = str(last.get("summary") or "").lower()
+        names = [x.lower() for x in (reg["vault_name"], reg["site"], _slug(reg)) if len(x or "") >= 4]
+        return any(t.get("run_id") == last["id"] or float(t["created_at"] or 0) <= float(last.get("ended_at") or time.time())
+                   and any(n in said for n in names) for t in _tasks(reg))
+    return member_tasks.go_on(reg["business_id"], waited, steer, words_of(reg)("general_over"))
 
 
 def _test_again(reg: dict, *, member: bool) -> bool:
@@ -1540,7 +1751,7 @@ def request(ctx: dict, site: str, url: str, why: str, vault_name: str = "", titl
     if name and (have := vault.met(name, b["id"])):
         return {"answer": "exists", "id": None, "said": words("q_have", name=have["name"])}
     if reg := R.open_for(b["id"], on):
-        return {"answer": "open", "id": reg["task_id"], "said": words("q_open", site=on, task=reg["task_id"])}
+        return {"answer": "open", "id": reg["task_id"], "said": words_of(reg)("q_open", site=on, task=reg["task_id"])}
     dup = db.q1("SELECT id FROM tasks WHERE business_id=? AND status='open' AND (ref=? OR ?!='' AND vault_name=?) ORDER BY id "
                 "DESC LIMIT 1", (b["id"], f"{REQUEST_REF}{on}", name, name))
     if dup:
@@ -1577,6 +1788,9 @@ def _reread(reg: dict) -> bool:
     reg = R.get(reg["id"])
     if not reg or reg["ended_at"] or reg["state"] == "finishing":
         return bool(reg and reg["ended_at"])
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.reread(reg)
     rows, key = {t["id"]: t for t in _tasks(reg)}, (reg["facts"].get("key") or {}).get("name")
     for t in rows.values():
         if t["status"] == "open" and t.get("vault_name") and (e := vault.met(t["vault_name"], reg["business_id"])) and \
@@ -1615,6 +1829,8 @@ def task_closed(t: dict, op: str, who: str) -> None:
     """app.task_op: the member closed a task (or answered it with one of its options)."""
     if op in ("done", "dismiss", "answer"):
         closed_outside([t])
+    from . import connection_ask
+    connection_ask.task_closed(t, op)
 
 
 def item_of(t: dict | int | None) -> dict | None:
@@ -1623,9 +1839,20 @@ def item_of(t: dict | int | None) -> dict | None:
     return R.of_task(tid) if tid else None
 
 
+def for_robot(tid: int) -> str:
+    reg = item_of(tid)
+    if not reg:
+        return ""
+    return words_of(reg)({"ready": "list_ready", "waiting": "list_member", "member": "list_member", "review": "list_review"}.get(
+        reg["state"], "list_works"))
+
+
 def members(t: dict) -> bool:
     """Whether only the member may answer or close this one: a task an agent opens the account for, or a registration robot's own question (its answer lets that robot go on)."""
     if item_of(t):
+        return True
+    from . import connection_ask
+    if connection_ask.guards(t):
         return True
     run = db.q1("SELECT role FROM runs WHERE id=?", (t["run_id"],)) if t.get("run_id") and t.get("list") == "question" else None
     return bool(run) and R.is_role(run["role"])
@@ -1650,15 +1877,20 @@ def card_waits(ids: Iterable[int]) -> dict[int, str]:
         mine = [int(x) for x in reg["tasks"] if int(x) in ids]
         if not mine:
             continue
-        out.update(dict.fromkeys(mine, "agent"))
-        at, what = _card(reg), ""
+        if R.is_access(reg):
+            from . import connection_ask
+            at, what = _card(reg), connection_ask.card_wait(reg)
+            out.update(dict.fromkeys(mine, "agent_access_steps" if what else "agent_access"))
+        else:
+            out.update(dict.fromkeys(mine, "agent"))
+            at, what = _card(reg), ""
         if at not in mine:
             continue
         if reg["state"] == "member":
             what = _FOLDED.get((_asked(reg) or {}).get("category") or "", "")
         elif box := _quietly(reg, "the code box", registration_mail.code_box, reg):
-            what = "code" if box["ready"] else "account"
-        out[at] = what or "agent"
+            what = "code" if box["ready"] else "account_access" if R.is_access(reg) else "account"
+        out[at] = what or out[at]
     return out
 
 
@@ -1685,6 +1917,9 @@ def held(ids: Iterable[int]) -> set[int]:
 
 def _asks_this(reg: dict, t: dict, kind: str = "") -> bool:
     """Whether a task asks for what this registration brings: the account, its login, or the very key it was started for."""
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.asks_this(reg, t, kind)
     kind = kind or (vault._task_kind(t) if t.get("vault_name") else "")
     return kind in ("", "login") or kind == reg["want_kind"] and t.get("vault_name") == reg["vault_name"]
 
@@ -1693,8 +1928,12 @@ def joined(bid: str, tid: int, name: str, kind: str, url: str = "") -> str:
     reg = covering(bid, name, url)
     if not reg:
         return ""
+    if R.is_access(reg):
+        from . import connection_ask
+        if not connection_ask.takes(reg, db.q1("SELECT * FROM tasks WHERE id=?", (tid,)) or {}):
+            return ""
     join(reg, tid)
-    return words("agent_joined" if _asks_this(reg, {"vault_name": name}, kind) else "agent_beside", site=reg["site"], name=name)
+    return words_of(reg)("agent_joined" if _asks_this(reg, {"vault_name": name}, kind) else "agent_beside", site=reg["site"], name=name)
 
 
 def covering(bid: str, name: str = "", url: str = "") -> dict | None:
@@ -1704,18 +1943,22 @@ def covering(bid: str, name: str = "", url: str = "") -> dict | None:
         r["vault_name"] == name or any(t.get("vault_name") == name for t in _tasks(r)))), None)
 
 
-def vault_saved() -> None:
+def vault_saved() -> set[str]:
     """The member saved an entry (app.vault_put, after the requests were met): an account that was there already may have its login now, and a request may be closed."""
     try:
         rows = R.rows("ended_at IS NULL AND state!='finishing'")
     except Exception as e:
         _log(None, "what a saved entry means", e)
-        return
+        return set()
     for reg in rows:
         if reg["state"] == "waiting" and reg["facts"].get("exists"):
             _quietly(reg, "the login the member entered", go_on, reg, "the member entered the login")
         else:
             _quietly(reg, "a task that was closed", _reread, reg)
+    from . import connection_ask, vault_waits
+    went = vault_waits.after_save({reg["business_id"] for reg in rows}) if rows else set()
+    connection_ask.kick()
+    return went
 
 
 def forget_business(b: dict) -> None:
@@ -1731,6 +1974,9 @@ def forget_business(b: dict) -> None:
                 R.put(reg["id"], secret=None)
                 db.notify(None, "warning", words("n_deleted", business=b.get("name") or b["id"], site=reg["site"], name=name))
         _quietly(reg, "its folder", _drop_folder, reg["id"])
+    from . import connection_ask, connections
+    connections.forget_business(b)
+    connection_ask.forget_business(b)
 
 
 def _drop_folder(rid: Any) -> None:
@@ -1838,6 +2084,9 @@ def _test_of(reg: dict) -> str:
 
 def view(reg: dict, member: bool, tid: int | None = None) -> dict:
     from . import identity, registration_consent, registration_mail, registration_run
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.view(reg, member=member, task={"id": tid} if tid else None)
     base = {"id": reg["id"], "site": reg["site"], "state": reg["state"]}
     if not member:
         return {**base, "tone": "run" if not reg["ended_at"] else "wait",
@@ -2107,16 +2356,26 @@ def _decorate(r: dict, reg: dict | None, b: dict | None, member: bool, logins: A
             r["body"] = str(r.get("body") or "").replace(words("t_open", name=fin["name"], left="; ".join(fin["left"])), "", 1).strip()
         if member or not reg["ended_at"]:
             r["registration"] = got
+    key = None
+    if member and is_open and b and not (reg and not reg["ended_at"]):
+        from . import connection_ask
+        if key := connection_ask.offer(b, r, logins):
+            r["actions"] = [*(r.get("actions") or []), *key["actions"]]
+            if key["line"]:
+                r["quiet_line"] = key["line"]
+    if member and is_open and (key and key.get("agent") or R.is_access(reg) and not reg["ended_at"]):
+        from . import connection_ask
+        r["body"] = connection_ask.reason(r)
     if not member or not is_open or not b or reg and reg["state"] not in ("stopped", "failed"):
         return
     if reg and reg["state"] == "failed":
-        if more := registration_consent.change(b, r, logins):
+        if not R.is_access(reg) and (more := registration_consent.change(b, r, logins)):
             r["offer"] = more
         return
     seen = registration_consent.look(b, r, logins)
     if offer := registration_consent.offer(b, r, free=True, seen=seen):
         r["offer"] = offer
-    if line := registration_consent.line(b, r, seen):
+    if not key and (line := registration_consent.line(b, r, seen)):
         r["quiet_line"] = line
     if not r.get("actions") and (act := registration_consent.done_action(b, r, seen)):
         r["actions"] = [act]
@@ -2124,6 +2383,9 @@ def _decorate(r: dict, reg: dict | None, b: dict | None, member: bool, logins: A
 
 
 def _op_stop(reg: dict, body: dict, who: str, request: Request) -> dict:
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.stop(reg)
     if reg["state"] == "finishing":
         raise R.Refused(WORDS["e_finishing"])
     if not end(reg, "stopped", WORDS["w_stopped"], "stopped"):
@@ -2134,6 +2396,9 @@ def _op_stop(reg: dict, body: dict, who: str, request: Request) -> dict:
 def _op_mine(reg: dict, body: dict, who: str, request: Request) -> dict:
     """The member has the account."""
     from . import app as _app
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.stop(reg, mine=True)
     if reg["state"] == "finishing":
         raise R.Refused(WORDS["e_finishing"])
     if not end(reg, "stopped", WORDS["w_mine"], "mine"):
@@ -2161,6 +2426,9 @@ def _op_start(reg: dict, body: dict, who: str, request: Request) -> dict:
 
 def _op_again(reg: dict, body: dict, who: str, request: Request) -> dict:
     from . import signin_runner
+    if R.is_access(reg):
+        from . import connection_ask
+        return connection_ask.again(reg, who)
     if reg["state"] == "done":
         try:
             if _test_again(reg, member=True):
@@ -2258,6 +2526,12 @@ def registration_op(rid: int, op: str, request: Request, body: dict = Body(defau
         raise HTTPException(404, WORDS["e_gone"])
     if op not in OPS:
         raise HTTPException(422, WORDS["e_op"])
+    if R.is_access(reg):
+        from . import connection_ask, connections
+        if why := connections.owner_refusal(request):
+            raise HTTPException(403, why)
+        if op not in connection_ask.OPS:
+            raise HTTPException(409, connection_ask.WORDS["e_op"])
     try:
         got = OPS[op](reg, body if isinstance(body, dict) else {}, who, request)
     except R.Refused as e:
@@ -2274,6 +2548,12 @@ def due() -> bool:
     return time.time() - _ticked >= TICK_S
 
 
+def soon() -> None:
+    """The next pass does not wait for its minute (connection_ask.kick)."""
+    global _ticked
+    _ticked = 0.0
+
+
 def tick(now: float | None = None) -> None:
     """The supervisor's pass (ops.tick): what no robot and no click moves on."""
     global _ticked
@@ -2285,12 +2565,19 @@ def tick(now: float | None = None) -> None:
     for reg in R.open_rows():
         _quietly(reg, "the pass", _tick_open, reg, now)
     for reg in R.rows("ended_at IS NOT NULL AND (secret IS NOT NULL OR json_extract(facts, '$.clean') IS NULL OR "
-                      "json_extract(facts, '$.finish.test') IN ('later','started'))"):
+                      "json_extract(facts, '$.finish.test') IN ('later','started') OR "
+                      "json_extract(facts, '$.finish.carry') IS NOT NULL OR "
+                      "goal='access' AND json_extract(facts, '$.access.counted') IS NULL)"):
         _quietly(reg, "the pass", _tick_ended, reg, now)
     try:
         registration_consent.sync()
     except Exception as e:
         _log(None, "the tasks of what is missing", e)
+    from . import connection_ask
+    try:
+        connection_ask.sweep()
+    except Exception as e:
+        _log(None, "the key requests and the accesses to repair", e)
 
 
 def _tick_open(reg: dict, now: float) -> None:
@@ -2298,6 +2585,11 @@ def _tick_open(reg: dict, now: float) -> None:
     if reg["state"] == "finishing":
         complete(reg)
         return
+    if R.is_access(reg):
+        from . import connection_ask, connections
+        if not connections.offered():
+            end(reg, "stopped", connection_ask.WORDS["w_switched"], "closed")
+            return
     if not b or b["status"] == "archived":
         end(reg, "stopped", WORDS["w_archived" if b else "w_deleted"], "closed")
         return
@@ -2324,7 +2616,7 @@ def _tick_open(reg: dict, now: float) -> None:
     elif state == "review" and not live:
         if now >= float(reg["review_until"] or 0):
             days = max(1, round((now - float((reg["facts"].get("review") or {}).get("since") or now)) / 86400))
-            end(reg, "failed", words("w_review", site=reg["site"], days=days), "no_answer")
+            end(reg, "failed", words_of(reg)("w_review", site=reg["site"], days=days), "no_answer")
         elif now >= float(reg["check_at"] or 0):
             if row := R.move(reg["id"], "review", "ready", "a day passed: the agent looks again", next_at=None, tries=0):
                 start(row)
@@ -2339,6 +2631,11 @@ def _page_closed(reg: dict, b: dict, q: dict) -> None:
 
 def _tick_ended(reg: dict, now: float) -> None:
     clean(reg)
+    if reg["state"] == "done" and (reg["facts"].get("finish") or {}).get("carry"):
+        _quietly(reg, "the instruction that waited for it", _carry_on, reg, now)
+    if R.is_access(reg):
+        _after(reg)
+        return
     if reg["state"] == "done" and reg["secret"]:
         R.put(reg["id"], secret=None)
     elif reg["secret"] and now - reg["ended_at"] >= KEEP_PASSWORD_S:
@@ -2359,7 +2656,8 @@ def _tick_ended(reg: dict, now: float) -> None:
 
 
 def review(now: float, apply: bool = True) -> list[dict]:
-    from . import phonebox, registration_consent, registration_mail, registration_run
+    from . import connection_ask, connections, phonebox, registration_consent, registration_mail
+    from . import registration_run
     out: list[dict] = []
 
     def found(check: str, problem: str, evidence: str, fix: str, act: Callable | None = None) -> None:
@@ -2373,6 +2671,9 @@ def review(now: float, apply: bool = True) -> list[dict]:
 
     for reg in R.open_rows():
         name, state = f"registration #{reg['id']} at {reg['site']}", reg["state"]
+        if R.is_access(reg) and (not connections.offered() or
+                                 state == "ready" and (reg["facts"].get("wait") or {}).get("key") == "address"):
+            continue
         age, live = now - reg["updated_at"], _live(reg)
         again = lambda reg=reg: _tick_open(reg, now)
         if state == "running" and not live:
@@ -2381,7 +2682,8 @@ def review(now: float, apply: bool = True) -> list[dict]:
         elif state == "member" and not live and not _asked(reg) and not _kept(reg) and age >= MEMBER_GRACE_S:
             found("registration_member", "A registration waits for a step of the member that nobody asks for", name,
                   "it goes on", again)
-        elif state == "waiting" and not live and not reg["facts"].get("exists") and _standing(reg) == []:
+        elif state == "waiting" and not live and not reg["facts"].get("exists") and _standing(reg) == [] and not (
+                R.is_access(reg) and reg["facts"].get("access", {}).get("steps") == "member"):
             found("registration_waiting", "A registration waits, and nothing is missing", name, "it goes on", again)
         elif state == "ready" and not live and now - max(reg["updated_at"], float(reg["next_at"] or 0)) >= LATE_S:
             why = (reg["facts"].get("wait") or {}).get("words") or "nothing said why"
@@ -2390,7 +2692,8 @@ def review(now: float, apply: bool = True) -> list[dict]:
         elif state == "review" and now >= float(reg["review_until"] or 0):
             found("registration_review", "A website did not answer in the time it named", name, "the member is told", again)
         elif state == "finishing" and age >= LATE_S:
-            found("registration_finishing", "An account is open, and its login is not saved yet", name, "the saving goes on", again)
+            found("registration_finishing", "An access works, and it is not saved yet" if R.is_access(reg) else
+                  "An account is open, and its login is not saved yet", name, "the saving goes on", again)
     for t in db.q("SELECT DISTINCT t.business_id, r.role FROM tasks t JOIN runs r ON r.id=t.run_id WHERE t.list='question' AND "
                   "t.status='open' AND r.role LIKE 'register:%'"):
         reg = R.of_role(t["role"])
@@ -2413,7 +2716,8 @@ def review(now: float, apply: bool = True) -> list[dict]:
         if not R.get(f.name):
             found("registration_folder", "A folder of a registration that is gone", f.name, "deleted",
                   lambda f=f: _drop_folder(f.name))
-    for part in (registration_consent, registration_run, registration_mail):
+    parts = (registration_consent, registration_run, registration_mail)
+    for part in (*parts, connections, connection_ask) if connections.offered() else parts:
         try:
             out += part.review(now, apply)
         except Exception as e:
